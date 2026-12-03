@@ -1,21 +1,26 @@
 //! Unified Net Worth view: 3 summary widgets, 7:5 collapsible charts, and collapsible item table.
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 
 use chrono::{Local, TimeZone as _};
 use exilence_core::{csv_export, links, net_worth};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::chart::LineChart;
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableState};
-use gpui_kit::component::{Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px, relative,
+    Anchor, AnyElement, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
+    IntoElement, ObjectFit, ParentElement as _, PathBuilder, Pixels, Point, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Window, canvas,
+    div, img, point, px, relative, rgba,
 };
 use ipc::command::SettingsPatch;
 use ipc::currency::{self, NumberFormat};
@@ -54,7 +59,13 @@ const RARITIES: [&str; 10] = [
 pub enum SortCol {
     Name,
     Tabs,
+    IlvlTier,
+    Corrupted,
+    Links,
+    Quality,
+    Level,
     Quantity,
+    Trend,
     Price,
     Total,
 }
@@ -115,7 +126,17 @@ pub fn sort_rows(rows: &mut [ItemRow], tabs: &[ItemTab], col: SortCol, descendin
                 .tab_names(tabs)
                 .to_lowercase()
                 .cmp(&b.tab_names(tabs).to_lowercase()),
+            SortCol::IlvlTier => a.tier.max(a.ilvl).cmp(&b.tier.max(b.ilvl)),
+            SortCol::Corrupted => a.corrupted.cmp(&b.corrupted),
+            SortCol::Links => a.links.cmp(&b.links),
+            SortCol::Quality => a.quality.cmp(&b.quality),
+            SortCol::Level => a.level.cmp(&b.level),
             SortCol::Quantity => a.quantity.cmp(&b.quantity),
+            SortCol::Trend => a
+                .trend
+                .as_ref()
+                .map_or(f64::NEG_INFINITY, |t| t.change)
+                .total_cmp(&b.trend.as_ref().map_or(f64::NEG_INFINITY, |t| t.change)),
             SortCol::Price => a.price.total_cmp(&b.price),
             SortCol::Total => a.total.total_cmp(&b.total),
         };
@@ -138,6 +159,24 @@ pub fn cumulative_totals(rows: &[ItemRow]) -> Vec<f64> {
         .collect()
 }
 
+const COL_LABELS: [(usize, &str); 13] = [
+    (0, "Icon"),
+    (1, "Name"),
+    (2, "Tabs"),
+    (3, "Ilvl / Tier"),
+    (4, "Corrupted"),
+    (5, "Links"),
+    (6, "Quality"),
+    (7, "Level"),
+    (8, "Quantity"),
+    (9, "Price last 7 days"),
+    (10, "Price"),
+    (11, "Total value"),
+    (12, "Cumulative"),
+];
+
+const DEFAULT_HIDDEN_COLS: [usize; 4] = [3, 4, 6, 7];
+
 /// Virtualized table delegate driving `gpui-kit`'s `DataTable`.
 pub struct ItemTableDelegate {
     rows: Vec<ItemRow>,
@@ -147,11 +186,14 @@ pub struct ItemTableDelegate {
     prices: Prices,
     sort_col: SortCol,
     sort_desc: bool,
-    columns: [Column; 6],
+    visible_cols: Vec<usize>,
+    columns: Vec<Column>,
 }
 
 impl Default for ItemTableDelegate {
     fn default() -> Self {
+        let visible_cols = vec![0, 1, 2, 5, 8, 9, 10, 11, 12];
+        let columns = Self::build_columns(SortCol::Total, true, &visible_cols, Currency::Chaos);
         Self {
             rows: Vec::new(),
             tabs: Vec::new(),
@@ -160,13 +202,19 @@ impl Default for ItemTableDelegate {
             prices: Prices::default(),
             sort_col: SortCol::Total,
             sort_desc: true,
-            columns: Self::build_columns(SortCol::Total, true),
+            visible_cols,
+            columns,
         }
     }
 }
 
 impl ItemTableDelegate {
-    fn build_columns(sort_col: SortCol, sort_desc: bool) -> [Column; 6] {
+    fn build_columns(
+        sort_col: SortCol,
+        sort_desc: bool,
+        visible_cols: &[usize],
+        curr: Currency,
+    ) -> Vec<Column> {
         let sort_for = |target: SortCol| {
             if sort_col == target {
                 if sort_desc {
@@ -178,29 +226,73 @@ impl ItemTableDelegate {
                 ColumnSort::Default
             }
         };
-        [
-            Column::new("name", "Name")
-                .width(px(280.))
-                .sort(sort_for(SortCol::Name)),
-            Column::new("tabs", "Tabs")
-                .width(px(160.))
-                .sort(sort_for(SortCol::Tabs)),
-            Column::new("qty", "Qty")
-                .width(px(80.))
-                .text_right()
-                .sort(sort_for(SortCol::Quantity)),
-            Column::new("price", "Price")
-                .width(px(120.))
-                .text_right()
-                .sort(sort_for(SortCol::Price)),
-            Column::new("total", "Total")
-                .width(px(120.))
-                .text_right()
-                .sort(sort_for(SortCol::Total)),
-            Column::new("cumulative", "Cumulative")
-                .width(px(130.))
-                .text_right(),
-        ]
+        let unit = match curr {
+            Currency::Chaos => "c",
+            Currency::Exalted => "ex",
+            Currency::Divine => "div",
+        };
+        visible_cols
+            .iter()
+            .filter_map(|&idx| match idx {
+                0 => Some(Column::new("icon", "Icon").width(px(110.))),
+                1 => Some(Column::new("name", "Name").width(px(220.)).sort(sort_for(SortCol::Name))),
+                2 => Some(Column::new("tabs", "Tabs").width(px(160.)).sort(sort_for(SortCol::Tabs))),
+                3 => Some(
+                    Column::new("ilvl", "Ilvl/Tier")
+                        .width(px(80.))
+                        .text_right()
+                        .sort(sort_for(SortCol::IlvlTier)),
+                ),
+                4 => Some(
+                    Column::new("corrupted", "Corrupted")
+                        .width(px(90.))
+                        .sort(sort_for(SortCol::Corrupted)),
+                ),
+                5 => Some(
+                    Column::new("links", "Links")
+                        .width(px(100.))
+                        .sort(sort_for(SortCol::Links)),
+                ),
+                6 => Some(
+                    Column::new("quality", "Quality")
+                        .width(px(70.))
+                        .text_right()
+                        .sort(sort_for(SortCol::Quality)),
+                ),
+                7 => Some(
+                    Column::new("level", "Level")
+                        .width(px(70.))
+                        .text_right()
+                        .sort(sort_for(SortCol::Level)),
+                ),
+                8 => Some(
+                    Column::new("qty", "Quantity")
+                        .width(px(130.))
+                        .text_right()
+                        .sort(sort_for(SortCol::Quantity)),
+                ),
+                9 => Some(
+                    Column::new("trend", "Price last 7 days")
+                        .width(px(320.))
+                        .text_right()
+                        .sort(sort_for(SortCol::Trend)),
+                ),
+                10 => Some(
+                    Column::new("price", format!("Price ({unit})"))
+                        .width(px(160.))
+                        .text_right()
+                        .sort(sort_for(SortCol::Price)),
+                ),
+                11 => Some(
+                    Column::new("total", format!("Total value ({unit})"))
+                        .width(px(170.))
+                        .text_right()
+                        .sort(sort_for(SortCol::Total)),
+                ),
+                12 => Some(Column::new("cumulative", format!("Cumulative ({unit})")).width(px(170.)).text_right()),
+                _ => None,
+            })
+            .collect()
     }
 
     fn set_data(
@@ -209,18 +301,20 @@ impl ItemTableDelegate {
         tabs: Vec<ItemTab>,
         currency: Currency,
         prices: Prices,
+        visible_cols: Vec<usize>,
     ) {
         self.rows = rows;
         self.tabs = tabs;
         self.currency = currency;
         self.prices = prices;
+        self.visible_cols = visible_cols;
         self.resort();
     }
 
     fn resort(&mut self) {
         sort_rows(&mut self.rows, &self.tabs, self.sort_col, self.sort_desc);
         self.cumulative = cumulative_totals(&self.rows);
-        self.columns = Self::build_columns(self.sort_col, self.sort_desc);
+        self.columns = Self::build_columns(self.sort_col, self.sort_desc, &self.visible_cols, self.currency);
     }
 
     fn row_keys(&self) -> Vec<String> {
@@ -259,10 +353,11 @@ impl TableDelegate for ItemTableDelegate {
         _window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) {
+        let actual = self.visible_cols.get(col_ix).copied().unwrap_or(col_ix);
         let (col, desc) = match sort {
             ColumnSort::Default => (SortCol::Total, true),
-            ColumnSort::Ascending => (col_for_ix(col_ix).unwrap_or(SortCol::Total), false),
-            ColumnSort::Descending => (col_for_ix(col_ix).unwrap_or(SortCol::Total), true),
+            ColumnSort::Ascending => (col_for_ix(actual).unwrap_or(SortCol::Total), false),
+            ColumnSort::Descending => (col_for_ix(actual).unwrap_or(SortCol::Total), true),
         };
         self.sort_col = col;
         self.sort_desc = desc;
@@ -272,13 +367,36 @@ impl TableDelegate for ItemTableDelegate {
 
     fn cell_label(&self, row_ix: usize, col_ix: usize, _cx: &App) -> Option<SharedString> {
         let row = self.rows.get(row_ix)?;
-        let text = match col_ix {
-            0 => row.name.clone(),
-            1 => row.tab_names(&self.tabs),
-            2 => row.quantity.to_string(),
-            3 => self.format_amount(row.price),
-            4 => self.format_amount(row.total),
-            5 => self.format_amount(self.cumulative.get(row_ix).copied().unwrap_or_default()),
+        let actual = self.visible_cols.get(col_ix).copied().unwrap_or(col_ix);
+        let text = match actual {
+            0 => String::new(),
+            1 => row.name.clone(),
+            2 => row.tab_names(&self.tabs),
+            3 => {
+                let v = row.tier.max(row.ilvl);
+                if v > 0 { v.to_string() } else { String::new() }
+            }
+            4 => {
+                if row.corrupted { "Yes".to_owned() } else { String::new() }
+            }
+            5 => {
+                if row.links > 0 { row.links.to_string() } else { "N/A".to_owned() }
+            }
+            6 => {
+                if row.quality > 0 { format!("{}%", row.quality) } else { String::new() }
+            }
+            7 => {
+                if row.level > 0 { row.level.to_string() } else { String::new() }
+            }
+            8 => row.quantity.to_string(),
+            9 => row
+                .trend
+                .as_ref()
+                .map(|t| format!("{:.2} %", t.change))
+                .unwrap_or_default(),
+            10 => self.format_amount(row.price),
+            11 => self.format_amount(row.total),
+            12 => self.format_amount(self.cumulative.get(row_ix).copied().unwrap_or_default()),
             _ => return None,
         };
         Some(text.into())
@@ -291,25 +409,90 @@ impl TableDelegate for ItemTableDelegate {
         _window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let text: SharedString = self
-            .cell_label(row_ix, col_ix, cx)
-            .unwrap_or_else(|| "".into());
-        if col_ix == 0 {
-            let rarity = self
+        let actual = self.visible_cols.get(col_ix).copied().unwrap_or(col_ix);
+        if actual == 0 {
+            let (rarity, icon_url) = self
                 .rows
                 .get(row_ix)
-                .map(|r| theme::rarity_color(r.frame_type))
-                .unwrap_or_else(|| theme::rarity_color(0));
+                .map(|r| (theme::rarity_color(r.frame_type), r.icon.clone()))
+                .unwrap_or_else(|| (theme::rarity_color(0), String::new()));
             return h_flex()
                 .size_full()
                 .items_center()
-                .gap_2()
-                .overflow_hidden()
                 .child(div().w(px(4.)).h_full().bg(rarity))
-                .child(div().text_color(rarity).overflow_hidden().child(text))
+                .child(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(!icon_url.is_empty(), |cell| {
+                            cell.child(img(icon_url).size(px(28.)).object_fit(ObjectFit::Contain))
+                        }),
+                )
                 .into_any_element();
         }
-        let right = col_ix >= 2;
+        let text: SharedString = self
+            .cell_label(row_ix, col_ix, cx)
+            .unwrap_or_else(|| "".into());
+        if actual == 1 {
+            let (rarity, ninja_url) = self
+                .rows
+                .get(row_ix)
+                .map(|r| (theme::rarity_color(r.frame_type), r.ninja_url.clone()))
+                .unwrap_or_else(|| (theme::rarity_color(0), None));
+            return h_flex()
+                .size_full()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .overflow_hidden()
+                .child(div().flex_1().min_w_0().text_color(rarity).overflow_hidden().child(text))
+                .when_some(ninja_url, |cell, url| {
+                    cell.child(
+                        Button::new(("ninja-row", row_ix))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::TrendingUp)
+                            .text_color(theme::primary_light())
+                            .on_click(move |_, _, _| {
+                                let _ = links::open(&url);
+                            }),
+                    )
+                })
+                .into_any_element();
+        }
+        if actual == 9 {
+            let (pts, color) = self
+                .rows
+                .get(row_ix)
+                .and_then(|r| r.trend.as_ref())
+                .map_or_else(
+                    || (Vec::new(), theme::text_secondary()),
+                    |t| {
+                        let pts = t.points.iter().flatten().copied().collect();
+                        let color = if t.change > 0.0 {
+                            theme::positive()
+                        } else if t.change < 0.0 {
+                            theme::negative()
+                        } else {
+                            theme::text_secondary()
+                        };
+                        (pts, color)
+                    },
+                );
+            return h_flex()
+                .size_full()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .overflow_hidden()
+                .child(sparkline_canvas(pts, 96.0, 22.0))
+                .child(div().text_color(color).child(text))
+                .into_any_element();
+        }
+        let right = matches!(actual, 3 | 6 | 7 | 8 | 10 | 11 | 12);
         div()
             .size_full()
             .flex()
@@ -331,11 +514,17 @@ impl TableDelegate for ItemTableDelegate {
 
 const fn col_for_ix(col_ix: usize) -> Option<SortCol> {
     match col_ix {
-        0 => Some(SortCol::Name),
-        1 => Some(SortCol::Tabs),
-        2 => Some(SortCol::Quantity),
-        3 => Some(SortCol::Price),
-        4 => Some(SortCol::Total),
+        1 => Some(SortCol::Name),
+        2 => Some(SortCol::Tabs),
+        3 => Some(SortCol::IlvlTier),
+        4 => Some(SortCol::Corrupted),
+        5 => Some(SortCol::Links),
+        6 => Some(SortCol::Quality),
+        7 => Some(SortCol::Level),
+        8 => Some(SortCol::Quantity),
+        9 => Some(SortCol::Trend),
+        10 => Some(SortCol::Price),
+        11 => Some(SortCol::Total),
         _ => None,
     }
 }
@@ -346,6 +535,9 @@ pub struct DashboardView {
     search_input: Entity<InputState>,
     table_state: Entity<TableState<ItemTableDelegate>>,
     selected_tab_idx: usize,
+    comparison_mode: bool,
+    excluded_tabs: HashSet<u32>,
+    hidden_cols: HashSet<usize>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -356,6 +548,7 @@ struct DashboardSnapshot {
     income_text: String,
     snapshot_count: u32,
     last_snapshot_text: String,
+    sparkline: Vec<f64>,
     currency_kind: Currency,
     in_group: bool,
     nw_chart_open: bool,
@@ -372,7 +565,7 @@ impl DashboardView {
     /// Creates a Net Worth view synced to `app_state`.
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Filter items or regex..."));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search items ..."));
         let table_state = cx.new(|cx| {
             TableState::new(ItemTableDelegate::default(), window, cx).col_selectable(false)
         });
@@ -393,21 +586,38 @@ impl DashboardView {
             search_input,
             table_state,
             selected_tab_idx: 0,
+            comparison_mode: false,
+            excluded_tabs: HashSet::new(),
+            hidden_cols: DEFAULT_HIDDEN_COLS.into_iter().collect(),
             _subscriptions: vec![sub_state, sub_input],
         };
         this.sync_table(cx);
         this
     }
 
+    fn visible_cols(&self) -> Vec<usize> {
+        (0..13)
+            .filter(|c| !self.hidden_cols.contains(c))
+            .filter(|c| !self.comparison_mode || (*c != 2 && *c != 12))
+            .collect()
+    }
+
     fn sync_table(&mut self, cx: &mut Context<Self>) {
         let filter_text = self.search_input.read(cx).value().to_string();
+        let visible_cols = self.visible_cols();
         let (rows, tabs, currency, prices) = {
             let state = self.app_state.read(cx);
-            let filtered = filter_rows(
-                &state.ui.slices.items.rows,
-                &state.ui.slices.items.tabs,
-                &filter_text,
-            );
+            let source = if self.comparison_mode {
+                &state.ui.slices.items.comparison_rows
+            } else {
+                &state.ui.slices.items.rows
+            };
+            let mut filtered = filter_rows(source, &state.ui.slices.items.tabs, &filter_text);
+            if !self.comparison_mode && !self.excluded_tabs.is_empty() {
+                filtered.retain(|row| {
+                    row.tabs.is_empty() || row.tabs.iter().any(|t| !self.excluded_tabs.contains(&t.tab))
+                });
+            }
             (
                 filtered,
                 state.ui.slices.items.tabs.clone(),
@@ -416,7 +626,9 @@ impl DashboardView {
             )
         };
         self.table_state.update(cx, |table, cx| {
-            table.delegate_mut().set_data(rows, tabs, currency, prices);
+            table
+                .delegate_mut()
+                .set_data(rows, tabs, currency, prices, visible_cols);
             table.refresh(cx);
         });
     }
@@ -425,13 +637,7 @@ impl DashboardView {
         let state = self.app_state.read(cx);
         let nw = &state.ui.slices.net_worth;
         let s = &state.ui.slices.settings;
-        let last_snapshot_text = nw
-            .last_snapshot_at
-            .and_then(|ms| Local.timestamp_millis_opt(ms).earliest())
-            .map_or_else(
-                || "No snapshots yet".to_owned(),
-                |dt| dt.format("%H:%M:%S").to_string(),
-            );
+        let last_snapshot_text = relative_time(nw.last_snapshot_at);
         DashboardSnapshot {
             total_text: state.format_currency(nw.total, false),
             change_text: state.format_currency(nw.change, true),
@@ -439,6 +645,7 @@ impl DashboardView {
             income_text: state.format_currency(nw.income, true),
             snapshot_count: nw.snapshot_count,
             last_snapshot_text,
+            sparkline: nw.sparkline.clone(),
             currency_kind: s.currency,
             in_group: nw.group_combined,
             nw_chart_open: s.net_worth_chart_open,
@@ -453,11 +660,6 @@ impl DashboardView {
     }
 
     fn render_widgets(&self, snap: &DashboardSnapshot, cx: &App) -> gpui_kit::Div {
-        let currency_label = self
-            .app_state
-            .read(cx)
-            .locale
-            .key(currency::short(snap.currency_kind));
         let snap_count_text = if snap.snapshot_count >= SNAPSHOT_CAP {
             format!("{SNAPSHOT_CAP}+")
         } else {
@@ -472,6 +674,7 @@ impl DashboardView {
         };
         let currency_state = self.app_state.clone();
         let reset_state = self.app_state.clone();
+        let spark = sparkline_canvas(snap.sparkline.clone(), 88.0, 22.0);
 
         h_flex()
             .gap_4()
@@ -485,7 +688,17 @@ impl DashboardView {
                             .items_center()
                             .border_b_1()
                             .border_color(theme::widget_divider())
-                            .child(div().text_sm().text_color(theme::text_secondary()).child("Total"))
+                            .child(
+                                h_flex()
+                                    .gap_3()
+                                    .items_center()
+                                    .child(
+                                        Icon::new(IconName::CircleDollarSign)
+                                            .size(px(18.))
+                                            .text_color(theme::text_secondary()),
+                                    )
+                                    .child(spark),
+                            )
                             .child(
                                 h_flex()
                                     .gap_2()
@@ -501,8 +714,12 @@ impl DashboardView {
                                         Button::new("currency-switch")
                                             .ghost()
                                             .xsmall()
-                                            .label(currency_label)
-                                            .text_color(theme::primary_lighter())
+                                            .w(px(22.))
+                                            .h(px(22.))
+                                            .rounded_full()
+                                            .bg(theme::primary_light())
+                                            .text_color(gpui_kit::rgb(0x151515))
+                                            .icon(IconName::RefreshCw)
                                             .on_click(move |_, _, cx| {
                                                 let next = currency::next(
                                                     currency_state.read(cx).ui.slices.settings.currency,
@@ -535,10 +752,14 @@ impl DashboardView {
                             .items_center()
                             .border_b_1()
                             .border_color(theme::widget_divider())
-                            .child(div().text_sm().text_color(theme::text_secondary()).child("Rate"))
+                            .child(
+                                Icon::new(IconName::TrendingUp)
+                                    .size(px(18.))
+                                    .text_color(theme::text_secondary()),
+                            )
                             .child(
                                 h_flex()
-                                    .gap_1()
+                                    .gap_2()
                                     .items_center()
                                     .child(
                                         div()
@@ -547,14 +768,18 @@ impl DashboardView {
                                             .text_color(theme::currency_gold())
                                             .child(snap.income_text.clone()),
                                     )
-                                    .child(div().text_sm().text_color(theme::text_secondary()).child("/ hr"))
+                                    .child(div().text_sm().text_color(theme::text_secondary()).child("/ h"))
                                     .when(!snap.in_group, |row| {
                                         row.child(
                                             Button::new("reset-income")
                                                 .ghost()
                                                 .xsmall()
-                                                .label("×")
-                                                .text_color(theme::primary_lighter())
+                                                .w(px(20.))
+                                                .h(px(20.))
+                                                .rounded_full()
+                                                .bg(theme::primary_light())
+                                                .text_color(gpui_kit::rgb(0x151515))
+                                                .icon(IconName::X)
                                                 .on_click(move |_, _, cx| {
                                                     let core = Arc::clone(&reset_state.read(cx).core);
                                                     core.spawn({
@@ -575,7 +800,7 @@ impl DashboardView {
                             .items_center()
                             .text_xs()
                             .child(div().text_color(theme::text_secondary()).child("Income"))
-                            .child(div().text_color(rgb_white()).child("Based on current session")),
+                            .child(div().text_color(rgb_white()).child("Based on last hour")),
                     ),
             )
             .child(
@@ -588,7 +813,11 @@ impl DashboardView {
                             .items_center()
                             .border_b_1()
                             .border_color(theme::widget_divider())
-                            .child(div().text_sm().text_color(theme::text_secondary()).child("Count"))
+                            .child(
+                                Icon::new(IconName::RefreshCw)
+                                    .size(px(18.))
+                                    .text_color(theme::text_secondary()),
+                            )
                             .child(
                                 div()
                                     .text_lg()
@@ -603,7 +832,7 @@ impl DashboardView {
                             .justify_between()
                             .items_center()
                             .text_xs()
-                            .child(div().text_color(theme::text_secondary()).child("Snapshots"))
+                            .child(div().text_color(theme::text_secondary()).child("Snapshot count"))
                             .child(div().text_color(rgb_white()).child(snap.last_snapshot_text.clone())),
                     ),
             )
@@ -706,22 +935,46 @@ impl DashboardView {
                             .justify_between()
                             .items_center()
                             .child(
-                                Button::new("toggle-nw-chart")
-                                    .ghost()
-                                    .small()
-                                    .label(if nw_open {
-                                        "▾ Net worth chart"
-                                    } else {
-                                        "▸ Net worth chart"
-                                    })
-                                    .on_click(move |_, _, cx| {
-                                        toggle_nw_state.read(cx).update_settings(SettingsPatch {
-                                            net_worth_chart_open: Some(!nw_open),
-                                            ..SettingsPatch::default()
-                                        });
-                                    }),
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(
+                                        Icon::new(IconName::TrendingUp)
+                                            .size(px(14.))
+                                            .text_color(theme::text_secondary()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(theme::text_secondary())
+                                            .child("NET WORTH HISTORY CHART"),
+                                    ),
                             )
-                            .child(span_bar),
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .when(nw_open, |row| row.child(span_bar))
+                                    .child(
+                                        Button::new("toggle-nw-chart")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(if nw_open {
+                                                IconName::ChevronUp
+                                            } else {
+                                                IconName::ChevronDown
+                                            })
+                                            .on_click(move |_, _, cx| {
+                                                toggle_nw_state.read(cx).update_settings(
+                                                    SettingsPatch {
+                                                        net_worth_chart_open: Some(!nw_open),
+                                                        ..SettingsPatch::default()
+                                                    },
+                                                );
+                                            }),
+                                    ),
+                            ),
                     )
                     .when(nw_open, |card| {
                         card.child(div().px_3().pb_3().child(nw_chart_body))
@@ -741,18 +994,46 @@ impl DashboardView {
                             .justify_between()
                             .items_center()
                             .child(
-                                Button::new("toggle-tab-chart")
-                                    .ghost()
-                                    .small()
-                                    .label(if tab_open { "▾ Tab chart" } else { "▸ Tab chart" })
-                                    .on_click(move |_, _, cx| {
-                                        toggle_tab_state.read(cx).update_settings(SettingsPatch {
-                                            tab_chart_open: Some(!tab_open),
-                                            ..SettingsPatch::default()
-                                        });
-                                    }),
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(
+                                        Icon::new(IconName::Layers)
+                                            .size(px(14.))
+                                            .text_color(theme::text_secondary()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(theme::text_secondary())
+                                            .child("TAB BREAKDOWN HISTORY CHART"),
+                                    ),
                             )
-                            .child(tab_pills),
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .when(tab_open, |row| row.child(tab_pills))
+                                    .child(
+                                        Button::new("toggle-tab-chart")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(if tab_open {
+                                                IconName::ChevronUp
+                                            } else {
+                                                IconName::ChevronDown
+                                            })
+                                            .on_click(move |_, _, cx| {
+                                                toggle_tab_state.read(cx).update_settings(
+                                                    SettingsPatch {
+                                                        tab_chart_open: Some(!tab_open),
+                                                        ..SettingsPatch::default()
+                                                    },
+                                                );
+                                            }),
+                                    ),
+                            ),
                     )
                     .when(tab_open, |card| {
                         card.child(div().px_3().pb_3().child(tab_chart_body))
@@ -760,11 +1041,11 @@ impl DashboardView {
             )
     }
 
-    fn render_items(&self, snap: &DashboardSnapshot, cx: &App) -> gpui_kit::Div {
-        let (row_count, subtotal_chaos, row_keys) = {
+    fn render_items(&self, snap: &DashboardSnapshot, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let (row_count, subtotal_chaos, row_keys, tabs) = {
             let table = self.table_state.read(cx);
             let del = table.delegate();
-            (del.rows.len(), del.subtotal_chaos(), del.row_keys())
+            (del.rows.len(), del.subtotal_chaos(), del.row_keys(), del.tabs.clone())
         };
         let subtotal_text = self.app_state.read(cx).format_currency(subtotal_chaos, false);
         let fetched_label = snap.prices_fetched_at.and_then(|ms| {
@@ -775,9 +1056,100 @@ impl DashboardView {
         });
         let toggle_items_state = self.app_state.clone();
         let export_state = self.app_state.clone();
+        let export_disabled = row_keys.is_empty();
         let items_open = snap.items_open;
+        let comparison = self.comparison_mode;
+        let hidden_cols = self.hidden_cols.clone();
+        let excluded_tabs = self.excluded_tabs.clone();
+        let view = cx.entity();
+        let view_filter = cx.entity();
+
+        let columns_popover = Popover::new("edit-columns-pop")
+            .anchor(Anchor::TopRight)
+            .trigger(
+                Button::new("edit-columns-btn")
+                    .primary()
+                    .small()
+                    .icon(IconName::Columns3)
+                    .label("EDIT COLUMNS"),
+            )
+            .content(move |_, _, _| {
+                let mut list = v_flex().min_w(px(180.)).gap_2();
+                for (col_ix, label) in COL_LABELS {
+                    let visible = !hidden_cols.contains(&col_ix);
+                    let view = view.clone();
+                    list = list.child(
+                        Checkbox::new(("col-vis", col_ix))
+                            .label(label)
+                            .checked(visible)
+                            .on_change(move |_, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    if !this.hidden_cols.remove(&col_ix) {
+                                        this.hidden_cols.insert(col_ix);
+                                    }
+                                    this.sync_table(cx);
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
+                list
+            });
+
+        let filter_popover = Popover::new("create-filter-pop")
+            .anchor(Anchor::TopRight)
+            .trigger(
+                Button::new("create-filter-btn")
+                    .primary()
+                    .small()
+                    .icon(IconName::ListFilter)
+                    .label("CREATE FILTER"),
+            )
+            .content(move |_, _, _| {
+                let mut list = v_flex().min_w(px(200.)).gap_2();
+                if tabs.is_empty() {
+                    list = list.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme::text_secondary())
+                            .child("No tabs in latest snapshot."),
+                    );
+                } else {
+                    for (tab_ix, tab) in tabs.iter().enumerate() {
+                        let tab_idx_u32 = tab_ix as u32;
+                        let included = !excluded_tabs.contains(&tab_idx_u32);
+                        let view = view_filter.clone();
+                        list = list.child(
+                            Checkbox::new(("tab-filter", tab_ix))
+                                .label(tab.name.clone())
+                                .checked(included)
+                                .on_change(move |_, _, cx| {
+                                    view.update(cx, |this, cx| {
+                                        if !this.excluded_tabs.remove(&tab_idx_u32) {
+                                            this.excluded_tabs.insert(tab_idx_u32);
+                                        }
+                                        this.sync_table(cx);
+                                        cx.notify();
+                                    });
+                                }),
+                        );
+                    }
+                }
+                div()
+                    .id("tab-filter-scroll")
+                    .max_h(px(260.))
+                    .overflow_y_scroll()
+                    .child(list)
+            });
+
+        let header_title = if comparison {
+            "ITEMS COMPARISON"
+        } else {
+            "ITEMS RECORDED IN THE LATEST SNAPSHOT"
+        };
 
         v_flex()
+            .when(items_open, |card| card.flex_1().min_h_0())
             .rounded_sm()
             .bg(theme::paper())
             .border_1()
@@ -789,33 +1161,61 @@ impl DashboardView {
                     .justify_between()
                     .items_center()
                     .child(
-                        Button::new("toggle-items")
-                            .ghost()
-                            .small()
-                            .label(if items_open { "▾ Items" } else { "▸ Items" })
-                            .on_click(move |_, _, cx| {
-                                toggle_items_state.read(cx).update_settings(SettingsPatch {
-                                    items_open: Some(!items_open),
-                                    ..SettingsPatch::default()
-                                });
-                            }),
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                Icon::new(IconName::RefreshCw)
+                                    .size(px(14.))
+                                    .text_color(theme::text_secondary()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(theme::text_secondary())
+                                    .child(header_title),
+                            ),
                     )
-                    .when_some(fetched_label, |row, label| {
-                        row.child(
-                            Button::new("ninja-link")
-                                .ghost()
-                                .xsmall()
-                                .label(label)
-                                .text_color(theme::text_secondary())
-                                .on_click(|_, _, _| {
-                                    let _ = links::open(allowed_links::POE_NINJA);
-                                }),
-                        )
-                    }),
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .when_some(fetched_label, |row, label| {
+                                row.child(
+                                    Button::new("ninja-link")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(label)
+                                        .text_color(theme::text_secondary())
+                                        .on_click(|_, _, _| {
+                                            let _ = links::open(allowed_links::POE_NINJA);
+                                        }),
+                                )
+                            })
+                            .child(
+                                Button::new("toggle-items")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(if items_open {
+                                        IconName::ChevronUp
+                                    } else {
+                                        IconName::ChevronDown
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        toggle_items_state.read(cx).update_settings(SettingsPatch {
+                                            items_open: Some(!items_open),
+                                            ..SettingsPatch::default()
+                                        });
+                                    }),
+                            ),
+                    ),
             )
             .when(items_open, |section| {
                 section.child(
                     v_flex()
+                        .flex_1()
+                        .min_h_0()
                         .gap_3()
                         .px_4()
                         .pb_4()
@@ -829,44 +1229,127 @@ impl DashboardView {
                                         .gap_3()
                                         .items_center()
                                         .child(
+                                            h_flex()
+                                                .rounded_sm()
+                                                .border_1()
+                                                .border_color(theme::border_subtle())
+                                                .child({
+                                                    let btn = Button::new("view-latest")
+                                                        .small()
+                                                        .icon(IconName::RefreshCw)
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.comparison_mode = false;
+                                                            this.sync_table(cx);
+                                                            cx.notify();
+                                                        }));
+                                                    if !comparison { btn.secondary() } else { btn.ghost() }
+                                                })
+                                                .child({
+                                                    let btn = Button::new("view-compare")
+                                                        .small()
+                                                        .icon(IconName::Columns2)
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.comparison_mode = true;
+                                                            this.sync_table(cx);
+                                                            cx.notify();
+                                                        }));
+                                                    if comparison { btn.secondary() } else { btn.ghost() }
+                                                }),
+                                        )
+                                        .child(
                                             div()
                                                 .w(px(280.))
                                                 .child(Input::new(&self.search_input).cleanable(true)),
                                         )
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .text_color(theme::text_secondary())
-                                                .child(format!("{row_count} items · {subtotal_text}")),
-                                        ),
+                                        .when(row_count > 0, |row| {
+                                            row.child(
+                                                div()
+                                                    .text_sm()
+                                                    .text_color(theme::text_secondary())
+                                                    .child(format!("{row_count} items · {subtotal_text}")),
+                                            )
+                                        }),
                                 )
                                 .child(
-                                    Button::new("export-csv")
-                                        .outline()
-                                        .small()
-                                        .label("Export CSV")
-                                        .disabled(row_keys.is_empty())
-                                        .on_click(move |_, _, cx| {
-                                            let core = Arc::clone(&export_state.read(cx).core);
-                                            let keys = row_keys.clone();
-                                            core.spawn({
-                                                let core = Arc::clone(&core);
-                                                async move {
-                                                    if let Err(error) = csv_export::export(&core, &keys).await {
-                                                        log::warn!("CSV export failed: {error}");
-                                                    }
-                                                }
-                                            });
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(columns_popover)
+                                        .child(filter_popover)
+                                        .child({
+                                            let btn = Button::new("export-csv")
+                                                .small()
+                                                .icon(IconName::Download)
+                                                .label("EXPORT DATA")
+                                                .disabled(row_keys.is_empty())
+                                                .on_click(move |_, _, cx| {
+                                                    let core = Arc::clone(&export_state.read(cx).core);
+                                                    let keys = row_keys.clone();
+                                                    core.spawn({
+                                                        let core = Arc::clone(&core);
+                                                        async move {
+                                                            if let Err(error) = csv_export::export(&core, &keys).await {
+                                                                log::warn!("CSV export failed: {error}");
+                                                            }
+                                                        }
+                                                    });
+                                                });
+                                            if export_disabled {
+                                                btn.outline()
+                                            } else {
+                                                btn.primary()
+                                            }
                                         }),
                                 ),
                         )
-                        .child(
-                            div().h(px(460.)).w_full().child(
-                                DataTable::new(&self.table_state)
-                                    .stripe(true)
-                                    .bordered(true),
-                            ),
-                        ),
+                        .child(if row_count == 0 {
+                            let visible_cols = self.visible_cols();
+                            let mut header_row = h_flex()
+                                .px_3()
+                                .py_2()
+                                .border_b_1()
+                                .border_color(theme::border_subtle())
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(theme::text_secondary());
+                            for col_ix in visible_cols {
+                                let label = COL_LABELS
+                                    .iter()
+                                    .find(|(id, _)| *id == col_ix)
+                                    .map_or("", |(_, l)| *l);
+                                let right = matches!(col_ix, 3 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12);
+                                header_row = header_row.child(
+                                    div()
+                                        .flex_1()
+                                        .when(right, |d| d.text_right())
+                                        .child(label),
+                                );
+                            }
+                            v_flex()
+                                .rounded_sm()
+                                .border_1()
+                                .border_color(theme::border_subtle())
+                                .child(header_row)
+                                .child(
+                                    div()
+                                        .p_3()
+                                        .text_xs()
+                                        .text_color(theme::primary_lighter())
+                                        .child("No items found for the selected profile, take a snapshot to begin (top right)"),
+                                )
+                                .into_any_element()
+                        } else {
+                            div()
+                                .flex_1()
+                                .min_h(px(240.))
+                                .w_full()
+                                .child(
+                                    DataTable::new(&self.table_state)
+                                        .stripe(true)
+                                        .bordered(true),
+                                )
+                                .into_any_element()
+                        }),
                 )
             })
     }
@@ -879,19 +1362,15 @@ impl Render for DashboardView {
             self.selected_tab_idx = 0;
         }
 
-        div()
-            .id("net-worth-scroll")
+        v_flex()
             .size_full()
-            .overflow_y_scroll()
+            .min_h_0()
             .bg(theme::background())
             .p_4()
-            .child(
-                v_flex()
-                    .gap_4()
-                    .child(self.render_widgets(&snap, cx))
-                    .child(self.render_charts(&snap, cx))
-                    .child(self.render_items(&snap, cx)),
-            )
+            .gap_4()
+            .child(self.render_widgets(&snap, cx))
+            .child(self.render_charts(&snap, cx))
+            .child(self.render_items(&snap, cx))
     }
 }
 
@@ -904,6 +1383,90 @@ fn widget_card(_cx: &App) -> gpui_kit::Div {
         .bg(theme::widget_bg())
         .border_1()
         .border_color(theme::border_subtle())
+}
+
+fn relative_time(last_snapshot_at: Option<i64>) -> String {
+    let Some(ms) = last_snapshot_at else {
+        return "No snapshots yet".to_owned();
+    };
+    let secs = (chrono::Utc::now().timestamp_millis() - ms).max(0) / 1000;
+    if secs < 60 {
+        "just now".to_owned()
+    } else if secs < 3600 {
+        format!("{}m ago", secs / 60)
+    } else if secs < 86_400 {
+        format!("{}h ago", secs / 3600)
+    } else {
+        format!("{}d ago", secs / 86_400)
+    }
+}
+
+fn normalize_sparkline(points: &[f64], bounds: Bounds<Pixels>) -> Vec<Point<Pixels>> {
+    if points.len() < 2 {
+        return Vec::new();
+    }
+    let min = points.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = points.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let span = max - min;
+    let pad = 2.0_f32;
+    let left = f32::from(bounds.origin.x);
+    let top = f32::from(bounds.origin.y) + pad;
+    let width = f32::from(bounds.size.width).max(1.0);
+    let height = (f32::from(bounds.size.height) - pad * 2.0).max(1.0);
+    let count = (points.len() - 1) as f32;
+
+    points
+        .iter()
+        .enumerate()
+        .map(|(i, &val)| {
+            let x = left + (i as f32 / count) * width;
+            let norm = if span.abs() < f64::EPSILON {
+                0.5
+            } else {
+                ((val - min) / span) as f32
+            };
+            let y = top + (1.0 - norm) * height;
+            point(px(x), px(y))
+        })
+        .collect()
+}
+
+fn sparkline_canvas(points: Vec<f64>, width: f32, height: f32) -> AnyElement {
+    if points.len() < 2 {
+        return div().w(px(width)).h(px(height)).into_any_element();
+    }
+    canvas(
+        move |bounds, _, _| normalize_sparkline(&points, bounds),
+        |bounds, pts, window, _| {
+            if pts.len() < 2 {
+                return;
+            }
+            let bottom = bounds.origin.y + bounds.size.height;
+            let mut fill = PathBuilder::fill();
+            fill.move_to(point(pts[0].x, bottom));
+            for &pt in &pts {
+                fill.line_to(pt);
+            }
+            if let Some(last) = pts.last() {
+                fill.line_to(point(last.x, bottom));
+            }
+            if let Ok(path) = fill.build() {
+                window.paint_path(path, rgba(0xe91e632e));
+            }
+
+            let mut stroke = PathBuilder::stroke(px(1.75));
+            stroke.move_to(pts[0]);
+            for &pt in &pts[1..] {
+                stroke.line_to(pt);
+            }
+            if let Ok(path) = stroke.build() {
+                window.paint_path(path, theme::primary_light());
+            }
+        },
+    )
+    .w(px(width))
+    .h(px(height))
+    .into_any_element()
 }
 
 fn rgb_white() -> gpui_kit::Hsla {
@@ -975,5 +1538,19 @@ mod tests {
         assert_eq!(filtered[0].name, "Divine Orb");
         assert_eq!(filtered[1].name, "Chaos Orb");
         assert_eq!(cumulative_totals(&filtered), vec![300.0, 350.0]);
+    }
+
+    #[test]
+    fn sparkline_normalization_handles_flat_and_ascending_series() {
+        let box_bounds = gpui_kit::bounds(point(px(0.0), px(0.0)), gpui_kit::size(px(100.0), px(20.0)));
+        assert!(normalize_sparkline(&[10.0], box_bounds).is_empty());
+
+        let flat = normalize_sparkline(&[5.0, 5.0, 5.0], box_bounds);
+        assert_eq!(flat.len(), 3);
+        assert_eq!(flat[0].y, flat[1].y);
+
+        let asc = normalize_sparkline(&[0.0, 50.0, 100.0], box_bounds);
+        assert_eq!(asc.len(), 3);
+        assert!(asc[0].y > asc[1].y && asc[1].y > asc[2].y);
     }
 }

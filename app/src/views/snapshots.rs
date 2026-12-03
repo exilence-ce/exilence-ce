@@ -5,19 +5,21 @@ use std::sync::Arc;
 
 use chrono::{Local, TimeZone as _};
 use exilence_core::snapshot_removal;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AsyncApp, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use ipc::command::SnapshotEntry;
 
 use crate::state::AppState;
+use crate::theme;
 
 /// Toggles `id` in `set`.
 pub fn toggle_selected(set: &mut HashSet<String>, id: &str) {
@@ -180,10 +182,9 @@ impl Render for SnapshotsView {
                             .child(div().text_sm().child(timestamp))
                             .when(!entry.item_detail, |row| {
                                 row.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("summary only"),
+                                    Icon::new(IconName::TriangleAlert)
+                                        .size(px(14.))
+                                        .text_color(cx.theme().warning),
                                 )
                             }),
                     )
@@ -193,55 +194,7 @@ impl Render for SnapshotsView {
 
         v_flex()
             .size_full()
-            .gap_4()
-            .p_4()
-            .child(
-                h_flex()
-                    .justify_between()
-                    .items_center()
-                    .child(div().text_lg().font_semibold().child("Snapshots"))
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(
-                                Button::new("snap-refresh")
-                                    .outline()
-                                    .small()
-                                    .label("Refresh")
-                                    .disabled(self.loading)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.reload(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("snap-select-all")
-                                    .ghost()
-                                    .small()
-                                    .label(if all_selected { "Clear" } else { "Select All" })
-                                    .disabled(self.entries.is_empty())
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if all_selected {
-                                            this.selected.clear();
-                                        } else {
-                                            this.selected =
-                                                this.entries.iter().map(|e| e.id.clone()).collect();
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("snap-remove")
-                                    .danger()
-                                    .small()
-                                    .label(format!("Remove Selected ({selected_count})"))
-                                    .disabled(selected_count == 0 || busy || self.removing)
-                                    .loading(self.removing)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.remove_selected(cx);
-                                    })),
-                            ),
-                    ),
-            )
+            .gap_3()
             .child(
                 div()
                     .id("snapshots-scroll")
@@ -252,12 +205,45 @@ impl Render for SnapshotsView {
                         div()
                             .py_8()
                             .text_sm()
-                            .text_color(cx.theme().muted_foreground)
+                            .text_color(theme::text_secondary())
                             .child("No snapshots recorded for the active profile.")
                             .into_any_element()
                     } else {
                         rows.into_any_element()
                     }),
+            )
+            .child(
+                h_flex()
+                    .pt_2()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        Button::new("snap-select-all")
+                            .ghost()
+                            .small()
+                            .label(if all_selected { "CLEAR" } else { "SELECT ALL" })
+                            .disabled(self.entries.is_empty())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if all_selected {
+                                    this.selected.clear();
+                                } else {
+                                    this.selected =
+                                        this.entries.iter().map(|e| e.id.clone()).collect();
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("snap-remove")
+                            .primary()
+                            .small()
+                            .label(format!("REMOVE ({selected_count})"))
+                            .disabled(selected_count == 0 || busy || self.removing)
+                            .loading(self.removing)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.remove_selected(cx);
+                            })),
+                    ),
             )
     }
 }

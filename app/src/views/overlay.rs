@@ -1,5 +1,6 @@
 //! Compact always-on-top Net Worth overlay window (`WindowKind::PopUp`) matching Exilence CE colors.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
@@ -7,8 +8,7 @@ use gpui_kit::{
     Render, Styled as _, Subscription, Window, WindowBounds, WindowKind, WindowOptions, bounds,
     div, point, px, size,
 };
-use ipc::command::SettingsPatch;
-use ipc::currency;
+use ipc::slices::Currency;
 
 use crate::state::AppState;
 use crate::theme;
@@ -32,84 +32,93 @@ impl OverlayView {
 
 impl Render for OverlayView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (total_text, change_text, change_val, income_text, currency_label) = {
+        let (total_text, income_text, unit) = {
             let state = self.app_state.read(cx);
             let nw = &state.ui.slices.net_worth;
+            let unit = match state.ui.slices.settings.currency {
+                Currency::Chaos => "c",
+                Currency::Exalted => "ex",
+                Currency::Divine => "div",
+            };
             (
                 state.format_currency(nw.total, false),
-                state.format_currency(nw.change, true),
-                nw.change,
-                format!("{}/hr", state.format_currency(nw.income, false)),
-                state.locale.key(currency::short(state.ui.slices.settings.currency)),
+                state.format_currency(nw.income, true),
+                unit,
             )
-        };
-        let curr_state = self.app_state.clone();
-        let change_color = if change_val > 0.0 {
-            theme::positive()
-        } else if change_val < 0.0 {
-            theme::negative()
-        } else {
-            theme::text_secondary()
         };
 
         v_flex()
             .size_full()
-            .justify_between()
-            .p_3()
             .bg(theme::widget_bg())
             .border_1()
             .border_color(theme::border_subtle())
             .child(
                 h_flex()
+                    .px_3()
+                    .py_1p5()
                     .justify_between()
                     .items_center()
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_semibold()
-                            .text_color(theme::currency_gold())
-                            .child(total_text),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .child(
-                                Button::new("overlay-curr")
-                                    .ghost()
-                                    .xsmall()
-                                    .label(currency_label)
-                                    .text_color(theme::primary_lighter())
-                                    .on_click(move |_, _, cx| {
-                                        let next = currency::next(
-                                            curr_state.read(cx).ui.slices.settings.currency,
-                                        );
-                                        curr_state.read(cx).update_settings(SettingsPatch {
-                                            currency: Some(next),
-                                            ..SettingsPatch::default()
-                                        });
-                                    }),
-                            )
-                            .child(
-                                Button::new("overlay-close")
-                                    .ghost()
-                                    .xsmall()
-                                    .label("×")
-                                    .on_click(|_, window, _| {
-                                        window.remove_window();
-                                    }),
-                            ),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .justify_between()
-                    .items_center()
-                    .child(div().text_xs().text_color(change_color).child(change_text))
+                    .bg(theme::title_bar())
                     .child(
                         div()
                             .text_xs()
-                            .text_color(theme::text_secondary())
-                            .child(income_text),
+                            .font_semibold()
+                            .text_color(theme::primary_light())
+                            .child("Net worth"),
+                    )
+                    .child(
+                        Button::new("overlay-close")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::X)
+                            .on_click(|_, window, _| {
+                                window.remove_window();
+                            }),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .justify_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .child(div().text_xs().text_color(theme::text_secondary()).child("Total"))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(theme::currency_gold())
+                                    .child(total_text),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .child(div().text_xs().text_color(theme::text_secondary()).child("Income"))
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_semibold()
+                                            .text_color(theme::currency_gold())
+                                            .child(income_text),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme::text_secondary())
+                                            .child(format!("/ h ({unit})")),
+                                    ),
+                            ),
                     ),
             )
     }

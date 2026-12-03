@@ -1,24 +1,48 @@
-//! Profiles view: list, activate, create, edit, and remove tracking profiles.
+//! Centered Create / Edit Profile modal form matching original Exilence CE.
 
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use exilence_core::profiles;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+    Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, AsyncApp, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription,
-    WeakEntity, Window, div, px,
+    Anchor, AppContext as _, AsyncApp, Context, Entity, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, WeakEntity, Window, div, px, rgb,
 };
 use ipc::command::{NewProfile, ProfileOptions};
 use ipc::slices::Profile;
 
 use crate::state::AppState;
+use crate::theme;
+
+const PREFIXES: &[&str] = &[
+    "Divine", "Exalted", "Chaos", "Vaal", "Mirror", "Elder", "Shaper", "Crimson",
+    "Golden", "Ancient", "Eternal", "Runic", "Abyssal", "Astral",
+];
+
+const SUFFIXES: &[&str] = &[
+    "Trader", "Exile", "Delver", "Crafter", "Farmer", "Mapper", "Bosskiller",
+    "Hoarder", "Alchemist", "Raider", "Seeker", "Runner", "Collector", "Tracker",
+];
+
+/// Generates a random two-word PoE-themed profile name.
+pub fn random_profile_name() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos()) as usize;
+    let p = PREFIXES[nanos % PREFIXES.len()];
+    let s = SUFFIXES[(nanos / PREFIXES.len()) % SUFFIXES.len()];
+    format!("{p} {s}")
+}
 
 /// Toggles `id` membership in `ids`.
 pub fn toggle_id(ids: &mut Vec<String>, id: &str) {
@@ -60,7 +84,16 @@ pub fn build_new_profile(
     })
 }
 
-/// Profiles management view.
+fn parse_tab_colour(hex: &str) -> Hsla {
+    let clean = hex.trim().trim_start_matches('#');
+    u32::from_str_radix(clean, 16)
+        .ok()
+        .filter(|_| clean.len() == 6)
+        .map(|val| rgb(val).into())
+        .unwrap_or_else(theme::border_subtle)
+}
+
+/// Centered Create / Edit Profile modal form.
 pub struct ProfilesView {
     app_state: Entity<AppState>,
     editing_id: Option<String>,
@@ -103,7 +136,13 @@ impl ProfilesView {
         }
     }
 
-    fn start_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Returns whether the Create/Edit Profile modal is currently open.
+    pub const fn is_open(&self) -> bool {
+        self.creating || self.editing_id.is_some()
+    }
+
+    /// Opens the modal in Create Profile mode with a random initial name.
+    pub fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.creating = true;
         self.editing_id = None;
         self.selected_league.clear();
@@ -122,14 +161,16 @@ impl ProfilesView {
         self.include_equipment = false;
         self.include_inventory = false;
         self.error = None;
+        let initial_name = random_profile_name();
         self.name_input.update(cx, |input, cx| {
-            input.set_value("", window, cx);
+            input.set_value(initial_name, window, cx);
         });
         self.load_options(None, cx);
         cx.notify();
     }
 
-    fn start_edit(&mut self, profile: Profile, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the modal in Edit Profile mode for `profile`.
+    pub fn open_edit(&mut self, profile: Profile, window: &mut Window, cx: &mut Context<Self>) {
         self.creating = false;
         self.editing_id = Some(profile.id.clone());
         self.selected_league = profile.league_id.clone();
@@ -146,7 +187,8 @@ impl ProfilesView {
         cx.notify();
     }
 
-    fn close_editor(&mut self, cx: &mut Context<Self>) {
+    /// Closes the modal without saving.
+    pub fn close(&mut self, cx: &mut Context<Self>) {
         self.creating = false;
         self.editing_id = None;
         self.error = None;
@@ -256,361 +298,462 @@ impl ProfilesView {
         })
         .detach();
     }
-}
 
-impl Render for ProfilesView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (profiles_list, active_id, price_leagues, busy) = {
-            let state = self.app_state.read(cx);
-            (
-                state.ui.slices.profiles.profiles.clone(),
-                state.ui.slices.profiles.active_profile_id.clone(),
-                state.ui.slices.profiles.price_leagues.clone(),
-                state.ui.slices.status.operation_running,
-            )
+    fn render_price_league_field(&self, price_choices: &[String], cx: &mut Context<Self>) -> gpui_kit::Div {
+        let selected = if self.selected_price_league.is_empty() {
+            "Select pricing league".to_owned()
+        } else {
+            self.selected_price_league.clone()
         };
-        let can_delete = profiles_list.len() > 1 && !busy;
+        let choices = price_choices.to_vec();
+        let current = self.selected_price_league.clone();
+        let view = cx.entity();
 
-        let mut list_col = v_flex().w(px(360.)).h_full().gap_3();
-        list_col = list_col.child(
-            h_flex()
-                .justify_between()
-                .items_center()
-                .child(div().text_lg().font_semibold().child("Profiles"))
-                .child(
-                    Button::new("new-profile")
-                        .primary()
+        field_box("Select pricing league *").child(
+            Popover::new("prof-price-league-pop")
+                .anchor(Anchor::TopLeft)
+                .trigger(
+                    Button::new("prof-price-league-btn")
+                        .ghost()
                         .small()
-                        .label("New Profile")
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.start_create(window, cx);
-                        })),
-                ),
-        );
-
-        let mut cards = v_flex().gap_2();
-        for (idx, profile) in profiles_list.iter().enumerate() {
-            let is_active = active_id.as_deref() == Some(profile.id.as_str());
-            let pid_activate = profile.id.clone();
-            let pid_remove = profile.id.clone();
-            let profile_for_edit = profile.clone();
-            let state_activate = self.app_state.clone();
-            let state_remove = self.app_state.clone();
-
-            cards = cards.child(
-                v_flex()
-                    .gap_2()
-                    .p_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(if is_active {
-                        cx.theme().primary
-                    } else {
-                        cx.theme().border
-                    })
-                    .bg(cx.theme().group_box)
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .items_center()
-                            .child(div().font_semibold().child(profile.name.clone()))
-                            .when(is_active, |row| {
-                                row.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().primary)
-                                        .child("Active"),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!(
-                                "{} · {} · {} tabs",
-                                profile.league_id,
-                                profile.price_league_id,
-                                profile.stash_tab_ids.len()
-                            )),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .when(!is_active, |row| {
-                                row.child(
-                                    Button::new(("activate-profile", idx))
-                                        .outline()
-                                        .xsmall()
-                                        .label("Activate")
-                                        .disabled(busy)
-                                        .on_click(move |_, _, cx| {
-                                            let core = Arc::clone(&state_activate.read(cx).core);
-                                            let id = pid_activate.clone();
-                                            core.spawn({
-                                                let core = Arc::clone(&core);
-                                                async move {
-                                                    if let Err(err) =
-                                                        profiles::set_active(&core, id).await
-                                                    {
-                                                        log::warn!("set_active failed: {err}");
-                                                    }
-                                                }
-                                            });
-                                        }),
-                                )
-                            })
-                            .child(
-                                Button::new(("edit-profile", idx))
+                        .w_full()
+                        .justify_between()
+                        .label(selected)
+                        .icon(IconName::ChevronDown),
+                )
+                .content(move |_, _, cx| {
+                    let popover = cx.entity();
+                    let mut list = v_flex().min_w(px(380.)).max_h(px(220.)).gap_1();
+                    for (idx, pl) in choices.iter().enumerate() {
+                        let active = current == *pl;
+                        let pl_val = pl.clone();
+                        let view = view.clone();
+                        let popover = popover.clone();
+                        list = list.child(
+                            div().when(active, |row| row.bg(theme::nav_active_bg())).child(
+                                Button::new(("prof-pl-opt", idx))
                                     .ghost()
-                                    .xsmall()
-                                    .label("Edit")
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.start_edit(profile_for_edit.clone(), window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new(("delete-profile", idx))
-                                    .danger()
-                                    .xsmall()
-                                    .label("Delete")
-                                    .disabled(!can_delete)
-                                    .on_click(move |_, _, cx| {
-                                        let core = Arc::clone(&state_remove.read(cx).core);
-                                        let id = pid_remove.clone();
-                                        core.spawn({
-                                            let core = Arc::clone(&core);
-                                            async move {
-                                                if let Err(err) = profiles::remove(&core, id).await {
-                                                    log::warn!("remove profile failed: {err}");
-                                                }
-                                            }
+                                    .small()
+                                    .w_full()
+                                    .justify_start()
+                                    .label(pl.clone())
+                                    .on_click(move |_, window, cx| {
+                                        view.update(cx, |this, cx| {
+                                            this.selected_price_league = pl_val.clone();
+                                            cx.notify();
                                         });
+                                        popover.update(cx, |p, cx| p.dismiss(window, cx));
                                     }),
                             ),
+                        );
+                    }
+                    div()
+                        .id("prof-pl-scroll")
+                        .max_h(px(220.))
+                        .overflow_y_scroll()
+                        .child(list)
+                }),
+        )
+    }
+
+    fn render_league_field(&self, leagues: &[String], cx: &mut Context<Self>) -> gpui_kit::Div {
+        let selected = if self.selected_league.is_empty() {
+            "Select league".to_owned()
+        } else {
+            self.selected_league.clone()
+        };
+        let choices = leagues.to_vec();
+        let current = self.selected_league.clone();
+        let view = cx.entity();
+
+        field_box("Select league *").child(
+            Popover::new("prof-league-pop")
+                .anchor(Anchor::TopLeft)
+                .trigger(
+                    Button::new("prof-league-btn")
+                        .ghost()
+                        .small()
+                        .w_full()
+                        .justify_between()
+                        .label(selected)
+                        .icon(IconName::ChevronDown),
+                )
+                .content(move |_, _, cx| {
+                    let popover = cx.entity();
+                    let mut list = v_flex().min_w(px(380.)).gap_1();
+                    for (idx, league) in choices.iter().enumerate() {
+                        let active = current == *league;
+                        let league_val = league.clone();
+                        let view = view.clone();
+                        let popover = popover.clone();
+                        list = list.child(
+                            div().when(active, |row| row.bg(theme::nav_active_bg())).child(
+                                Button::new(("prof-league-opt", idx))
+                                    .ghost()
+                                    .small()
+                                    .w_full()
+                                    .justify_start()
+                                    .label(league.clone())
+                                    .on_click(move |_, window, cx| {
+                                        view.update(cx, |this, cx| {
+                                            this.selected_league = league_val.clone();
+                                            this.selected_tabs.clear();
+                                            this.selected_character = None;
+                                            this.include_equipment = false;
+                                            this.include_inventory = false;
+                                            this.load_options(Some(league_val.clone()), cx);
+                                        });
+                                        popover.update(cx, |p, cx| p.dismiss(window, cx));
+                                    }),
+                            ),
+                        );
+                    }
+                    div()
+                        .id("prof-league-scroll")
+                        .max_h(px(220.))
+                        .overflow_y_scroll()
+                        .child(list)
+                }),
+        )
+    }
+
+    fn render_tabs_field(
+        &self,
+        tabs: &[ipc::command::StashTab],
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        let mut chips = h_flex().flex_1().min_w_0().gap_1().flex_wrap().items_center();
+        for (idx, tab_id) in self.selected_tabs.iter().enumerate() {
+            let (name, colour) = tabs
+                .iter()
+                .find(|t| t.id == *tab_id)
+                .map(|t| (t.name.clone(), parse_tab_colour(t.colour.as_deref().unwrap_or(""))))
+                .unwrap_or_else(|| (tab_id.clone(), theme::border_subtle()));
+            let remove_id = tab_id.clone();
+            chips = chips.child(
+                h_flex()
+                    .gap_1()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(colour)
+                    .bg(theme::widget_bg())
+                    .items_center()
+                    .child(div().text_xs().child(name))
+                    .child(
+                        Button::new(("remove-tab-chip", idx))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::X)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                toggle_id(&mut this.selected_tabs, &remove_id);
+                                cx.notify();
+                            })),
                     ),
             );
         }
 
-        list_col = list_col.child(
-            div()
-                .id("profiles-list-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(cards),
-        );
+        let all_tabs = tabs.to_vec();
+        let selected_tabs = self.selected_tabs.clone();
+        let view = cx.entity();
 
-        let editor = if self.creating || self.editing_id.is_some() {
-            let title = if self.editing_id.is_some() {
-                "Edit Profile"
-            } else {
-                "New Profile"
-            };
-            let leagues = self
-                .options
-                .as_ref()
-                .map(|o| o.leagues.clone())
-                .unwrap_or_default();
-            let tabs = self
-                .options
-                .as_ref()
-                .map(|o| o.stash_tabs.clone())
-                .unwrap_or_default();
-            let characters = self
-                .options
-                .as_ref()
-                .map(|o| o.characters.clone())
-                .unwrap_or_default();
-
-            let mut league_row = h_flex().gap_1().flex_wrap();
-            for (idx, league) in leagues.iter().enumerate() {
-                let active = self.selected_league == *league;
-                let league_name = league.clone();
-                let btn = Button::new(("prof-league", idx))
-                    .xsmall()
-                    .label(league.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected_league = league_name.clone();
-                        this.selected_tabs.clear();
-                        this.selected_character = None;
-                        this.load_options(Some(league_name.clone()), cx);
-                    }));
-                league_row = league_row.child(if active { btn.primary() } else { btn.outline() });
-            }
-
-            let mut price_row = h_flex().gap_1().flex_wrap();
-            let price_choices = if price_leagues.is_empty() {
-                leagues.clone()
-            } else {
-                price_leagues
-            };
-            for (idx, pl) in price_choices.iter().enumerate() {
-                let active = self.selected_price_league == *pl;
-                let pl_name = pl.clone();
-                let btn = Button::new(("prof-price-league", idx))
-                    .xsmall()
-                    .label(pl.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected_price_league = pl_name.clone();
-                        cx.notify();
-                    }));
-                price_row = price_row.child(if active { btn.primary() } else { btn.outline() });
-            }
-
-            let mut tab_list = v_flex().gap_1();
-            for (idx, tab) in tabs.iter().enumerate() {
-                let checked = self.selected_tabs.contains(&tab.id);
-                let tab_id = tab.id.clone();
-                tab_list = tab_list.child(
-                    Checkbox::new(("prof-tab", idx))
-                        .label(tab.name.clone())
-                        .checked(checked)
-                        .on_change(cx.listener(move |this, _, _, cx| {
-                            toggle_id(&mut this.selected_tabs, &tab_id);
-                            cx.notify();
-                        })),
-                );
-            }
-
-            let mut char_row = h_flex().gap_1().flex_wrap().child(
-                Button::new("prof-char-none")
-                    .xsmall()
-                    .label("None")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.selected_character = None;
-                        cx.notify();
-                    })),
-            );
-            for (idx, ch) in characters.iter().enumerate() {
-                let active = self.selected_character.as_deref() == Some(ch.as_str());
-                let ch_name = ch.clone();
-                let btn = Button::new(("prof-char", idx))
-                    .xsmall()
-                    .label(ch.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected_character = Some(ch_name.clone());
-                        cx.notify();
-                    }));
-                char_row = char_row.child(if active { btn.primary() } else { btn.outline() });
-            }
-
-            div()
-                .id("profile-editor-scroll")
-                .flex_1()
-                .h_full()
-                .overflow_y_scroll()
-                .p_4()
-                .rounded_md()
-                .border_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().group_box)
-                .child(
-                    v_flex()
-                        .gap_3()
-                        .child(div().text_base().font_semibold().child(title))
-                        .child(Input::new(&self.name_input))
-                        .when(self.loading_options, |col| {
-                            col.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("Loading leagues and stash tabs..."),
-                            )
-                        })
-                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child("League"))
-                        .child(league_row)
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Price League"),
-                        )
-                        .child(price_row)
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Stash Tabs"),
-                        )
-                        .child(tab_list)
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Character"),
-                        )
-                        .child(char_row)
-                        .child(
-                            h_flex()
-                                .gap_4()
-                                .child(
-                                    Checkbox::new("prof-include-inv")
-                                        .label("Include Inventory")
-                                        .checked(self.include_inventory)
-                                        .on_change(cx.listener(|this, checked, _, cx| {
-                                            this.include_inventory = *checked;
+        let picker = Popover::new("prof-tabs-pop")
+            .anchor(Anchor::TopLeft)
+            .trigger(
+                Button::new("prof-tabs-btn")
+                    .ghost()
+                    .small()
+                    .w_full()
+                    .justify_between()
+                    .label("Add/remove tabs")
+                    .icon(IconName::ChevronDown),
+            )
+            .content(move |_, _, _cx| {
+                let mut list = v_flex().min_w(px(380.)).gap_1();
+                if all_tabs.is_empty() {
+                    list = list.child(
+                        div()
+                            .p_2()
+                            .text_xs()
+                            .text_color(theme::text_secondary())
+                            .child("No stash tabs in this league."),
+                    );
+                } else {
+                    for (idx, tab) in all_tabs.iter().enumerate() {
+                        let checked = selected_tabs.contains(&tab.id);
+                        let tab_id = tab.id.clone();
+                        let view = view.clone();
+                        list = list.child(
+                            div().when(checked, |row| row.bg(theme::nav_active_bg())).child(
+                                Button::new(("prof-tab-opt", idx))
+                                    .ghost()
+                                    .small()
+                                    .w_full()
+                                    .justify_between()
+                                    .label(tab.name.clone())
+                                    .when(checked, |btn| btn.icon(IconName::Check))
+                                    .on_click(move |_, _, cx| {
+                                        view.update(cx, |this, cx| {
+                                            toggle_id(&mut this.selected_tabs, &tab_id);
                                             cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Checkbox::new("prof-include-eq")
-                                        .label("Include Equipment")
-                                        .checked(self.include_equipment)
-                                        .on_change(cx.listener(|this, checked, _, cx| {
-                                            this.include_equipment = *checked;
-                                            cx.notify();
-                                        })),
-                                ),
-                        )
-                        .when_some(self.error.clone(), |col, err| {
-                            col.child(div().text_xs().text_color(cx.theme().danger).child(err))
-                        })
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .child(
-                                    Button::new("prof-save")
-                                        .primary()
-                                        .small()
-                                        .label("Save")
-                                        .disabled(self.saving || busy)
-                                        .loading(self.saving)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.save(cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("prof-cancel")
-                                        .ghost()
-                                        .small()
-                                        .label("Cancel")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.close_editor(cx);
-                                        })),
-                                ),
-                        ),
-                )
-                .into_any_element()
-        } else {
-            div()
-                .flex_1()
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .border_1()
-                .border_color(cx.theme().border)
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child("Select a profile to edit or click New Profile.")
-                .into_any_element()
-        };
+                                        });
+                                    }),
+                            ),
+                        );
+                    }
+                }
+                div()
+                    .id("prof-tabs-scroll")
+                    .max_h(px(220.))
+                    .overflow_y_scroll()
+                    .child(list)
+            });
 
-        h_flex().size_full().gap_4().p_4().child(list_col).child(editor)
+        field_box("Select stash tabs").child(
+            v_flex()
+                .gap_1()
+                .when(!self.selected_tabs.is_empty(), |col| col.child(chips))
+                .child(picker),
+        )
     }
+
+    fn render_character_field(&self, characters: &[String], cx: &mut Context<Self>) -> gpui_kit::Div {
+        let selected = self
+            .selected_character
+            .clone()
+            .unwrap_or_else(|| "None".to_owned());
+        let chars = characters.to_vec();
+        let current = self.selected_character.clone();
+        let view = cx.entity();
+
+        field_box("Select character").child(
+            Popover::new("prof-char-pop")
+                .anchor(Anchor::TopLeft)
+                .trigger(
+                    Button::new("prof-char-btn")
+                        .ghost()
+                        .small()
+                        .w_full()
+                        .justify_between()
+                        .label(selected)
+                        .icon(IconName::ChevronDown),
+                )
+                .content(move |_, _, cx| {
+                    let popover = cx.entity();
+                    let pop_none = popover.clone();
+                    let view_none = view.clone();
+                    let mut list = v_flex().min_w(px(380.)).gap_1().child(
+                        div().when(current.is_none(), |r| r.bg(theme::nav_active_bg())).child(
+                            Button::new("prof-char-opt-none")
+                                .ghost()
+                                .small()
+                                .w_full()
+                                .justify_start()
+                                .label("None")
+                                .on_click(move |_, window, cx| {
+                                    view_none.update(cx, |this, cx| {
+                                        this.selected_character = None;
+                                        this.include_equipment = false;
+                                        this.include_inventory = false;
+                                        cx.notify();
+                                    });
+                                    pop_none.update(cx, |p, cx| p.dismiss(window, cx));
+                                }),
+                        ),
+                    );
+                    for (idx, ch) in chars.iter().enumerate() {
+                        let active = current.as_deref() == Some(ch.as_str());
+                        let ch_val = ch.clone();
+                        let view = view.clone();
+                        let popover = popover.clone();
+                        list = list.child(
+                            div().when(active, |r| r.bg(theme::nav_active_bg())).child(
+                                Button::new(("prof-char-opt", idx))
+                                    .ghost()
+                                    .small()
+                                    .w_full()
+                                    .justify_start()
+                                    .label(ch.clone())
+                                    .on_click(move |_, window, cx| {
+                                        view.update(cx, |this, cx| {
+                                            this.selected_character = Some(ch_val.clone());
+                                            cx.notify();
+                                        });
+                                        popover.update(cx, |p, cx| p.dismiss(window, cx));
+                                    }),
+                            ),
+                        );
+                    }
+                    div()
+                        .id("prof-char-scroll")
+                        .max_h(px(220.))
+                        .overflow_y_scroll()
+                        .child(list)
+                }),
+        )
+    }
+}
+
+impl Render for ProfilesView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.is_open() {
+            return div().into_any_element();
+        }
+
+        let (price_leagues, busy) = {
+            let state = self.app_state.read(cx);
+            (
+                state.ui.slices.profiles.price_leagues.clone(),
+                state.ui.slices.status.operation_running,
+            )
+        };
+        let title = if self.editing_id.is_some() {
+            "Edit profile"
+        } else {
+            "Create profile"
+        };
+        let leagues = self
+            .options
+            .as_ref()
+            .map(|o| o.leagues.clone())
+            .unwrap_or_default();
+        let tabs = self
+            .options
+            .as_ref()
+            .map(|o| o.stash_tabs.clone())
+            .unwrap_or_default();
+        let characters = self
+            .options
+            .as_ref()
+            .map(|o| o.characters.clone())
+            .unwrap_or_default();
+        let price_choices = if price_leagues.is_empty() {
+            leagues.clone()
+        } else {
+            price_leagues
+        };
+        let has_character = self.selected_character.is_some();
+
+        v_flex()
+            .w(px(460.))
+            .max_h(px(680.))
+            .p_6()
+            .gap_4()
+            .rounded_sm()
+            .bg(theme::paper())
+            .border_1()
+            .border_color(theme::border_subtle())
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .child(div().text_lg().font_semibold().child(title))
+            .when(self.loading_options, |col| {
+                col.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_secondary())
+                        .child("Loading leagues and stash tabs..."),
+                )
+            })
+            .child(
+                field_box("Profile name *").child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(div().flex_1().child(Input::new(&self.name_input)))
+                        .child(
+                            Button::new("prof-random-name")
+                                .ghost()
+                                .small()
+                                .icon(IconName::Dices)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    let name = random_profile_name();
+                                    this.name_input.update(cx, |input, cx| {
+                                        input.set_value(name, window, cx);
+                                    });
+                                })),
+                        ),
+                ),
+            )
+            .child(self.render_price_league_field(&price_choices, cx))
+            .child(self.render_league_field(&leagues, cx))
+            .child(self.render_tabs_field(&tabs, cx))
+            .child(self.render_character_field(&characters, cx))
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(
+                        Checkbox::new("prof-include-eq")
+                            .label("Include equipment")
+                            .checked(self.include_equipment)
+                            .disabled(!has_character)
+                            .on_change(cx.listener(|this, checked, _, cx| {
+                                this.include_equipment = *checked;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Checkbox::new("prof-include-inv")
+                            .label("Include inventory")
+                            .checked(self.include_inventory)
+                            .disabled(!has_character)
+                            .on_change(cx.listener(|this, checked, _, cx| {
+                                this.include_inventory = *checked;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when_some(self.error.clone(), |col, err| {
+                col.child(div().text_xs().text_color(theme::negative()).child(err))
+            })
+            .child(
+                h_flex()
+                    .pt_2()
+                    .gap_3()
+                    .justify_end()
+                    .items_center()
+                    .child(
+                        Button::new("prof-cancel")
+                            .ghost()
+                            .small()
+                            .label("CANCEL")
+                            .text_color(theme::primary_lighter())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("prof-save")
+                            .primary()
+                            .small()
+                            .icon(IconName::Save)
+                            .label("SAVE PROFILE")
+                            .disabled(self.saving || busy)
+                            .loading(self.saving)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.save(cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+fn field_box(label: &str) -> gpui_kit::Div {
+    v_flex()
+        .gap_1()
+        .px_3()
+        .py_2()
+        .rounded_sm()
+        .border_1()
+        .border_color(theme::border_subtle())
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme::text_secondary())
+                .child(label.to_owned()),
+        )
 }
 
 #[cfg(test)]
@@ -629,5 +772,11 @@ mod tests {
         let ok = build_new_profile("Main", "Settlers", "Settlers", &ids, None, false, true).unwrap();
         assert_eq!(ok.name, "Main");
         assert!(ok.include_inventory);
+    }
+
+    #[test]
+    fn random_profile_name_generates_two_words() {
+        let name = random_profile_name();
+        assert_eq!(name.split_whitespace().count(), 2);
     }
 }

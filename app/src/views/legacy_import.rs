@@ -6,15 +6,15 @@ use std::sync::Arc;
 use exilence_core::legacy_import;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
-    Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    Context, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Render, Styled as _, Subscription, Window, div, px,
 };
 use ipc::slices::LegacyImportOffer;
 
 use crate::state::AppState;
+use crate::theme;
 
 /// Returns preselected legacy account names from `offer`.
 pub fn preselected_accounts(offer: &LegacyImportOffer) -> HashSet<String> {
@@ -113,29 +113,52 @@ impl Render for LegacyImportView {
         let skip_state = self.app_state.clone();
 
         v_flex()
-            .gap_3()
-            .m_4()
-            .p_4()
-            .rounded_md()
+            .w(px(500.))
+            .max_h(px(620.))
+            .p_6()
+            .gap_4()
+            .rounded_sm()
             .border_1()
-            .border_color(cx.theme().primary)
-            .bg(cx.theme().group_box)
-            .child(div().font_semibold().child("Import from Exilence CE"))
+            .border_color(theme::border_subtle())
+            .bg(theme::paper())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .child(div().text_lg().font_semibold().child("Import from Exilence CE"))
             .child(
                 div()
                     .text_xs()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(theme::text_secondary())
                     .child("Select legacy accounts to import into Exilence CE NG."),
             )
             .child(list)
             .child(
                 h_flex()
-                    .gap_2()
+                    .pt_2()
+                    .gap_3()
+                    .justify_end()
+                    .child(
+                        Button::new("legacy-import-skip")
+                            .ghost()
+                            .small()
+                            .label("SKIP")
+                            .text_color(theme::primary_lighter())
+                            .disabled(running)
+                            .on_click(move |_, _, cx| {
+                                let core = Arc::clone(&skip_state.read(cx).core);
+                                core.spawn({
+                                    let core = Arc::clone(&core);
+                                    async move {
+                                        let _ = legacy_import::skip(&core).await;
+                                    }
+                                });
+                            }),
+                    )
                     .child(
                         Button::new("legacy-import-run")
                             .primary()
                             .small()
-                            .label("Import Selected")
+                            .label("IMPORT")
                             .disabled(import_names.is_empty() || running)
                             .loading(running)
                             .on_click(move |_, _, cx| {
@@ -145,22 +168,6 @@ impl Render for LegacyImportView {
                                     let core = Arc::clone(&core);
                                     async move {
                                         let _ = legacy_import::run(&core, names).await;
-                                    }
-                                });
-                            }),
-                    )
-                    .child(
-                        Button::new("legacy-import-skip")
-                            .ghost()
-                            .small()
-                            .label("Skip")
-                            .disabled(running)
-                            .on_click(move |_, _, cx| {
-                                let core = Arc::clone(&skip_state.read(cx).core);
-                                core.spawn({
-                                    let core = Arc::clone(&core);
-                                    async move {
-                                        let _ = legacy_import::skip(&core).await;
                                     }
                                 });
                             }),

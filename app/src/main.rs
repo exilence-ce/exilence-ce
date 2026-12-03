@@ -2,6 +2,7 @@
 
 mod deep_link;
 mod desktop;
+mod http_client;
 mod state;
 mod theme;
 mod tray;
@@ -135,9 +136,13 @@ fn main() {
     let ui_core = Arc::clone(&core);
     let ui_data_dir = data_dir.clone();
 
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
-        .run(move |cx| {
+    let mut app = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
+    match http_client::ReqwestHttpClient::new(runtime.handle().clone()) {
+        Ok(client) => app = app.with_http_client(Arc::new(client)),
+        Err(error) => log::warn!("cannot initialize image HTTP client: {error}"),
+    }
+
+    app.run(move |cx| {
             gpui_kit::init(cx);
             theme::apply_exilence_dark(cx);
 

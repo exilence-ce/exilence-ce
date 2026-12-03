@@ -2505,10 +2505,12 @@ dependencies = [
 name = "exilence-gpui"
 version = "2.0.0-beta.4"
 dependencies = [
+ "anyhow",
  "arboard",
  "chrono",
  "dirs 7.0.0",
  "exilence-core",
+ "futures",
  "gpui-kit",
  "image",
  "ipc",
@@ -2516,6 +2518,7 @@ dependencies = [
  "ninja",
  "open",
  "regex",
+ "reqwest",
  "rfd",
  "serde",
  "serde_json",

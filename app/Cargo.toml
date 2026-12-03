@@ -11,10 +11,12 @@ workspace = true
 distro-package = ["exilence-core/distro-package"]
 
 [dependencies]
+anyhow = "1"
 arboard = "3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "7"
 exilence-core = { path = "../core" }
+futures = "0.3"
 gpui-kit = "0.12.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
 ipc = { path = "../ipc" }
@@ -22,6 +24,7 @@ log = { version = "0.4", features = ["std"] }
 ninja = { path = "../ninja" }
 open = "5"
 regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider"] }
 rfd = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

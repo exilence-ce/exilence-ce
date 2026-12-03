@@ -3,20 +3,23 @@
 use std::sync::Arc;
 
 use exilence_core::group::{self, Entry};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, AsyncApp, Context, Entity, IntoElement, ParentElement as _, Render,
+    Anchor, AppContext as _, AsyncApp, Context, Entity, IntoElement, ParentElement as _, Render,
     Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use ipc::command::GroupForm;
 
 use crate::state::AppState;
+use crate::views::profiles::random_profile_name;
 
 /// Group collaboration view.
 pub struct GroupView {
@@ -144,21 +147,64 @@ impl Render for GroupView {
                                 }),
                         )
                         .child(
-                            Button::new("leave-group")
-                                .danger()
-                                .small()
-                                .label("Leave Group")
-                                .disabled(busy)
-                                .on_click(move |_, _, cx| {
-                                    let core = Arc::clone(&leave_state.read(cx).core);
-                                    core.spawn({
-                                        let core = Arc::clone(&core);
-                                        async move {
-                                            if let Err(err) = group::leave(&core).await {
-                                                log::warn!("leave group failed: {err}");
-                                            }
-                                        }
-                                    });
+                            Popover::new("leave-group-popover")
+                                .anchor(Anchor::TopRight)
+                                .trigger(
+                                    Button::new("leave-group")
+                                        .danger()
+                                        .small()
+                                        .label("Leave Group")
+                                        .disabled(busy),
+                                )
+                                .content(move |_, _, cx| {
+                                    let popover = cx.entity();
+                                    let pop_cancel = popover.clone();
+                                    let state = leave_state.clone();
+                                    v_flex()
+                                        .w(px(200.))
+                                        .gap_2()
+                                        .child(div().text_xs().child("Leave this group?"))
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .justify_end()
+                                                .child(
+                                                    Button::new("cancel-leave-group")
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Cancel")
+                                                        .on_click(move |_, window, cx| {
+                                                            pop_cancel.update(cx, |p, cx| {
+                                                                p.dismiss(window, cx)
+                                                            });
+                                                        }),
+                                                )
+                                                .child(
+                                                    Button::new("confirm-leave-group")
+                                                        .danger()
+                                                        .xsmall()
+                                                        .label("Leave")
+                                                        .on_click(move |_, window, cx| {
+                                                            let core =
+                                                                Arc::clone(&state.read(cx).core);
+                                                            core.spawn({
+                                                                let core = Arc::clone(&core);
+                                                                async move {
+                                                                    if let Err(err) =
+                                                                        group::leave(&core).await
+                                                                    {
+                                                                        log::warn!(
+                                                                            "leave group failed: {err}"
+                                                                        );
+                                                                    }
+                                                                }
+                                                            });
+                                                            popover.update(cx, |p, cx| {
+                                                                p.dismiss(window, cx)
+                                                            });
+                                                        }),
+                                                ),
+                                        )
                                 }),
                         ),
                 )
@@ -225,7 +271,26 @@ impl Render for GroupView {
                                 create_btn.outline()
                             }),
                     )
-                    .child(Input::new(&self.name_input))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(div().flex_1().child(Input::new(&self.name_input)))
+                            .when(self.creating, |row| {
+                                row.child(
+                                    Button::new("group-random-name")
+                                        .ghost()
+                                        .small()
+                                        .icon(IconName::Dices)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            let name = random_profile_name();
+                                            this.name_input.update(cx, |input, cx| {
+                                                input.set_value(name, window, cx);
+                                            });
+                                        })),
+                                )
+                            }),
+                    )
                     .child(Input::new(&self.password_input).mask_toggle())
                     .when_some(self.error.clone(), |col, err| {
                         col.child(div().text_xs().text_color(cx.theme().danger).child(err))

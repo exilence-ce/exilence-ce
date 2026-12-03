@@ -72,7 +72,8 @@ impl WindowState {
         };
         WindowOptions {
             window_bounds: Some(window_bounds),
-            ..WindowOptions::default()
+            window_min_size: Some(gpui_kit::size(px(1150.0), px(800.0))),
+            ..gpui_kit::component::TitleBar::window_options()
         }
     }
 }

@@ -133,6 +133,7 @@ pub fn apply_exilence_dark(cx: &mut App) {
         c.chart_2 = currency_gold();
         c.table = widget_bg();
         c.table_head = paper();
+        c.table_head_foreground = rgb(0xffffff).into();
         c.table_even = rgba(0xffffff05).into();
         c.table_hover = rgba(0xffffff0d).into();
         c.table_active = nav_active_bg();
