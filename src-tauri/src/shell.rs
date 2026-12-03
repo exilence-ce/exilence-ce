@@ -2,15 +2,16 @@
 //! instance, the Net worth overlay (F14), the webview's environment
 //! defaults, hardware acceleration (D7) and the UI scale (F17).
 
+use std::sync::Arc;
+
+use exilence_core::AppCore;
 use ipc::slices::{ExitAction, Settings};
-use sqlx::SqlitePool;
 use tauri::{
     AppHandle, Manager, RunEvent, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
 };
 
 use crate::diagnostics;
-use crate::state::Store;
 
 /// The label of the main window.
 pub const MAIN_WINDOW: &str = "main";
@@ -38,8 +39,8 @@ pub struct StartupHardwareAcceleration(pub bool);
 pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
     if let RunEvent::Exit = event {
         log::info!("exiting");
-        if let Some(pool) = app.try_state::<SqlitePool>() {
-            tauri::async_runtime::block_on(diagnostics::mark_clean_exit(&pool));
+        if let Some(core) = app.try_state::<Arc<AppCore>>() {
+            tauri::async_runtime::block_on(diagnostics::mark_clean_exit(&core.pool));
         }
         return;
     }
@@ -55,7 +56,8 @@ pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
         return;
     }
     let exit_action = app
-        .state::<Store>()
+        .state::<Arc<AppCore>>()
+        .store
         .read(|settings: &Settings| settings.exit_action);
     if exit_action == ExitAction::MinimizeToTray {
         api.prevent_close();
@@ -123,7 +125,10 @@ pub fn on_second_instance<R: Runtime>(app: &AppHandle<R>, _args: Vec<String>, _c
 
 /// Applies the stored UI scale to the zoom of every window (F17).
 pub fn apply_ui_scale<R: Runtime>(app: &AppHandle<R>) {
-    let scale = app.state::<Store>().read(|s: &Settings| s.ui_scale);
+    let scale = app
+        .state::<Arc<AppCore>>()
+        .store
+        .read(|s: &Settings| s.ui_scale);
     for (label, window) in app.webview_windows() {
         if let Err(error) = window.set_zoom(f64::from(scale) / 100.0) {
             log::error!("cannot zoom the {label} window: {error}");

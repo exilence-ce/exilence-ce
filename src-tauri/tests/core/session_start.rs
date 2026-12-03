@@ -6,14 +6,12 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use exilence_ce_ng_lib::auth;
-use exilence_ce_ng_lib::ggg::{self, Ggg, Request};
-use exilence_ce_ng_lib::scheduler::{self, Deadline, Scheduler};
+use exilence_ce_ng_lib::ggg::{self, Request};
+use exilence_ce_ng_lib::scheduler::{self, Deadline};
 use exilence_ce_ng_lib::session_start;
-use exilence_ce_ng_lib::slot::OperationSlot;
-use exilence_ce_ng_lib::state::{self, Store};
+use exilence_ce_ng_lib::state;
 use ipc::slices::{LoginState, NotificationKind, Notifications, Profiles, RateLimit, Session};
 use ipc::{Event, IpcError, MessageKey, SliceName, TOAST_EVENT};
-use tauri::Manager;
 use tauri::async_runtime::block_on;
 use tonic::{Code, Status};
 use wire::v1::ErrorReason;
@@ -48,23 +46,23 @@ impl Harness {
     /// Starts the session as at a launch; returns once the backend part
     /// has run, while the GGG part may still run.
     pub(super) fn start_session(&self) {
-        block_on(session_start::run(self.app.handle()));
+        block_on(session_start::run(&self.core()));
     }
 
     pub(super) fn tick(&self) -> Vec<Deadline> {
-        scheduler::tick(self.app.handle())
+        scheduler::tick(&self.core())
     }
 
     pub(super) fn due(&self, deadline: Deadline) -> Option<i64> {
-        self.app.state::<Scheduler>().due_at(deadline)
+        self.core().scheduler.due_at(deadline)
     }
 
     pub(super) fn session_slice(&self) -> Session {
-        self.app.state::<Store>().read(Session::clone)
+        self.core().store.read(Session::clone)
     }
 
     pub(super) fn notifications(&self) -> Notifications {
-        self.app.state::<Store>().read(Notifications::clone)
+        self.core().store.read(Notifications::clone)
     }
 
     /// The stored GGG token and its expiry, if a Login is stored.
@@ -198,7 +196,7 @@ fn d6_a_401_refreshes_the_token_once_and_sends_the_request_again() {
     let harness = Harness::launched(&backend.url, &ggg, ACCESS_TOKEN_EXPIRES_AT);
     let toasts = harness.events(TOAST_EVENT);
 
-    let characters = block_on(harness.app.state::<Ggg>().characters(harness.app.handle())).unwrap();
+    let characters = block_on(harness.core().ggg.characters(&harness.core())).unwrap();
 
     assert_eq!(characters.len(), 1);
     assert_eq!(received(&ggg, "/character"), 2);
@@ -220,7 +218,7 @@ fn sent_to_login_after_refresh(
     let harness = Harness::launched(&backend.url, &ggg, ACCESS_TOKEN_EXPIRES_AT);
     let toasts = harness.events(TOAST_EVENT);
 
-    block_on(session_start::retry_ggg(harness.app.handle()));
+    block_on(session_start::retry_ggg(&harness.core()));
 
     let toast = next_toast(&toasts);
     assert_eq!(toast.kind, NotificationKind::Error);
@@ -257,8 +255,8 @@ fn d6_one_refresh_at_a_time() {
     backend.script.lock().unwrap().refresh_delay = Duration::from_millis(300);
     let harness = Harness::launched(&backend.url, &ggg_accepting(FRESH_TOKEN), START + DAY);
     let refresh = || {
-        let app = harness.app.handle().clone();
-        tauri::async_runtime::spawn(async move { auth::refresh_ggg_token(&app).await })
+        let core = harness.core();
+        tauri::async_runtime::spawn(async move { auth::refresh_ggg_token(&core).await })
     };
     let (first, second) = (refresh(), refresh());
     let (first, second) = block_on(async { (first.await.unwrap(), second.await.unwrap()) });
@@ -347,7 +345,7 @@ fn d25_d26_nothing_is_visible_while_the_backend_is_down_solo_and_the_retries_bac
         poll(|| (backend.start_session_count() == attempt + 2).then_some(()));
     }
     let profiles = poll(|| {
-        Some(harness.app.state::<Store>().read(Profiles::clone)).filter(|p| !p.profiles.is_empty())
+        Some(harness.core().store.read(Profiles::clone)).filter(|p| !p.profiles.is_empty())
     });
     assert_eq!(profiles.active_profile_id.as_deref(), Some("p1"));
     assert_eq!(harness.due(Deadline::BackendSessionRetry), None);
@@ -438,7 +436,7 @@ fn d25_superseded_stays_offline_until_restarted() {
 
     // No further backend call: later ones fail at once.
     assert_eq!(
-        block_on(auth::refresh_ggg_token(harness.app.handle())),
+        block_on(auth::refresh_ggg_token(&harness.core())),
         Err(IpcError::Superseded)
     );
     harness.start_session();
@@ -486,7 +484,7 @@ fn start_session_answer_replaces_the_profile_list_under_the_operation_slot() {
     // For each `profiles` event listing Profiles: whether the operation
     // slot was held as it went out.
     let (under_slot, pushed) = mpsc::channel();
-    let handle = harness.app.handle().clone();
+    let core = harness.core();
     state::listen(
         &harness.app,
         SliceName::Profiles.event_name(),
@@ -494,17 +492,17 @@ fn start_session_answer_replaces_the_profile_list_under_the_operation_slot() {
             if let Ok(Event::Profiles(profiles)) = serde_json::from_str(event.payload())
                 && !profiles.profiles.is_empty()
             {
-                let held = handle
-                    .state::<Store>()
+                let held = core
+                    .store
                     .read(|s: &ipc::slices::Status| s.operation_running);
                 let _ = under_slot.send(held);
             }
         },
     );
-    let slot = harness.app.state::<OperationSlot>();
-    let held = slot.try_hold().unwrap();
-    let handle = harness.app.handle().clone();
-    tauri::async_runtime::spawn(async move { session_start::run(&handle).await });
+    let core = harness.core();
+    let held = core.slot.try_hold().unwrap();
+    let start_core = harness.core();
+    tauri::async_runtime::spawn(async move { session_start::run(&start_core).await });
 
     poll(|| (backend.start_session_count() == 1).then_some(()));
     let stored = || -> Vec<(String, i64, String)> {
@@ -520,7 +518,7 @@ fn start_session_answer_replaces_the_profile_list_under_the_operation_slot() {
     assert_eq!(pushed.recv_timeout(WAIT), Ok(true), "under the slot");
 
     let applied = poll(|| {
-        Some(harness.app.state::<Store>().read(Profiles::clone)).filter(|p| !p.profiles.is_empty())
+        Some(harness.core().store.read(Profiles::clone)).filter(|p| !p.profiles.is_empty())
     });
     let ids: Vec<&str> = applied.profiles.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(ids, ["p1", "p2"]);
@@ -540,7 +538,7 @@ fn start_session_answer_replaces_the_profile_list_under_the_operation_slot() {
         [("p2".to_owned(), 0, r#"["t1","t2"]"#.to_owned())]
     );
     let harness = harness.restart();
-    let profiles = harness.app.state::<Store>().read(Profiles::clone);
+    let profiles = harness.core().store.read(Profiles::clone);
     assert_eq!(profiles.profiles.len(), 1);
     assert_eq!(profiles.active_profile_id.as_deref(), Some("p2"));
 }
@@ -569,8 +567,8 @@ fn f7_overdue_deadlines_fire_once_after_a_clock_jump() {
     });
     let harness = Harness::launched(&backend.url, &ggg, ACCESS_TOKEN_EXPIRES_AT);
     let rate_limits = harness.events(SliceName::RateLimit.event_name());
-    let stash = block_on(harness.app.state::<Ggg>().get::<serde_json::Value, _>(
-        harness.app.handle(),
+    let stash = block_on(harness.core().ggg.get::<serde_json::Value>(
+        &harness.core(),
         Request::Stash {
             league: "Standard",
             id: "a",
@@ -584,9 +582,9 @@ fn f7_overdue_deadlines_fire_once_after_a_clock_jump() {
         harness.due(Deadline::RateLimitCooldownEnd),
         Some(START + 60_000)
     );
-    let scheduler = harness.app.state::<Scheduler>();
-    scheduler.set(Deadline::GggSessionRetry, START + 45_000);
-    scheduler.set(Deadline::BackendSessionRetry, START + 5_000);
+    let core = harness.core();
+    core.scheduler.set(Deadline::GggSessionRetry, START + 45_000);
+    core.scheduler.set(Deadline::BackendSessionRetry, START + 5_000);
     assert_eq!(harness.tick(), []);
 
     // The machine slept for an hour.
@@ -607,7 +605,7 @@ fn f7_overdue_deadlines_fire_once_after_a_clock_jump() {
             _ => {}
         }
     };
-    assert_eq!(cleared, harness.app.state::<Store>().read(RateLimit::clone));
+    assert_eq!(cleared, harness.core().store.read(RateLimit::clone));
     harness.wait_for_characters();
     poll(|| (backend.start_session_count() == 1).then_some(()));
     // Only `tick` starts the retries here, and what they started sets its

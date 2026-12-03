@@ -2,13 +2,10 @@
 //! even offline, under the operation slot; the backend's copies via
 //! `pending_removals`, sent again after every successful `StartSession`.
 
-use exilence_ce_ng_lib::slot::OperationSlot;
-use exilence_ce_ng_lib::state::Store;
 use exilence_ce_ng_lib::{profiles, session_start, snapshot_removal};
 use ipc::command::{ListSnapshots, NoArgs, RemoveSnapshots, RemoveSnapshotsArgs, SnapshotEntry};
 use ipc::slices::{NetWorth, NotificationKind, Toast};
 use ipc::{IpcError, MessageKey, TOAST_EVENT};
-use tauri::Manager;
 use tauri::async_runtime::block_on;
 use tonic::Status;
 
@@ -72,7 +69,7 @@ impl Harness {
                 .unwrap();
             }
         });
-        block_on(profiles::push(harness.app.handle()));
+        block_on(profiles::push(&harness.core()));
         harness
     }
 
@@ -103,7 +100,7 @@ impl Harness {
     }
 
     fn net_worth(&self) -> NetWorth {
-        self.app.state::<Store>().read(NetWorth::clone)
+        self.core().store.read(NetWorth::clone)
     }
 }
 
@@ -162,7 +159,7 @@ fn f12_d26_removal_works_offline_and_keeps_the_pending_removal() {
     // The attempt in the background fails, as one run to its end here
     // does; the imported one was never uploaded, so only s2 waits for the
     // backend.
-    block_on(snapshot_removal::send_pending(harness.app.handle()));
+    block_on(snapshot_removal::send_pending(&harness.core()));
     assert_eq!(harness.pending_removals(), pending(&[("s2", "p1")]));
     assert_eq!(
         harness
@@ -202,7 +199,7 @@ fn d5_d26_pending_removals_are_sent_again_after_a_successful_start_session() {
 
     // Each stops at its first failure; the second runs to its end here.
     poll(|| (backend.profile_calls().len() == 1).then_some(()));
-    block_on(snapshot_removal::send_pending(harness.app.handle()));
+    block_on(snapshot_removal::send_pending(&harness.core()));
     let p1 = remove_call("p1", &["s1", "s2"]);
     assert_eq!(backend.profile_calls(), [p1.clone(), p1]);
     assert_eq!(
@@ -215,11 +212,11 @@ fn d5_d26_pending_removals_are_sent_again_after_a_successful_start_session() {
         Err(Status::unavailable("down")),
         session(vec![wire_profile("p1"), wire_profile("p2")], "p1"),
     ]);
-    block_on(session_start::backend_part(harness.app.handle()));
+    block_on(session_start::backend_part(&harness.core()));
     assert_eq!(backend.profile_calls().len(), 2);
     assert_eq!(harness.pending_removals().len(), 3);
 
-    block_on(session_start::backend_part(harness.app.handle()));
+    block_on(session_start::backend_part(&harness.core()));
 
     assert_eq!(
         backend.profile_calls()[2..],
@@ -235,8 +232,8 @@ fn f12_removal_is_busy_while_the_operation_slot_is_held() {
     let harness = Harness::with_snapshots(&backend.url);
     let toasts = harness.events(TOAST_EVENT);
     // A running Snapshot holds the slot.
-    let slot = harness.app.state::<OperationSlot>();
-    let snapshot = slot.try_hold().unwrap();
+    let core = harness.core();
+    let snapshot = core.slot.try_hold().unwrap();
 
     assert_eq!(harness.remove_snapshots(&["s1"]), Err(IpcError::Busy));
 

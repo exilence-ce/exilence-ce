@@ -1,66 +1,29 @@
-pub mod auth;
-pub mod auto_snapshot;
-pub mod backend;
-pub mod charts;
-pub mod clock;
 pub mod commands;
-pub mod csv_export;
-pub mod db;
 pub mod desktop;
-pub mod diagnostics;
-pub mod ggg;
-pub mod github;
-pub mod group;
-pub mod group_connection;
-pub mod group_upload_queue;
-pub mod items;
-pub mod legacy_import;
-pub mod links;
-pub mod logging;
 #[cfg(target_os = "linux")]
 pub mod menu_entry;
-pub mod net_worth;
-pub mod prices;
-pub mod profiles;
-pub mod reset;
-pub mod scheduler;
-pub mod session_start;
-pub mod settings;
 pub mod shell;
-pub mod slot;
-pub mod snapshot;
-pub mod snapshot_removal;
-pub mod stash_tabs;
 pub mod state;
 pub mod tray;
 pub mod updater;
 
-use std::fmt::Display;
-use std::path::Path;
+pub use exilence_core::{
+    AppCore, DISTRO_PACKAGE, Environment, auth, auto_snapshot, backend, charts, clock, csv_export,
+    db, diagnostics, ggg, github, group, group_connection, group_upload_queue, internal, items,
+    legacy_import, links, logging, net_worth, prices, profiles, reset, scheduler, session_start,
+    settings, slot, snapshot, snapshot_removal, stash_tabs,
+};
+
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ipc::slices::{
-    Charts, Group, Items, LoginState, NetWorth, Prices, Profiles, ReleaseChannel, Session,
-    Settings, Status, Update,
-};
-use ipc::{IpcError, Slices};
+use ipc::slices::{LoginState, Session, Settings};
 use sqlx::SqlitePool;
+use tauri::path::PathResolver;
 use tauri::plugin::TauriPlugin;
 use tauri::{Builder, Manager, Runtime, WebviewWindowBuilder};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_window_state::StateFlags;
-
-use crate::backend::Backend;
-use crate::clock::Clock;
-use crate::desktop::Desktop;
-use crate::ggg::Ggg;
-use crate::scheduler::{Deadline, Jitter, Scheduler};
-use crate::state::Pushing;
-
-/// A distro package (AUR) installed this copy: built with `distro-package`.
-/// Its package manager updates it, so the app never does (F16), and its
-/// system-wide desktop entry declares the deep link.
-pub const DISTRO_PACKAGE: bool = cfg!(feature = "distro-package");
 
 /// Registers every command handler on `builder`.
 pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
@@ -108,179 +71,48 @@ pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     ])
 }
 
-/// What the core talks to outside the app; tests replace each.
-pub struct Environment {
-    /// The backend's gRPC URL, [`backend::URL`] in the app.
-    pub backend_url: String,
-    /// GGG's API, [`ggg::API_URL`] in the app.
-    pub ggg_url: String,
-    /// poe.ninja, [`ninja::API_URL`] in the app.
-    pub ninja_url: String,
-    /// GitHub's raw files, [`github::RAW_URL`] in the app.
-    pub github_raw_url: String,
-    pub clock: Arc<dyn Clock>,
-    /// The backoff's random factor.
-    pub jitter: Arc<dyn Jitter>,
-    pub desktop: Arc<dyn Desktop>,
-    /// The legacy folders the legacy import reads (F21), this OS's in the
-    /// app.
-    pub legacy_folders: Vec<legacy_import::folders::LegacyFolder>,
+/// Builds `reset::Locations` from Tauri's `PathResolver`.
+pub fn locations_of<R: Runtime>(paths: &PathResolver<R>) -> tauri::Result<reset::Locations> {
+    let roots = vec![
+        paths.app_data_dir()?,
+        paths.app_local_data_dir()?,
+        paths.app_config_dir()?,
+        paths.app_cache_dir()?,
+    ];
+    Ok(reset::Locations::from_dirs(roots, paths.app_log_dir()?))
 }
 
-/// Puts the database, the state store (holding the stored settings, Login,
-/// Profiles and rate limits), the scheduler, the operation slot, the backend
-/// client, the GGG, poe.ninja and GitHub clients, the price tables, the
-/// login state, the updater and the desktop under the app's management. The
-/// release channel in the stored settings is the one this run checks (F16).
-/// A stored Debug mode turns on; a run that ended without a clean exit is
-/// noted in the notification list (F20).
+/// Initializes [`AppCore`] and attaches it, the Tauri event bridge, and the
+/// Tauri updater/shell state to `app`.
 pub fn manage<R: Runtime>(
     app: &impl Manager<R>,
     pool: SqlitePool,
     environment: Environment,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // Holds the item detail the start decodes for the first `items` push.
-    let items_cache = items::Cache::default();
-    let (settings, account, profiles, net_worth, items, charts, backend, ggg, crashed) =
-        tauri::async_runtime::block_on(async {
-            // Before anything uploads or rejoins a Group (F12).
-            match items::sweep(&pool).await {
-                Ok(removed) => log::info!("item definition sweep removed {removed} definitions"),
-                Err(error) => log::error!("the item definition sweep failed: {error}"),
-            }
-            let settings = settings::load(&pool).await?;
-            let account = auth::restore(&pool).await?;
-            let profiles = match &account {
-                Some(account) => profiles::load(&pool, &account.id).await?,
-                None => Profiles::default(),
-            };
-            // Every income window starts with this run (F8).
-            let (net_worth, items) = match (&account, &profiles.active_profile_id) {
-                (Some(account), Some(profile_id)) => (
-                    net_worth::load(&pool, &account.id, profile_id, 0.0).await?,
-                    // Trends and poe.ninja pages follow once prices load (D3).
-                    items::slice(
-                        &items::newest(&pool, &items_cache, &account.id, profile_id).await?,
-                        None,
-                    ),
-                ),
-                _ => (NetWorth::default(), Items::default()),
-            };
-            let charts = charts::load_active(
-                &pool,
-                account.as_ref().map(|a| a.id.as_str()),
-                &profiles,
-                settings.chart_time_span,
-                environment.clock.now(),
-            )
-            .await?;
-            // The channel's worker needs the runtime.
-            let backend = Backend::new(&environment.backend_url)?;
-            let ggg = Ggg::open(
-                pool.clone(),
-                &environment.ggg_url,
-                environment.clock.clone(),
-            )
-            .await?;
-            let crashed = diagnostics::mark_running(&pool).await?;
-            Ok::<_, Box<dyn std::error::Error>>((
-                settings, account, profiles, net_worth, items, charts, backend, ggg, crashed,
-            ))
-        })?;
-    // The log starts at Info: only a stored Debug mode changes it.
-    if settings.debug_mode {
-        logging::set_debug_mode(true);
-    }
-    let status = Status {
-        debug_mode: settings.debug_mode || logging::debug_from_launch(),
-        ..Status::default()
-    };
-    let session = Session {
-        login: match account {
-            Some(_) => LoginState::SignedIn,
-            None => LoginState::SignedOut,
-        },
-        account_name: account.map(|a| a.name),
-        platform: settings.platform,
-        ..Session::default()
-    };
-    let rate_limit = ggg.rate_limit();
-    let scheduler = Scheduler::new(environment.clock, environment.jitter);
-    // A cooldown restored from before the restart (F7).
-    if let Some(until) = rate_limit.cooldown_until {
-        scheduler.set(Deadline::RateLimitCooldownEnd, until);
-    }
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from("."));
+    let log_dir = app
+        .path()
+        .app_log_dir()
+        .unwrap_or_else(|_| PathBuf::from("."));
+    let runtime_info = tauri::webview_version().unwrap_or_else(|e| format!("unknown: {e}"));
+    let core = tauri::async_runtime::block_on(AppCore::open(
+        pool,
+        environment,
+        data_dir,
+        log_dir,
+        runtime_info,
+        updater::channel_choice(),
+    ))?;
+    state::attach(app.app_handle(), &core);
     app.manage(shell::StartupHardwareAcceleration(
-        settings.hardware_acceleration,
+        core.startup_hardware_acceleration,
     ));
-    app.manage(pool);
-    let channel_choice = updater::channel_choice();
-    app.manage(state::Store::new(Slices {
-        update: Update {
-            channel: if channel_choice {
-                settings.release_channel
-            } else {
-                ReleaseChannel::Latest
-            },
-            channel_choice,
-            ..Update::default()
-        },
-        settings,
-        session,
-        profiles,
-        net_worth,
-        items,
-        charts,
-        rate_limit,
-        status,
-        ..Slices::default()
-    }));
-    app.manage(net_worth::Income::new(scheduler.now()));
-    app.manage(scheduler);
-    app.manage(slot::OperationSlot::default());
     app.manage(updater::Updater::default());
-    app.manage(backend);
-    app.manage(ggg);
-    app.manage(ninja::Ninja::new(
-        &environment.ninja_url,
-        auth::user_agent(),
-    )?);
-    app.manage(github::Github::new(
-        &environment.github_raw_url,
-        auth::user_agent(),
-    )?);
-    app.manage(prices::PriceTables::default());
-    app.manage(Pushing::<Prices>::default());
-    app.manage(Pushing::<Items>::default());
-    app.manage(items_cache);
-    app.manage(Pushing::<NetWorth>::default());
-    app.manage(Pushing::<Charts>::default());
-    app.manage(Pushing::<Profiles>::default());
-    app.manage(profiles::FirstProfile::default());
-    app.manage(session_start::Characters::default());
-    app.manage(stash_tabs::StashTabs::default());
-    app.manage(snapshot::Control::default());
-    app.manage(session_start::BackendAttempts::default());
-    app.manage(session_start::ProfilesKnown::default());
-    app.manage(group::Groups::default());
-    app.manage(Pushing::<Group>::default());
-    app.manage(group_connection::GroupConnection::default());
-    app.manage(group_upload_queue::UploadQueue::default());
-    app.manage(legacy_import::LegacyFolders(environment.legacy_folders));
-    app.manage(auth::Auth::new(environment.desktop.clone()));
-    app.manage::<Arc<dyn Desktop>>(environment.desktop);
-    if crashed {
-        diagnostics::notify_crash(app.app_handle());
-    }
+    app.manage(core);
     Ok(())
-}
-
-/// Logs `error` under a fresh correlation ID and returns it as
-/// [`IpcError::Internal`].
-pub fn internal(error: impl Display) -> IpcError {
-    let correlation_id = uuid::Uuid::now_v7().to_string();
-    log::error!("internal error {correlation_id}: {error}");
-    IpcError::Internal { correlation_id }
 }
 
 /// Remembers the size, position and maximized state of the windows (F15) in
@@ -333,7 +165,7 @@ pub fn run() {
                 logging::debug_from_launch()
             );
             let dir = app.path().app_data_dir()?;
-            let locations = reset::Locations::of(app.path())?;
+            let locations = locations_of(app.path())?;
             if let Err(error) = reset::finish_pending(&dir, &locations) {
                 log::error!("Reset data did not delete everything: {error}");
             }
@@ -362,18 +194,19 @@ pub fn run() {
                 .iter()
                 .find(|w| w.label == shell::MAIN_WINDOW)
                 .ok_or("tauri.conf.json has no main window")?;
-            let settings = app.state::<state::Store>().read(Settings::clone);
+            let core = app.state::<Arc<AppCore>>().inner().clone();
+            let settings = core.store.read(Settings::clone);
             let window = WebviewWindowBuilder::from_config(app, main)?;
             shell::build_window(window, settings.hardware_acceleration)?;
             shell::apply_ui_scale(app.handle());
             tray::create(app.handle())?;
             deep_links(app.handle())?;
-            if app.state::<state::Store>().read(|s: &Session| s.login) == LoginState::SignedIn {
-                let handle = app.handle().clone();
-                tauri::async_runtime::spawn(async move { session_start::run(&handle).await });
+            if core.store.read(|s: &Session| s.login) == LoginState::SignedIn {
+                let core = core.clone();
+                tauri::async_runtime::spawn(async move { session_start::run(&core).await });
             }
             updater::start(app.handle());
-            scheduler::start(app.handle());
+            scheduler::start(&core);
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -400,14 +233,15 @@ fn deep_links(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
             auth::DEEP_LINK_SCHEME
         );
     }
-    let handle = app.clone();
+    let core = app.state::<Arc<AppCore>>().inner().clone();
     deep_link.on_open_url(move |event| {
         for url in event.urls() {
-            auth::open_deep_link(&handle, url.as_str());
+            auth::open_deep_link(&core, url.as_str());
         }
     });
+    let core = app.state::<Arc<AppCore>>().inner().clone();
     for url in deep_link.get_current()?.unwrap_or_default() {
-        auth::open_deep_link(app, url.as_str());
+        auth::open_deep_link(&core, url.as_str());
     }
     Ok(())
 }

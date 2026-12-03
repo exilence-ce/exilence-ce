@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use domain::pricing::{CustomPrice, PriceKey};
 use exilence_ce_ng_lib::legacy_import::folders::{AppDataEnv, Os, legacy_folders};
 use exilence_ce_ng_lib::session_start;
-use exilence_ce_ng_lib::state::Store;
 use ipc::command::{
     NoArgs, RunLegacyImport, RunLegacyImportArgs, ScanLegacyImport, SkipLegacyImport,
 };
@@ -16,7 +15,6 @@ use ipc::slices::{
     NotificationKind, Notifications, Profiles, Settings, Status, TimeSpan, Toast,
 };
 use ipc::{IpcError, Message, MessageKey, TOAST_EVENT};
-use tauri::Manager;
 use tauri::async_runtime::block_on;
 use tonic::{Code, Status as GrpcStatus};
 use wire::v1::{ErrorReason, Profile};
@@ -60,7 +58,7 @@ impl Harness {
     }
 
     fn legacy_import(&self) -> LegacyImport {
-        self.app.state::<Store>().read(LegacyImport::clone)
+        self.core().store.read(LegacyImport::clone)
     }
 
     fn scan_legacy(&self) -> Result<(), IpcError> {
@@ -406,7 +404,7 @@ fn f21_golden_import_of_every_fixture_maps_the_rows_and_a_second_run_adds_nothin
         ]
     );
     // Settings: exilence-ce-app's, its local-settings.json for the exit action; NG's UI scale.
-    let settings = harness.app.state::<Store>().read(Settings::clone);
+    let settings = harness.core().store.read(Settings::clone);
     assert_eq!(
         settings,
         Settings {
@@ -431,21 +429,18 @@ fn f21_golden_import_of_every_fixture_maps_the_rows_and_a_second_run_adds_nothin
         1
     );
     // The slices show it at once.
-    let slice = harness.app.state::<Store>().read(Profiles::clone);
+    let slice = harness.core().store.read(Profiles::clone);
     assert_eq!(slice.profiles.len(), 3);
     assert_eq!(slice.active_profile_id.as_deref(), Some(SETTLERS));
-    let net_worth = harness.app.state::<Store>().read(NetWorth::clone);
+    let net_worth = harness.core().store.read(NetWorth::clone);
     assert_eq!(net_worth.snapshot_count, 18);
     assert_eq!(net_worth.total, 1123.25 + 1136.75 + 1150.25);
     assert_eq!(harness.legacy_import(), LegacyImport::default());
     assert_eq!(
-        harness
-            .app
-            .state::<Store>()
-            .read(|s: &Status| s.message.clone()),
+        harness.core().store.read(|s: &Status| s.message.clone()),
         None
     );
-    let notifications = harness.app.state::<Store>().read(Notifications::clone);
+    let notifications = harness.core().store.read(Notifications::clone);
     assert_eq!(notifications.newest[0].kind, NotificationKind::Success);
     assert_eq!(
         notifications.newest[0].message,
@@ -467,7 +462,7 @@ fn f21_golden_import_of_every_fixture_maps_the_rows_and_a_second_run_adds_nothin
         2 * 2 + 20 * 3 + 18 * 3
     );
     assert_eq!(harness.count("SELECT count(*) FROM custom_prices"), 2);
-    let notifications = harness.app.state::<Store>().read(Notifications::clone);
+    let notifications = harness.core().store.read(Notifications::clone);
     assert_eq!(
         notifications.newest[0].message,
         Message::new(MessageKey::NotificationLegacyImportSucceeded)
@@ -612,7 +607,7 @@ fn f21_f2_the_first_session_start_offers_the_import_and_skip_creates_profile_1()
         .legacy_folders(folders_in(&fixture_set("both")))
         .build();
 
-    block_on(session_start::run(harness.app.handle()));
+    block_on(session_start::run(&harness.core()));
 
     let offer = poll(|| harness.legacy_import().offer);
     let preselected: Vec<(String, bool)> = offer
@@ -632,7 +627,7 @@ fn f21_f2_the_first_session_start_offers_the_import_and_skip_creates_profile_1()
     harness.wait_for_ready();
 
     let profiles = poll(|| {
-        Some(harness.app.state::<Store>().read(Profiles::clone)).filter(|p| !p.profiles.is_empty())
+        Some(harness.core().store.read(Profiles::clone)).filter(|p| !p.profiles.is_empty())
     });
     assert_eq!(profiles.profiles[0].name, "profile 1");
     assert_eq!(harness.legacy_import(), LegacyImport::default());
@@ -645,7 +640,7 @@ fn f21_f2_the_first_session_start_offers_the_import_and_skip_creates_profile_1()
     // Skipped: never offered again on this device.
     let harness = harness.restart();
     // The session start offers it in its backend part, which `run` awaits.
-    block_on(session_start::run(harness.app.handle()));
+    block_on(session_start::run(&harness.core()));
     assert_eq!(harness.legacy_import(), LegacyImport::default());
 }
 
@@ -660,7 +655,7 @@ fn f21_f2_import_brings_the_legacy_profiles_instead_of_profile_1() {
         .ninja(&ninja.uri())
         .legacy_folders(folders_in(&fixture_set("both")))
         .build();
-    block_on(session_start::run(harness.app.handle()));
+    block_on(session_start::run(&harness.core()));
     poll(|| harness.legacy_import().offer);
 
     harness.import_legacy(&["Foo#1234"]).unwrap();

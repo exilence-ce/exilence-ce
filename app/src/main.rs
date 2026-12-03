@@ -1,0 +1,233 @@
+//! Exilence CE NG native GPUI desktop application.
+
+mod deep_link;
+mod desktop;
+mod state;
+mod theme;
+mod tray;
+mod views;
+mod window_state;
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use exilence_core::legacy_import::folders::{AppDataEnv, Os, legacy_folders};
+use exilence_core::{
+    AppCore, DISTRO_PACKAGE, Environment, auth, backend, clock, db, diagnostics, ggg, github,
+    logging, reset, scheduler, session_start,
+};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Global, Window};
+use ipc::slices::{ExitAction, LoginState, Session};
+use tokio::sync::mpsc;
+
+use crate::desktop::{GpuiDesktop, HostCommand};
+use crate::state::AppState;
+use crate::views::shell::ShellView;
+
+const APP_DIR_NAME: &str = "exilence-ce-ng";
+
+struct TrayHolder(#[allow(dead_code)] Option<tray_icon::TrayIcon>);
+impl Global for TrayHolder {}
+
+fn resolve_data_dir() -> PathBuf {
+    dirs::data_local_dir()
+        .or_else(dirs::data_dir)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(APP_DIR_NAME)
+}
+
+fn open_main_window(
+    app_state: Entity<AppState>,
+    data_dir: &Path,
+    has_tray: bool,
+    cx: &mut App,
+) -> gpui_kit::Result<AnyWindowHandle> {
+    let options = window_state::load(data_dir).to_window_options();
+    let save_dir = data_dir.to_path_buf();
+    let state_for_close = app_state.clone();
+    let (handle, _) = gpui_kit::open_window(options, cx, move |window, cx| {
+        window.on_window_should_close(cx, move |window: &mut Window, cx| {
+            let bounds = window_state::capture(window);
+            if let Err(error) = window_state::save(&save_dir, &bounds) {
+                log::warn!("cannot save window state: {error}");
+            }
+            let exit_action = state_for_close.read(cx).ui.slices.settings.exit_action;
+            if !has_tray || exit_action == ExitAction::Exit {
+                cx.quit();
+            }
+            true
+        });
+        cx.new(|cx| ShellView::new(app_state, window, cx))
+    })?;
+    Ok(handle)
+}
+
+fn main() {
+    let data_dir = resolve_data_dir();
+    let log_dir = data_dir.join("logs");
+
+    let locations = reset::Locations::from_dirs(vec![data_dir.clone()], log_dir.clone());
+    if let Err(error) = reset::finish_pending(&data_dir, &locations) {
+        eprintln!("Reset data did not delete everything: {error}");
+    }
+
+    if let Err(error) = logging::init(&log_dir) {
+        eprintln!("cannot open the log: {error}");
+    }
+    diagnostics::install_panic_hook();
+
+    let debug_var = std::env::var_os(logging::DEBUG_VAR);
+    if logging::debug_at_launch(std::env::args_os(), debug_var.as_deref()) {
+        logging::enable_debug_from_launch();
+    }
+
+    let initial_deep_link = deep_link::extract_deep_link(std::env::args());
+    if deep_link::try_forward_to_existing(&data_dir, initial_deep_link.as_deref()) {
+        return;
+    }
+
+    if !DISTRO_PACKAGE
+        && let Err(error) = deep_link::register_scheme()
+    {
+        log::warn!(
+            "cannot register the {} scheme: {error}",
+            auth::DEEP_LINK_SCHEME
+        );
+    }
+
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            log::error!("cannot start Tokio runtime: {error}");
+            return;
+        }
+    };
+
+    let (host_tx, mut host_rx) = mpsc::unbounded_channel::<HostCommand>();
+    let core = match runtime.block_on(open_core(&data_dir, &log_dir, host_tx.clone())) {
+        Ok(core) => core,
+        Err(error) => {
+            log::error!("cannot initialize application core: {error}");
+            return;
+        }
+    };
+
+    if let Err(error) = deep_link::start_listener(&data_dir, Arc::clone(&core)) {
+        log::warn!("cannot start single-instance listener: {error}");
+    }
+    scheduler::start(&core);
+
+    if core.store.read(|s: &Session| s.login) == LoginState::SignedIn {
+        core.spawn({
+            let core = Arc::clone(&core);
+            async move { session_start::run(&core).await }
+        });
+    }
+    if let Some(url) = initial_deep_link {
+        auth::open_deep_link(&core, &url);
+    }
+
+    let ui_core = Arc::clone(&core);
+    let ui_data_dir = data_dir.clone();
+
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            theme::apply_exilence_dark(cx);
+
+            let tray_icon = match tray::create(host_tx) {
+                Ok(icon) => Some(icon),
+                Err(error) => {
+                    log::warn!("cannot create tray icon: {error}");
+                    None
+                }
+            };
+            let has_tray = tray_icon.is_some();
+            cx.set_global(TrayHolder(tray_icon));
+
+            let app_state = cx.new(|_| AppState::new(Arc::clone(&ui_core)));
+            state::start_bridge(app_state.clone(), cx);
+
+            let main_window: Rc<RefCell<Option<AnyWindowHandle>>> = Rc::new(RefCell::new(None));
+            match open_main_window(app_state.clone(), &ui_data_dir, has_tray, cx) {
+                Ok(handle) => *main_window.borrow_mut() = Some(handle),
+                Err(error) => {
+                    log::error!("failed to open window: {error}");
+                    cx.quit();
+                    return;
+                }
+            }
+
+            let host_window = Rc::clone(&main_window);
+            let host_state = app_state;
+            let host_dir = ui_data_dir;
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                while let Some(cmd) = host_rx.recv().await {
+                    match cmd {
+                        HostCommand::ShowMainWindow => {
+                            cx.update(|cx| {
+                                let existing = *host_window.borrow();
+                                let activated = existing.is_some_and(|handle| {
+                                    handle.update(cx, |_, window, _| window.activate_window()).is_ok()
+                                });
+                                if !activated {
+                                    match open_main_window(
+                                        host_state.clone(),
+                                        &host_dir,
+                                        has_tray,
+                                        cx,
+                                    ) {
+                                        Ok(handle) => *host_window.borrow_mut() = Some(handle),
+                                        Err(error) => {
+                                            log::warn!("cannot reopen main window: {error}");
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                        HostCommand::Quit => {
+                            cx.update(|cx| cx.quit());
+                            break;
+                        }
+                    }
+                }
+            })
+            .detach();
+        });
+
+    runtime.block_on(diagnostics::mark_clean_exit(&core.pool));
+}
+
+async fn open_core(
+    data_dir: &Path,
+    log_dir: &Path,
+    host_tx: mpsc::UnboundedSender<HostCommand>,
+) -> Result<Arc<AppCore>, Box<dyn std::error::Error>> {
+    let pool = db::open(data_dir).await?;
+    let environment = Environment {
+        backend_url: backend::URL.to_owned(),
+        ggg_url: ggg::API_URL.to_owned(),
+        ninja_url: ninja::API_URL.to_owned(),
+        github_raw_url: github::RAW_URL.to_owned(),
+        clock: Arc::new(clock::SystemClock),
+        jitter: Arc::new(scheduler::OsJitter),
+        desktop: Arc::new(GpuiDesktop::new(host_tx)),
+        legacy_folders: legacy_folders(Os::CURRENT, &AppDataEnv::from_process()),
+    };
+    let runtime_info = format!("gpui {}", env!("CARGO_PKG_VERSION"));
+    AppCore::open(
+        pool,
+        environment,
+        data_dir.to_path_buf(),
+        log_dir.to_path_buf(),
+        runtime_info,
+        false,
+    )
+    .await
+}

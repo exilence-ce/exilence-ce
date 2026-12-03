@@ -3,13 +3,11 @@
 
 use std::time::Duration;
 
-use exilence_ce_ng_lib::scheduler::{Deadline, Scheduler};
-use exilence_ce_ng_lib::state::Store;
+use exilence_ce_ng_lib::scheduler::Deadline;
 use exilence_ce_ng_lib::{auth, slot};
 use ipc::command::{NoArgs, SignOut};
 use ipc::slices::{LoginState, NotificationKind, Status};
 use ipc::{IpcError, MessageKey};
-use tauri::Manager;
 use tauri::async_runtime::block_on;
 use wiremock::MockServer;
 
@@ -55,7 +53,7 @@ fn signed_in_with_history(backend: &FakeBackend, ggg: &MockServer) -> Harness {
 }
 
 fn status(harness: &Harness) -> Status {
-    harness.app.state::<Store>().read(Status::clone)
+    harness.core().store.read(Status::clone)
 }
 
 #[test]
@@ -65,12 +63,11 @@ fn f1_d19_sign_out_stops_background_work_calls_sign_out_then_forgets_the_login()
     let ggg = ggg_accepting(ACCESS_TOKEN);
     let harness = signed_in_with_history(&backend, &ggg);
     let before = history(&harness);
-    let scheduler = harness.app.state::<Scheduler>();
-    scheduler.set_in(Deadline::GggSessionRetry, 45_000);
-    scheduler.set_in(Deadline::BackendSessionRetry, 5_000);
+    let core = harness.core();
+    core.scheduler.set_in(Deadline::GggSessionRetry, 45_000);
+    core.scheduler.set_in(Deadline::BackendSessionRetry, 5_000);
 
-    let handle = harness.app.handle().clone();
-    let signing_out = tauri::async_runtime::spawn(async move { auth::sign_out(&handle).await });
+    let signing_out = tauri::async_runtime::spawn(async move { auth::sign_out(&core).await });
 
     // While `SignOut` runs: background work stopped, the Login still stored,
     // still signed in, and the slot taken.
@@ -139,7 +136,8 @@ fn f1_sign_out_is_refused_while_the_operation_slot_is_taken() {
     let backend = FakeBackend::start(signed_in());
     let ggg = ggg_accepting(ACCESS_TOKEN);
     let harness = signed_in_with_history(&backend, &ggg);
-    let held = slot::try_hold(harness.app.handle()).unwrap();
+    let core = harness.core();
+    let held = slot::try_hold(&core).unwrap();
     assert!(
         status(&harness).operation_running,
         "the UI disables Sign out"

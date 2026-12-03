@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use exilence_ce_ng_lib::clock::Clock;
 use exilence_ce_ng_lib::group_connection::SILENCE_MS;
-use exilence_ce_ng_lib::scheduler::{Deadline, Scheduler};
+use exilence_ce_ng_lib::scheduler::Deadline;
 use exilence_ce_ng_lib::{group_upload_queue, session_start};
 use ipc::command::{
     LeaveGroup, NoArgs, RemoveSnapshots, RemoveSnapshotsArgs, SettingsPatch, UpdateSettings,
@@ -16,7 +16,6 @@ use ipc::command::{
 };
 use ipc::slices::{Group, LoginState, NotificationKind};
 use ipc::{IpcError, MessageKey};
-use tauri::Manager;
 use tauri::async_runtime::block_on;
 use tonic::{Code, Status};
 use wire::v1::group_event::Event;
@@ -325,7 +324,7 @@ fn d22_a_failed_rejoin_at_the_session_start_reconnects_as_on_a_first_join() {
     ]);
     let harness = signed_in_harness(&backend);
 
-    block_on(session_start::run(harness.app.handle()));
+    block_on(session_start::run(&harness.core()));
 
     wait_offline(&harness, true);
     assert_eq!(
@@ -462,10 +461,10 @@ fn fire_upload_retry(harness: &Harness) {
 fn run_upload_retry(harness: &Harness) {
     upload_retry_due(harness);
     harness
-        .app
-        .state::<Scheduler>()
+        .core()
+        .scheduler
         .clear(Deadline::GroupUploadRetry);
-    block_on(group_upload_queue::drain(harness.app.handle()));
+    block_on(group_upload_queue::drain(&harness.core()));
 }
 
 #[test]
@@ -529,7 +528,7 @@ fn d27_a_queued_upload_leaves_on_refusal_removal_leave_and_superseded_and_solo_n
 
     harness.clock().advance(60 * 60_000);
     assert!(!harness.tick().contains(&Deadline::GroupUploadRetry));
-    block_on(group_upload_queue::drain(harness.app.handle()));
+    block_on(group_upload_queue::drain(&harness.core()));
     assert_eq!(backend.uploads().len(), 7, "nothing sent again");
 }
 
@@ -581,7 +580,7 @@ fn d27_a_removal_during_a_send_never_starts_a_second_send() {
         })
         .unwrap();
     // A retry or a rejoin drains meanwhile.
-    block_on(group_upload_queue::drain(harness.app.handle()));
+    block_on(group_upload_queue::drain(&harness.core()));
 
     assert_eq!(backend.uploads().len(), 3, "a second send started");
     held.release();
@@ -609,7 +608,7 @@ fn d27_clearing_the_queue_during_a_send_never_starts_a_second_send() {
     backend.script_upload_failures([Status::unavailable("down")]);
     let waiting = take_and_upload(&setup, &backend, 3);
     // A retry or a rejoin drains meanwhile.
-    block_on(group_upload_queue::drain(harness.app.handle()));
+    block_on(group_upload_queue::drain(&harness.core()));
 
     assert_eq!(backend.uploads().len(), 3, "a second send started");
     held.release();

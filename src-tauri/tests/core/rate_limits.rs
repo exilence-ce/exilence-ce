@@ -7,12 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use exilence_ce_ng_lib::clock::Clock;
-use exilence_ce_ng_lib::ggg::{self, Ggg, Request};
-use exilence_ce_ng_lib::session_start::Characters;
-use exilence_ce_ng_lib::state::Store;
+use exilence_ce_ng_lib::ggg::{self, Request};
 use ipc::slices::{Allowance, Platform, RateLimit};
 use ipc::{Event, IpcError, SliceName};
-use tauri::Manager;
 use tauri::async_runtime::block_on;
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -48,7 +45,8 @@ impl Harness {
 
     /// Sends `request` through the core's GGG queue.
     fn get(&self, request: Request<'_>) -> Result<serde_json::Value, ggg::Error> {
-        block_on(self.app.state::<Ggg>().get(self.app.handle(), request))
+        let core = self.core();
+        block_on(core.ggg.get(&core, request))
     }
 
     fn stash(&self, id: &str) -> Result<serde_json::Value, ggg::Error> {
@@ -59,7 +57,7 @@ impl Harness {
     }
 
     fn rate_limit(&self) -> RateLimit {
-        self.app.state::<Store>().read(RateLimit::clone)
+        self.core().store.read(RateLimit::clone)
     }
 }
 
@@ -317,8 +315,7 @@ fn f7_sign_in_loads_characters_and_leagues_through_the_ggg_queue() {
 
     harness.deep_link(&callback(&param(&url, "state"), "code-123"));
 
-    let leagues =
-        poll(|| Some(harness.app.state::<Characters>().leagues()).filter(|l| !l.is_empty()));
+    let leagues = poll(|| Some(harness.core().characters.leagues()).filter(|l| !l.is_empty()));
     assert_eq!(leagues, ["Settlers", "Standard"]);
     let requests: Vec<_> = block_on(ggg.server.received_requests())
         .unwrap()

@@ -7,6 +7,9 @@ use crate::slices::*;
 
 /// A state slice: pushed whole as an [`Event`].
 pub trait Slice: Clone + Default + PartialEq + Serialize + DeserializeOwned + 'static {
+    /// The name of this slice.
+    const NAME: SliceName;
+
     /// This slice in `slices`.
     fn get(slices: &Slices) -> &Self;
 
@@ -109,6 +112,8 @@ macro_rules! slices {
 
         $(
             impl Slice for $ty {
+                const NAME: SliceName = SliceName::$variant;
+
                 fn get(slices: &Slices) -> &Self {
                     &slices.$field
                 }

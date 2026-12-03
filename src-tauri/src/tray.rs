@@ -1,6 +1,9 @@
 //! The tray icon and its menu (F15). Its text comes from the shared locale
 //! resources; the update sublabel follows the `update` slice (D13).
 
+use std::sync::Arc;
+
+use exilence_core::AppCore;
 use ipc::slices::{Update, UpdateState};
 use ipc::{Event, Locale, Message, MessageKey, SliceName, links};
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -8,7 +11,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, Tray
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::shell::show_main_window;
-use crate::state::{self, Store};
+use crate::state;
 use crate::{slot, updater};
 
 const SHOW: &str = "show";
@@ -24,7 +27,10 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let item = |id: &str, key: MessageKey, enabled: bool| {
         MenuItem::with_id(app, id, locale.key(key), enabled, None::<&str>)
     };
-    let update = app.state::<Store>().read(|u: &Update| u.state.clone());
+    let update = app
+        .state::<Arc<AppCore>>()
+        .store
+        .read(|u: &Update| u.state.clone());
     // Menus have no sublabels on Windows and Linux: the state is a disabled
     // item right below "Check for Updates…".
     let sublabel = MenuItem::with_id(
@@ -117,9 +123,10 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
         QUIT => {
             // A running Snapshot is cancelled first, so it never ends half
             // done (client-background-work.md, operation slot).
+            let core = app.state::<Arc<AppCore>>().inner().clone();
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
-                let _held = slot::cancel_and_hold(&app).await;
+                let _held = slot::cancel_and_hold(&core).await;
                 app.exit(0);
             });
             Ok(())

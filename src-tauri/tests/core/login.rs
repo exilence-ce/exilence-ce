@@ -10,7 +10,7 @@ use ipc::command::{CopyLoginLink, NoArgs, StartLogin, StartLoginArgs};
 use ipc::slices::{LoginState, NotificationKind, Notifications, Platform, Session, Settings};
 use ipc::{BackendReason, Event, IpcError, MessageKey, SliceName, TOAST_EVENT};
 use sha2::{Digest, Sha256};
-use tauri::{Manager, Url};
+use tauri::Url;
 use tonic::{Code, Status};
 use wire::v1::{ErrorDetail, ErrorReason};
 
@@ -20,7 +20,6 @@ use super::fake_backend::{
 };
 use super::fake_ggg::{FakeClock, FakeGgg, Policy};
 use super::{Fakes, Harness, WAIT, next_toast, poll};
-use exilence_ce_ng_lib::state::Store;
 
 /// The query of an authorization URL the core opened.
 fn query(url: &str) -> Vec<(String, String)> {
@@ -47,11 +46,11 @@ impl Harness {
     }
 
     pub(super) fn deep_link(&self, link: &str) {
-        auth::open_deep_link(self.app.handle(), link);
+        auth::open_deep_link(&self.core(), link);
     }
 
     fn session(&self) -> Session {
-        self.app.state::<Store>().read(Session::clone)
+        self.core().store.read(Session::clone)
     }
 }
 
@@ -127,7 +126,7 @@ fn d18_d20_each_login_attempt_has_pkce_s256_and_a_fresh_ng_state() {
     );
     // The platform is remembered.
     assert_eq!(
-        harness.app.state::<Store>().read(|s: &Settings| s.platform),
+        harness.core().store.read(|s: &Settings| s.platform),
         Platform::Xbox
     );
     assert_eq!(harness.session().platform, Platform::Xbox);
@@ -228,7 +227,7 @@ fn f1_deep_link_signs_in_stores_the_login_and_starts_the_session() {
         assert_eq!(uuid::Uuid::parse_str(id).unwrap().get_version_num(), 7);
     }
     // F18: a success is list-only.
-    let notifications = harness.app.state::<Store>().read(Notifications::clone);
+    let notifications = harness.core().store.read(Notifications::clone);
     assert_eq!(notifications.unread, 1);
     assert_eq!(notifications.newest[0].kind, NotificationKind::Success);
     assert_eq!(
@@ -270,7 +269,7 @@ fn d18_mismatching_deep_link_is_rejected() {
     }
     assert_eq!(harness.session().login, LoginState::SignedOut);
     assert!(backend.calls.lock().unwrap().sign_ins.is_empty());
-    let notifications = harness.app.state::<Store>().read(Notifications::clone);
+    let notifications = harness.core().store.read(Notifications::clone);
     assert_eq!(notifications.unread, 3);
 
     // The pending attempt survives a forged link.
@@ -306,7 +305,7 @@ fn f1_failed_sign_in_shows_a_toast_and_returns_to_login() {
             .message()
         )
     );
-    let notifications = harness.app.state::<Store>().read(Notifications::clone);
+    let notifications = harness.core().store.read(Notifications::clone);
     assert_eq!(notifications.newest[0].kind, NotificationKind::Error);
     assert_eq!(notifications.unread, 1);
     let logins: i64 = tauri::async_runtime::block_on(

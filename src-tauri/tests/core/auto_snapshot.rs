@@ -5,11 +5,10 @@
 use std::time::Duration;
 
 use exilence_ce_ng_lib::clock::Clock;
-use exilence_ce_ng_lib::scheduler::{self, Deadline, Scheduler};
+use exilence_ce_ng_lib::scheduler::{self, Deadline};
 use exilence_ce_ng_lib::{auth, auto_snapshot, session_start};
 use ipc::command::{CancelSnapshot, NoArgs, SettingsPatch};
 use ipc::slices::Status;
-use tauri::Manager;
 use tauri::async_runtime::block_on;
 
 use super::snapshot::{Setup, ggg_with_stash};
@@ -33,10 +32,7 @@ fn minutes(minutes: u32) -> SettingsPatch {
 }
 
 fn due(harness: &Harness) -> Option<i64> {
-    harness
-        .app
-        .state::<Scheduler>()
-        .due_at(Deadline::AutoSnapshot)
+    harness.core().scheduler.due_at(Deadline::AutoSnapshot)
 }
 
 fn now(harness: &Harness) -> i64 {
@@ -47,7 +43,7 @@ fn now(harness: &Harness) -> i64 {
 fn fire(harness: &Harness) {
     let at = due(harness).expect("a due time");
     harness.fakes.clock.advance((at - now(harness)).max(0));
-    assert!(scheduler::tick(harness.app.handle()).contains(&Deadline::AutoSnapshot));
+    assert!(scheduler::tick(&harness.core()).contains(&Deadline::AutoSnapshot));
 }
 
 #[test]
@@ -83,7 +79,7 @@ fn f4_the_silent_backend_session_retry_is_not_a_session_start() {
     let harness = &setup.harness;
     update_settings(harness, auto(true));
     let at = due(harness).unwrap();
-    block_on(session_start::backend_part(harness.app.handle()));
+    block_on(session_start::backend_part(&harness.core()));
     assert_eq!(due(harness), Some(at), "unchanged");
 }
 
@@ -91,11 +87,11 @@ fn f4_the_silent_backend_session_retry_is_not_a_session_start() {
 fn f4_group_reconnect_with_auto_on_is_due_now() {
     let setup = Setup::ready(None, ggg_with_stash(Duration::ZERO));
     let harness = &setup.harness;
-    auto_snapshot::group_reconnected(harness.app.handle());
+    auto_snapshot::group_reconnected(&harness.core());
     assert_eq!(due(harness), None, "auto off");
 
     update_settings(harness, auto(true));
-    auto_snapshot::group_reconnected(harness.app.handle());
+    auto_snapshot::group_reconnected(&harness.core());
     assert_eq!(due(harness), Some(now(harness)));
 }
 
@@ -131,7 +127,7 @@ fn f4_sign_out_clears_the_due_time() {
     let harness = &setup.harness;
     update_settings(harness, auto(true));
     assert!(due(harness).is_some());
-    auth::stop_background_work(harness.app.handle());
+    auth::stop_background_work(&harness.core());
     assert_eq!(due(harness), None);
 }
 
@@ -179,7 +175,7 @@ fn f4_a_due_snapshot_that_cannot_start_retries_every_10_s() {
     let harness = &setup.harness;
     update_settings(harness, auto(true));
     setup.take().unwrap();
-    auto_snapshot::group_reconnected(harness.app.handle());
+    auto_snapshot::group_reconnected(&harness.core());
 
     fire(harness);
     let retry = poll(|| due(harness).filter(|&at| at > now(harness)));

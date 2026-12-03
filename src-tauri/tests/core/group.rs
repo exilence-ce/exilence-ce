@@ -3,8 +3,6 @@
 //! and `items`, D14, D15), relayed Profile changes (D8), leave, against the
 //! fake backend scripting the stream's events.
 
-use exilence_ce_ng_lib::slot::OperationSlot;
-use exilence_ce_ng_lib::state::Store;
 use exilence_ce_ng_lib::{auth, profiles};
 use ipc::command::{
     CheckGroupName, CheckGroupNameArgs, CreateGroup, CreateGroupArgs, GroupForm, JoinGroup,
@@ -16,7 +14,6 @@ use ipc::slices::{
 };
 use ipc::{Field, IpcError, MessageKey};
 use prost::Message as _;
-use tauri::Manager;
 use tauri::async_runtime::block_on;
 use tonic::Code;
 use wire::v1::group_event::Event;
@@ -55,7 +52,7 @@ pub(super) fn signed_in_harness(backend: &FakeBackend) -> Harness {
         .execute(&harness.pool()),
     )
     .unwrap();
-    block_on(profiles::push(harness.app.handle()));
+    block_on(profiles::push(&harness.core()));
     harness
 }
 
@@ -156,15 +153,15 @@ pub(super) fn join(harness: &Harness, name: &str, password: &str) -> Result<(), 
 }
 
 pub(super) fn group(harness: &Harness) -> Group {
-    harness.app.state::<Store>().read(Group::clone)
+    harness.core().store.read(Group::clone)
 }
 
 pub(super) fn net_worth(harness: &Harness) -> NetWorth {
-    harness.app.state::<Store>().read(NetWorth::clone)
+    harness.core().store.read(NetWorth::clone)
 }
 
 pub(super) fn notifications(harness: &Harness) -> Notifications {
-    harness.app.state::<Store>().read(Notifications::clone)
+    harness.core().store.read(Notifications::clone)
 }
 
 pub(super) fn players(harness: &Harness) -> Vec<(String, bool)> {
@@ -335,8 +332,8 @@ fn f13_f18_name_and_password_refusals_show_on_their_fields_and_a_refused_name_al
 fn f13_group_actions_are_busy_while_the_operation_slot_is_taken() {
     let backend = FakeBackend::start(signed_in());
     let harness = signed_in_harness(&backend);
-    let slot = harness.app.state::<OperationSlot>();
-    let held = slot.try_hold().unwrap();
+    let core = harness.core();
+    let held = core.slot.try_hold().unwrap();
     assert_eq!(join(&harness, "Rich Exiles123", ""), Err(IpcError::Busy));
     assert_eq!(
         harness.invoke::<LeaveGroup>(&NoArgs {}),
@@ -509,7 +506,7 @@ fn f13_sign_out_closes_the_group_stream() {
     join(&harness, "Rich Exiles123", "").unwrap();
     assert!(backend.group_stream_open());
 
-    block_on(auth::sign_out(harness.app.handle())).unwrap();
+    block_on(auth::sign_out(&harness.core())).unwrap();
 
     poll(|| (!backend.group_stream_open()).then_some(()));
     assert_eq!(group(&harness), Group::default());
@@ -531,7 +528,7 @@ fn f13_a_session_start_in_a_group_rejoins_as_on_a_first_join() {
     backend.script_group_syncs([Ok(group_sync("Rich Exiles123", vec![bar(Vec::new())]))]);
     let harness = signed_in_harness(&backend);
 
-    block_on(exilence_ce_ng_lib::session_start::run(harness.app.handle()));
+    block_on(exilence_ce_ng_lib::session_start::run(&harness.core()));
 
     poll(|| group(&harness).name.is_some().then_some(()));
     assert_eq!(backend.group_calls(), [GroupCall::Open(0)]);
@@ -563,11 +560,11 @@ fn priced_body(items: &[(&ItemDefinition, u32, f64)]) -> Vec<u8> {
 }
 
 fn charts(harness: &Harness) -> Charts {
-    harness.app.state::<Store>().read(Charts::clone)
+    harness.core().store.read(Charts::clone)
 }
 
 fn items(harness: &Harness) -> Items {
-    harness.app.state::<Store>().read(Items::clone)
+    harness.core().store.read(Items::clone)
 }
 
 /// The net worth chart as (series name, values).

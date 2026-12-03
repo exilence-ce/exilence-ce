@@ -3,12 +3,9 @@
 use std::time::Duration;
 
 use exilence_ce_ng_lib::reset::{self, Locations};
-use exilence_ce_ng_lib::slot::OperationSlot;
-use exilence_ce_ng_lib::state::Store;
 use ipc::command::{SettingsPatch, UpdateSettings, UpdateSettingsArgs};
 use ipc::slices::{Currency, LoginState, Session, Settings};
 use ipc::{Field, IpcError, MessageKey};
-use tauri::Manager;
 use tauri::async_runtime::block_on;
 
 use super::fake_backend::{FakeBackend, signed_in};
@@ -169,17 +166,16 @@ fn f17_reset_data_cancels_the_holder_signs_out_and_deletes_ng_data_but_logs() {
 
     // A running Snapshot: holds the slot until asked to cancel.
     let (held_tx, held_rx) = std::sync::mpsc::channel();
-    let handle = harness.app.handle().clone();
+    let core = harness.core();
     let snapshot = tauri::async_runtime::spawn(async move {
-        let slot = handle.state::<OperationSlot>();
-        let _held = slot.hold().await;
-        let mut cancellation = slot.cancellation();
+        let _held = core.slot.hold().await;
+        let mut cancellation = core.slot.cancellation();
         held_tx.send(()).unwrap();
         cancellation.wait_for(|c| *c).await.unwrap();
     });
     held_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
-    block_on(reset::prepare(harness.app.handle(), &dir)).unwrap();
+    block_on(reset::prepare(&harness.core(), &dir)).unwrap();
     block_on(snapshot).unwrap();
     assert_eq!(backend.sign_outs().len(), 1, "SignOut, best effort");
     assert!(dir.join(reset::PENDING_FILE).exists());
@@ -197,7 +193,7 @@ fn f17_reset_data_cancels_the_holder_signs_out_and_deletes_ng_data_but_logs() {
     reset::finish_pending(dir.path(), &locations).unwrap();
     assert!(logs.exists());
     let harness = Harness::open(dir, Fakes::default());
-    let session = harness.app.state::<Store>().read(Session::clone);
+    let session = harness.core().store.read(Session::clone);
     assert_eq!(session.login, LoginState::SignedOut);
     assert_eq!(settings_slice(&harness), Settings::default());
 }
@@ -240,7 +236,7 @@ fn f17_reset_data_leaves_no_data_file_open_while_queries_run() {
         acquired_rx.recv_timeout(super::WAIT).unwrap();
     }
 
-    block_on(reset::prepare(harness.app.handle(), &dir)).unwrap();
+    block_on(reset::prepare(&harness.core(), &dir)).unwrap();
 
     let open: Vec<_> = std::fs::read_dir("/proc/self/fd")
         .unwrap()

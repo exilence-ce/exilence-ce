@@ -1,0 +1,97 @@
+//! System tray icon and menu for `exilence-gpui`.
+
+use exilence_core::links;
+use ipc::{Locale, MessageKey, links as allowed_links};
+use tokio::sync::mpsc;
+use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+use crate::desktop::HostCommand;
+
+const SHOW_ID: &str = "show";
+const DONATE_ID: &str = "donate";
+const DISCORD_HELP_ID: &str = "discord_help";
+const QUIT_ID: &str = "quit";
+
+const ICON_PNG: &[u8] = include_bytes!("../../src-tauri/icons/32x32.png");
+
+fn decode_icon() -> Result<Icon, String> {
+    let img = image::load_from_memory(ICON_PNG)
+        .map_err(|error| format!("cannot decode tray icon: {error}"))?
+        .into_rgba8();
+    let (width, height) = img.dimensions();
+    Icon::from_rgba(img.into_raw(), width, height)
+        .map_err(|error| format!("cannot build tray icon: {error}"))
+}
+
+/// Builds the system tray icon and wires menu/click events to `host_tx`.
+pub fn create(host_tx: mpsc::UnboundedSender<HostCommand>) -> Result<TrayIcon, String> {
+    let locale = Locale::english();
+    let show = MenuItem::with_id(SHOW_ID, locale.key(MessageKey::TrayShow), true, None);
+    let donate = MenuItem::with_id(DONATE_ID, locale.key(MessageKey::TrayDonate), true, None);
+    let discord = MenuItem::with_id(
+        DISCORD_HELP_ID,
+        locale.key(MessageKey::TrayDiscordHelp),
+        true,
+        None,
+    );
+    let quit = MenuItem::with_id(QUIT_ID, locale.key(MessageKey::TrayQuit), true, None);
+    let sep1 = PredefinedMenuItem::separator();
+    let sep2 = PredefinedMenuItem::separator();
+
+    let menu = Menu::with_items(&[&show, &sep1, &donate, &discord, &sep2, &quit])
+        .map_err(|error| format!("cannot build tray menu: {error}"))?;
+
+    let menu_tx = host_tx.clone();
+    MenuEvent::set_event_handler(Some(move |event: MenuEvent| match event.id().0.as_str() {
+        SHOW_ID => {
+            let _ = menu_tx.send(HostCommand::ShowMainWindow);
+        }
+        DONATE_ID => {
+            if let Err(error) = links::open(allowed_links::KOFI) {
+                log::warn!("cannot open donate link: {error}");
+            }
+        }
+        DISCORD_HELP_ID => {
+            if let Err(error) = links::open(allowed_links::DISCORD) {
+                log::warn!("cannot open discord link: {error}");
+            }
+        }
+        QUIT_ID => {
+            let _ = menu_tx.send(HostCommand::Quit);
+        }
+        _ => {}
+    }));
+
+    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } = event
+        {
+            let _ = host_tx.send(HostCommand::ShowMainWindow);
+        }
+    }));
+
+    let icon = decode_icon()?;
+    TrayIconBuilder::new()
+        .with_tooltip(locale.key(MessageKey::AppTitle))
+        .with_menu(Box::new(menu))
+        .with_icon(icon)
+        .build()
+        .map_err(|error| format!("cannot create tray icon: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_tray_icon_decodes_to_valid_rgba() {
+        let img = image::load_from_memory(ICON_PNG).unwrap().into_rgba8();
+        let (width, height) = img.dimensions();
+        assert!(width > 0 && height > 0);
+        assert!(decode_icon().is_ok());
+    }
+}

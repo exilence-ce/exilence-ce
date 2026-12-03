@@ -17,6 +17,7 @@ base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 crc32c = "0.6"
 domain = { path = "../domain" }
+exilence-core = { path = "../core" }
 getrandom = "0.3"
 humantime = "2"
 # Debug mode's request lines of the backend channel (F20).
@@ -70,7 +71,7 @@ zstd = "0.14"
 [features]
 # Builds for distro packages (AUR, `packaging/`): the package manager updates
 # the app, and the package's desktop entry declares the deep link.
-distro-package = []
+distro-package = ["exilence-core/distro-package"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

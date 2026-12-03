@@ -7,13 +7,10 @@ use std::sync::Arc;
 
 use domain::pricing::PriceEntry;
 use domain::pricing::ninja::{OverviewKind, overviews};
-use exilence_ce_ng_lib::prices::{self, CHECK_MS, MAX_AGE_MS, PriceTables};
+use exilence_ce_ng_lib::prices::{self, CHECK_MS, MAX_AGE_MS};
 use exilence_ce_ng_lib::profiles;
-use exilence_ce_ng_lib::scheduler::{self, Deadline, Scheduler};
-use exilence_ce_ng_lib::slot::OperationSlot;
-use exilence_ce_ng_lib::state::Store;
+use exilence_ce_ng_lib::scheduler::{self, Deadline};
 use ipc::slices::{PriceAvailability, Prices, Session, Status};
-use tauri::Manager;
 use tauri::async_runtime::block_on;
 use wiremock::matchers::{any, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -123,28 +120,28 @@ impl Harness {
             "p1",
         ))
         .unwrap();
-        block_on(profiles::push(self.app.handle()));
+        block_on(profiles::push(&self.core()));
     }
 
     fn ensure(&self, league: &str) -> Result<Arc<Vec<PriceEntry>>, prices::LoadError> {
-        block_on(prices::ensure(self.app.handle(), league))
+        block_on(prices::ensure(&self.core(), league))
     }
 
     pub(super) fn table(&self, league: &str) -> Option<(Arc<Vec<PriceEntry>>, i64)> {
-        self.app.state::<PriceTables>().get(league)
+        self.core().price_tables.get(league)
     }
 
     pub(super) fn prices_slice(&self) -> Prices {
-        self.app.state::<Store>().read(Prices::clone)
+        self.core().store.read(Prices::clone)
     }
 
     /// Fires the price check `ms` after now.
     fn check_after(&self, ms: i64) {
         self.fakes.clock.advance(ms);
-        self.app
-            .state::<Scheduler>()
-            .set(Deadline::PriceCheck, self.app.state::<Scheduler>().now());
-        assert!(scheduler::tick(self.app.handle()).contains(&Deadline::PriceCheck));
+        let core = self.core();
+        core.scheduler
+            .set(Deadline::PriceCheck, core.scheduler.now());
+        assert!(scheduler::tick(&core).contains(&Deadline::PriceCheck));
     }
 }
 
@@ -230,7 +227,7 @@ fn f5_f6_rates_use_the_custom_price_if_set() {
     )
     .unwrap();
 
-    block_on(prices::push(harness.app.handle()));
+    block_on(prices::push(&harness.core()));
 
     assert_eq!(harness.prices_slice().exalted_rate, Some(20.0));
 }
@@ -319,22 +316,14 @@ fn f5_the_minute_check_refetches_after_60_minutes_and_skips_while_a_snapshot_run
     assert_eq!(requests(&ninja).len(), per_load);
     let wait_for_requests = |count: usize| poll(|| (requests(&ninja).len() == count).then_some(()));
 
-    let due = || {
-        harness
-            .app
-            .state::<Scheduler>()
-            .due_at(Deadline::PriceCheck)
-    };
+    let due = || harness.core().scheduler.due_at(Deadline::PriceCheck);
 
     // 60 minutes old while a Snapshot runs: skipped before `check`
     // returns, no load started.
-    let slot = harness.app.state::<OperationSlot>();
-    let held = block_on(slot.hold());
-    harness
-        .app
-        .state::<Store>()
-        .update::<Status, _>(harness.app.handle(), |s| s.snapshot_running = true)
-        .unwrap();
+    let core = harness.core();
+    let held = block_on(core.slot.hold());
+    core.store
+        .update::<Status>(|s| s.snapshot_running = true);
     harness.check_after(MAX_AGE_MS);
     assert_eq!(
         requests(&ninja).len(),
@@ -346,16 +335,13 @@ fn f5_the_minute_check_refetches_after_60_minutes_and_skips_while_a_snapshot_run
         Some(START + MAX_AGE_MS + CHECK_MS),
         "the next tick is set"
     );
-    harness
-        .app
-        .state::<Store>()
-        .update::<Status, _>(harness.app.handle(), |s| s.snapshot_running = false)
-        .unwrap();
+    core.store
+        .update::<Status>(|s| s.snapshot_running = false);
     drop(held);
 
     // The next tick catches up.
     harness.fakes.clock.advance(CHECK_MS);
-    assert!(scheduler::tick(harness.app.handle()).contains(&Deadline::PriceCheck));
+    assert!(scheduler::tick(&core).contains(&Deadline::PriceCheck));
     wait_for_requests(2 * per_load);
     let refetched_at = START + MAX_AGE_MS + CHECK_MS;
     let fetched_at = poll(|| {
@@ -371,7 +357,7 @@ fn f5_the_minute_check_refetches_after_60_minutes_and_skips_while_a_snapshot_run
     // the table fresh as this one, run to its end, does.
     harness.check_after(MAX_AGE_MS - 1);
     assert_eq!(due(), Some(refetched_at + MAX_AGE_MS - 1 + CHECK_MS));
-    block_on(prices::ensure_active(harness.app.handle()));
+    block_on(prices::ensure_active(&core));
     assert_eq!(requests(&ninja).len(), 2 * per_load);
 }
 
@@ -479,22 +465,19 @@ fn f3_f5_the_session_is_ready_once_prices_of_the_active_price_league_loaded() {
         .ninja(&ninja.uri())
         .build();
     harness.seed_active_price_league(LEAGUE);
-    assert!(!harness.app.state::<Store>().read(|s: &Session| s.ready));
+    assert!(!harness.core().store.read(|s: &Session| s.ready));
 
     harness.start_session();
     poll(|| {
         harness
-            .app
-            .state::<Store>()
+            .core()
+            .store
             .read(|s: &Session| s.ready)
             .then_some(())
     });
     assert_eq!(loaded(&harness).availability, PriceAvailability::Available);
     assert_eq!(
-        harness
-            .app
-            .state::<Scheduler>()
-            .due_at(Deadline::PriceCheck),
+        harness.core().scheduler.due_at(Deadline::PriceCheck),
         Some(START + CHECK_MS)
     );
 }

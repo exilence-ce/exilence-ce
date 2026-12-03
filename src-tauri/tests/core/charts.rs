@@ -2,11 +2,9 @@
 //! time span changes, and loaded at a start with the stored time span.
 
 use exilence_ce_ng_lib::profiles;
-use exilence_ce_ng_lib::state::Store;
 use ipc::command::{SettingsPatch, UpdateSettings, UpdateSettingsArgs};
 use ipc::slices::{Charts, Point, Series, TimeSpan};
 use sqlx::SqlitePool;
-use tauri::Manager;
 use tauri::async_runtime::block_on;
 
 use super::Harness;
@@ -64,7 +62,7 @@ fn insert(pool: &SqlitePool, id: &str, at: i64, tabs: &[(&str, &str, f64)]) {
 }
 
 fn charts(harness: &Harness) -> Charts {
-    harness.app.state::<Store>().read(Charts::clone)
+    harness.core().store.read(Charts::clone)
 }
 
 fn point(at: i64, value: f64) -> Point {
@@ -100,7 +98,7 @@ fn f10_charts_follow_the_active_profile_and_the_remembered_time_span() {
         ],
     );
 
-    block_on(profiles::push(harness.app.handle()));
+    block_on(profiles::push(&harness.core()));
 
     let all = charts(&harness);
     assert_eq!(all.time_span, TimeSpan::All);

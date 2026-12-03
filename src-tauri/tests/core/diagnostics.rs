@@ -9,17 +9,13 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 use std::time::Duration;
 
-use exilence_ce_ng_lib::ggg::Ggg;
-use exilence_ce_ng_lib::state::Store;
 use exilence_ce_ng_lib::{db, diagnostics, logging};
 use ipc::command::{
     ExportDiagnostics, Log, LogArgs, LogLevel, NoArgs, OpenLogFolder, SettingsPatch, SignOut,
 };
 use ipc::slices::{LoginState, NotificationKind, Notifications, Platform, Status};
 use ipc::{Message, MessageKey, SliceName};
-use ninja::Ninja;
 use serde_json::Value;
-use tauri::Manager;
 use tauri::async_runtime::block_on;
 use tonic::Status as GrpcStatus;
 use wiremock::matchers::{method, path};
@@ -106,11 +102,11 @@ impl Harness {
     }
 
     fn status(&self) -> Status {
-        self.app.state::<Store>().read(Status::clone)
+        self.core().store.read(Status::clone)
     }
 
     fn notification_list(&self) -> Notifications {
-        self.app.state::<Store>().read(Notifications::clone)
+        self.core().store.read(Notifications::clone)
     }
 }
 
@@ -207,9 +203,9 @@ fn f20_debug_mode_logs_every_ggg_ninja_and_backend_request() {
         .build();
     debug_mode(&harness, true);
 
-    let handle = harness.app.handle();
-    assert!(block_on(handle.state::<Ggg>().characters(handle)).is_err());
-    assert!(block_on(handle.state::<Ninja>().price_leagues()).is_err());
+    let core = harness.core();
+    assert!(block_on(core.ggg.characters(&core)).is_err());
+    assert!(block_on(core.ninja.price_leagues()).is_err());
     harness.invoke::<SignOut>(&NoArgs {}).unwrap();
 
     let log = log_text();
@@ -357,8 +353,8 @@ fn f20_tokens_code_state_authorization_and_group_passwords_never_reach_the_log_o
                 .contains(&format!("{marker}: token"))
                 .then_some(())
         });
-        let handle = harness.app.handle();
-        assert!(block_on(handle.state::<Ggg>().characters(handle)).is_err());
+        let core = harness.core();
+        assert!(block_on(core.ggg.characters(&core)).is_err());
         // UI-side lines and the forms a secret may take.
         ui_log(
             &harness,

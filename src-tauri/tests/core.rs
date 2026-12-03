@@ -54,10 +54,9 @@ use std::time::Duration;
 
 use exilence_ce_ng_lib::desktop::{Desktop, SavePath};
 use exilence_ce_ng_lib::legacy_import::folders::LegacyFolder;
-use exilence_ce_ng_lib::session_start::Characters;
 use exilence_ce_ng_lib::shell::MAIN_WINDOW;
 use exilence_ce_ng_lib::{
-    Environment, db, links, logging, manage, settings, shell, state, state::Store, with_commands,
+    AppCore, Environment, db, links, logging, manage, settings, shell, state, with_commands,
 };
 use fake_ggg::{FakeClock, FakeJitter};
 use ipc::command::{
@@ -345,15 +344,19 @@ impl Harness {
         rx
     }
 
+    fn core(&self) -> Arc<AppCore> {
+        self.app.state::<Arc<AppCore>>().inner().clone()
+    }
+
     fn pool(&self) -> SqlitePool {
-        self.app.state::<SqlitePool>().inner().clone()
+        self.core().pool.clone()
     }
 
     /// The characters' leagues, once the session start's GGG part loaded
     /// them.
     #[track_caller]
     fn wait_for_characters(&self) -> Vec<String> {
-        poll(|| Some(self.app.state::<Characters>().leagues()).filter(|l| !l.is_empty()))
+        poll(|| Some(self.core().characters.leagues()).filter(|l| !l.is_empty()))
     }
 
     /// Waits until the session start's GGG part has loaded the characters,
@@ -361,12 +364,7 @@ impl Harness {
     /// it does after that starts nothing a test waits for.
     #[track_caller]
     fn wait_for_ready(&self) {
-        poll(|| {
-            self.app
-                .state::<Store>()
-                .read(|s: &Session| s.ready)
-                .then_some(())
-        });
+        poll(|| self.core().store.read(|s: &Session| s.ready).then_some(()));
     }
 
     /// With a stored Login, as at a launch: see [`WithLogin`].
@@ -464,7 +462,7 @@ impl WithLogin {
                 )
                 .await
                 .unwrap();
-                exilence_ce_ng_lib::profiles::push(harness.app.handle()).await;
+                exilence_ce_ng_lib::profiles::push(&harness.core()).await;
             });
         }
         harness
@@ -482,13 +480,12 @@ fn command_pushes_its_slice_whole() {
         description: None,
     };
     harness
-        .app
-        .state::<Store>()
-        .update::<Notifications, _>(harness.app.handle(), |n| {
+        .core()
+        .store
+        .update::<Notifications>(|n| {
             n.newest.push(unread.clone());
             n.unread = 1;
-        })
-        .unwrap();
+        });
     let events = harness.events(SliceName::Notifications.event_name());
 
     harness.invoke::<MarkNotificationsRead>(&NoArgs {}).unwrap();
@@ -516,9 +513,10 @@ fn command_pushes_its_slice_whole() {
 #[test]
 fn f18_notification_times_come_from_the_clock() {
     let harness = Harness::new();
+    let core = harness.core();
     let notify = || {
         state::push(
-            harness.app.handle(),
+            &core,
             NotificationKind::Info,
             Message::new(MessageKey::ErrorOffline),
             None,
@@ -527,9 +525,8 @@ fn f18_notification_times_come_from_the_clock() {
     notify();
     harness.fakes.clock.advance(1_500);
     notify();
-    let times: Vec<i64> = harness
-        .app
-        .state::<Store>()
+    let times: Vec<i64> = core
+        .store
         .read(|n: &Notifications| n.newest.iter().map(|n| n.at).collect());
     assert_eq!(times, [fake_ggg::START + 1_500, fake_ggg::START]);
 }
@@ -563,7 +560,7 @@ fn database_holds_every_table_of_the_client_schema() {
     assert_eq!(tables, CLIENT_SCHEMA_TABLES);
 
     // The migration is the schema: it creates exactly these tables.
-    let migration = include_str!("../migrations/0001_initial.sql");
+    let migration = include_str!("../../core/migrations/0001_initial.sql");
     let mut created: Vec<&str> = migration
         .lines()
         .filter_map(|line| line.strip_prefix("CREATE TABLE "))
@@ -625,7 +622,7 @@ fn update_settings(harness: &Harness, patch: SettingsPatch) {
 }
 
 fn settings_slice(harness: &Harness) -> Settings {
-    harness.app.state::<Store>().read(Settings::clone)
+    harness.core().store.read(Settings::clone)
 }
 
 #[test]
@@ -676,7 +673,7 @@ fn f15_exit_action_and_nav_drawer_are_stored_and_survive_a_restart() {
 }
 
 fn update_slice(harness: &Harness) -> Update {
-    harness.app.state::<Store>().read(Update::clone)
+    harness.core().store.read(Update::clone)
 }
 
 #[test]

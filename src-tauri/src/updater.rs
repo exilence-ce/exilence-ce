@@ -6,18 +6,19 @@
 //!
 //! The periodic check is a [`Deadline::UpdateCheck`] of the scheduler.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
+use exilence_core::AppCore;
 use ipc::slices::{ReleaseChannel, Update, UpdateState};
 use semver::Version;
 use tauri::{AppHandle, Manager, Runtime, Url};
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::github;
-use crate::scheduler::{Deadline, Scheduler};
+use crate::scheduler::Deadline;
 use crate::slot;
-use crate::state::Store;
 
 /// Whether this build checks for updates: release builds that no package
 /// manager updates (F16).
@@ -119,7 +120,7 @@ pub fn check_now<R: Runtime>(app: &AppHandle<R>) {
         app.state::<Updater>()
             .checking
             .store(false, Ordering::SeqCst);
-        let scheduler = app.state::<Scheduler>();
+        let scheduler = &app.state::<Arc<AppCore>>().scheduler;
         if ready {
             scheduler.clear(Deadline::UpdateCheck);
         } else {
@@ -138,7 +139,8 @@ pub async fn install<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     if lock().is_none() {
         return Err("no update is ready to install".to_owned());
     }
-    let _held = slot::cancel_and_hold(app).await;
+    let core = app.state::<Arc<AppCore>>();
+    let _held = slot::cancel_and_hold(&core).await;
     let ready = lock();
     let Ready { update, bytes } = ready.as_ref().ok_or("no update is ready to install")?;
     update
@@ -150,7 +152,10 @@ pub async fn install<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
 
 /// One check on the channel this run uses. Whether an update is ready.
 async fn check<R: Runtime>(app: &AppHandle<R>) -> bool {
-    let channel = app.state::<Store>().read(|update: &Update| update.channel);
+    let channel = app
+        .state::<Arc<AppCore>>()
+        .store
+        .read(|update: &Update| update.channel);
     match download(app, channel).await {
         Ok(ready) => ready,
         Err(error) => {
@@ -214,13 +219,11 @@ async fn download<R: Runtime>(
 
 /// Sets the `update` slice's state, pushing it only when it changes.
 fn set_state<R: Runtime>(app: &AppHandle<R>, state: UpdateState) {
-    let store = app.state::<Store>();
+    let store = &app.state::<Arc<AppCore>>().store;
     if store.read(|update: &Update| update.state == state) {
         return;
     }
-    if let Err(error) = store.update::<Update, _>(app, |update| update.state = state) {
-        log::error!("cannot push the update state: {error}");
-    }
+    store.update::<Update>(|update| update.state = state);
 }
 
 #[cfg(test)]

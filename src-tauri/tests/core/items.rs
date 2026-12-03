@@ -6,12 +6,10 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use exilence_ce_ng_lib::scheduler::Scheduler;
-use exilence_ce_ng_lib::{csv_export, items, links, prices, profiles};
+use exilence_ce_ng_lib::{csv_export, links, prices, profiles};
 use ipc::command::{ExportCsv, ExportCsvArgs, SettingsPatch, UpdateSettings, UpdateSettingsArgs};
 use ipc::slices::{ColumnPreset, ItemColumn, ItemTab, ItemTableSort, Items, PriceTrend, Settings};
 use ipc::{Field, IpcError, MessageKey};
-use tauri::Manager;
 use tauri::async_runtime::block_on;
 use wiremock::Mock;
 use wiremock::matchers::{path, query_param};
@@ -134,7 +132,7 @@ fn f11_d3_items_hold_the_newest_snapshots_rows_with_tab_names_trends_and_pages()
             active,
         ))
         .unwrap();
-        block_on(profiles::push(setup.harness.app.handle()));
+        block_on(profiles::push(&setup.harness.core()));
     };
     switch_to(&other.id);
     assert_eq!(setup.read(Items::clone), Items::default());
@@ -157,8 +155,8 @@ fn f11_d3_items_hold_the_newest_snapshots_rows_with_tab_names_trends_and_pages()
 /// How many Snapshot bodies the `items` pushes of `setup`'s app decoded and
 /// item price tables they built.
 fn items_work(setup: &Setup) -> (u64, u64) {
-    let cache = setup.harness.app.state::<items::Cache>();
-    (cache.decoded(), cache.tables_built())
+    let core = setup.harness.core();
+    (core.items_cache.decoded(), core.items_cache.tables_built())
 }
 
 #[test]
@@ -185,13 +183,13 @@ fn f11_a_snapshot_pushes_its_items_without_decoding_a_body() {
         ]
     );
     assert_eq!(items_work(&setup).0, 0, "the previous one is still held");
-    block_on(profiles::push(setup.harness.app.handle()));
+    block_on(profiles::push(&setup.harness.core()));
     assert_eq!(items_work(&setup).0, 0, "a later push decodes nothing");
 
     // A start decodes the two stored bodies, once.
     let setup = setup.restart();
     assert_eq!(items_work(&setup).0, 2);
-    block_on(profiles::push(setup.harness.app.handle()));
+    block_on(profiles::push(&setup.harness.core()));
     assert_eq!(items_work(&setup).0, 2);
     assert_eq!(
         comparison_rows(&setup.read(Items::clone)),
@@ -204,17 +202,17 @@ fn d3_the_item_price_table_is_rebuilt_only_when_prices_or_options_change() {
     let setup = Setup::ready(None, ggg_with_stash(Duration::ZERO));
     setup.take_and_wait();
     assert_eq!(items_work(&setup).1, 1);
-    let app = setup.harness.app.handle();
+    let core = setup.harness.core();
 
     // Another price league's load pushes `items` with the same table.
-    block_on(prices::ensure(app, "Standard")).unwrap();
+    block_on(prices::ensure(&core, "Standard")).unwrap();
     assert_eq!(items_work(&setup).1, 1);
     setup.take_and_wait();
     assert_eq!(items_work(&setup).1, 1, "a Snapshot keeps it");
 
     // A refresh of the Snapshot's price league with the same prices.
     setup.harness.fakes.clock.advance(prices::MAX_AGE_MS);
-    block_on(prices::ensure(app, LEAGUE)).unwrap();
+    block_on(prices::ensure(&core, LEAGUE)).unwrap();
     assert_eq!(items_work(&setup).1, 1, "the same prices keep it");
 
     // New prices of the Snapshot's price league.
@@ -228,7 +226,7 @@ fn d3_the_item_price_table_is_rebuilt_only_when_prices_or_options_change() {
             .mount(&setup.ninja),
     );
     setup.harness.fakes.clock.advance(prices::MAX_AGE_MS);
-    block_on(prices::ensure(app, LEAGUE)).unwrap();
+    block_on(prices::ensure(&core, LEAGUE)).unwrap();
     assert_eq!(items_work(&setup).1, 2);
     assert_eq!(
         setup.read(Items::clone).rows[0].ninja_url.as_deref(),
@@ -243,7 +241,7 @@ fn d3_the_item_price_table_is_rebuilt_only_when_prices_or_options_change() {
             ..SettingsPatch::default()
         },
     );
-    block_on(profiles::push(app));
+    block_on(profiles::push(&core));
     assert_eq!(items_work(&setup).1, 3);
 }
 
@@ -313,7 +311,7 @@ fn f11_csv_export_saves_the_given_rows_with_title_bom_and_file_name() {
         })
         .unwrap();
 
-    let at = csv_export::local(setup.harness.app.state::<Scheduler>().now());
+    let at = csv_export::local(setup.harness.core().scheduler.now());
     assert_eq!(
         *setup.harness.desktop.suggested.lock().unwrap(),
         [at.format("Export_%Y-%m-%d-%H-%M.csv").to_string()]

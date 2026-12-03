@@ -3,11 +3,8 @@
 
 use std::time::Duration;
 
-use exilence_ce_ng_lib::prices::PriceTables;
-use exilence_ce_ng_lib::slot::{self, OperationSlot};
+use exilence_ce_ng_lib::slot;
 use exilence_ce_ng_lib::snapshot::{BODIES_KEPT, SNAPSHOTS_KEPT};
-use exilence_ce_ng_lib::stash_tabs::StashTabs;
-use exilence_ce_ng_lib::state::Store;
 use exilence_ce_ng_lib::{profiles, session_start};
 use ipc::command::{
     CancelSnapshot, NoArgs, PriceKey, ResetIncome, SetCustomPrice, SetCustomPriceArgs, TakeSnapshot,
@@ -18,7 +15,6 @@ use ipc::slices::{
 };
 use ipc::{Event, IpcError, MessageKey, TOAST_EVENT};
 use prost::Message as _;
-use tauri::Manager;
 use tauri::async_runtime::block_on;
 use tonic::Status as GrpcStatus;
 use wire::v1::{SnapshotBody, TabKind};
@@ -167,7 +163,7 @@ impl Setup {
             backend.script_start_sessions([session(vec![profile()], PROFILE_ID)]);
         }
         before_start(&harness);
-        block_on(session_start::run(harness.app.handle()));
+        block_on(session_start::run(&harness.core()));
         let setup = Self {
             harness,
             ggg,
@@ -199,7 +195,7 @@ impl Setup {
         }
     }
     pub(super) fn read<S: ipc::Slice, T>(&self, read: impl FnOnce(&S) -> T) -> T {
-        self.harness.app.state::<Store>().read(read)
+        self.harness.core().store.read(read)
     }
 
     pub(super) fn take(&self) -> Result<(), IpcError> {
@@ -218,9 +214,10 @@ impl Setup {
     /// out false.
     #[track_caller]
     pub(super) fn wait_until_ended(&self) {
-        let slot = self.harness.app.state::<OperationSlot>();
+        let core = self.harness.core();
         poll(|| {
-            (!self.read(|s: &Status| s.snapshot_running) && slot.try_hold().is_ok()).then_some(())
+            (!self.read(|s: &Status| s.snapshot_running) && core.slot.try_hold().is_ok())
+                .then_some(())
         });
     }
 
@@ -243,8 +240,8 @@ fn f3_d26_a_snapshot_counts_children_and_the_character_and_shows_its_total_witho
     // A custom price at the Snapshot's start applies (F6).
     let (table, _) = setup
         .harness
-        .app
-        .state::<PriceTables>()
+        .core()
+        .price_tables
         .get(LEAGUE)
         .unwrap();
     let divine = table.iter().find(|p| p.key.name == "Divine Orb").unwrap();
@@ -393,8 +390,8 @@ fn f3_start_conditions() {
 
     // While the operation slot is taken.
     let setup = Setup::ready(None, ggg_with_stash(Duration::ZERO));
-    let slot = setup.harness.app.state::<OperationSlot>();
-    let held = block_on(slot.hold());
+    let core = setup.harness.core();
+    let held = block_on(core.slot.hold());
     assert_eq!(setup.take(), Err(IpcError::Busy));
     drop(held);
 
@@ -419,18 +416,18 @@ fn f3_start_conditions() {
         .ninja(&ninja.uri())
         .profiles(&[profile()], PROFILE_ID)
         .build();
-    block_on(session_start::run(harness.app.handle()));
+    block_on(session_start::run(&harness.core()));
     poll(|| {
         harness
-            .app
-            .state::<Store>()
+            .core()
+            .store
             .read(|s: &Session| s.ready)
             .then_some(())
     });
     assert!(
         !harness
-            .app
-            .state::<Store>()
+            .core()
+            .store
             .read(|s: &Session| s.league_has_tabs)
     );
     assert_eq!(
@@ -491,13 +488,14 @@ fn f3_cancel_stops_the_snapshot_saves_nothing_clears_the_status_and_keeps_the_ta
     assert!(setup.snapshots().is_empty());
     assert_eq!(setup.read(Status::clone), Status::default());
     assert_eq!(setup.read(|n: &NetWorth| n.snapshot_count), 0);
-    assert!(setup.harness.app.state::<StashTabs>().get(LEAGUE).is_some());
+    assert!(setup.harness.core().stash_tabs.get(LEAGUE).is_some());
     assert_eq!(received(&setup.ggg, "/character/Hero"), 0);
 
     // Reset data, Quit and an update install cancel it the same way.
     setup.take().unwrap();
     poll(|| setup.read(|s: &Status| s.snapshot_progress));
-    let held = block_on(slot::cancel_and_hold(setup.harness.app.handle()));
+    let core = setup.harness.core();
+    let held = block_on(slot::cancel_and_hold(&core));
     assert!(!setup.read(|s: &Status| s.snapshot_running));
     drop(held);
     assert!(setup.snapshots().is_empty());
@@ -616,7 +614,7 @@ fn f8_income_is_recalculated_after_each_snapshot_and_reset_starts_its_window() {
     assert_eq!(setup.read(|n: &NetWorth| n.income), 0.0);
     insert_snapshot(&setup, "after-reset", START + MINUTE + MINUTE / 2, 300.0);
     // A push without a Snapshot keeps the income.
-    block_on(profiles::push(setup.harness.app.handle()));
+    block_on(profiles::push(&setup.harness.core()));
     assert_eq!(setup.read(|n: &NetWorth| n.income), 0.0);
 
     clock.advance(MINUTE);

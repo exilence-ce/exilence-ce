@@ -1,32 +1,17 @@
-//! What the core asks of the desktop: the system browser, the clipboard, the
-//! file manager and save dialogs. Tests replace it, so they open no browser,
-//! touch no clipboard and show no dialog.
+//! Tauri desktop integration implementing `exilence_core::desktop::Desktop`.
 
-use std::path::{Path, PathBuf};
-use std::pin::Pin;
+use std::path::Path;
+#[cfg(windows)]
+use std::time::Duration;
 
+pub use exilence_core::desktop::{BrowserProcess, Desktop, SavePath};
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use crate::shell::MAIN_WINDOW;
 
-/// Where the user chose to save a file; `None` when they cancelled.
-pub type SavePath = Pin<Box<dyn Future<Output = Result<Option<PathBuf>, String>> + Send>>;
-
-pub trait Desktop: Send + Sync {
-    /// Opens `url` in the system browser.
-    fn open_url(&self, url: &str) -> Result<(), String>;
-    /// Puts `text` on the clipboard.
-    fn copy_text(&self, text: &str) -> Result<(), String>;
-    /// Opens the directory `dir` in the file manager.
-    fn open_dir(&self, dir: &Path) -> Result<(), String>;
-    /// Asks where to save a file, suggesting `file_name`, in a save dialog
-    /// over the main window.
-    fn save_path(&self, file_name: String) -> SavePath;
-}
-
-/// The real desktop: the system's URL handler, the clipboard plugin and the
-/// native save dialog.
+/// The real desktop: the system's URL handler, the clipboard plugin, the
+/// native save dialog, and Tauri shell/updater hooks.
 pub struct Plugins<R: Runtime>(pub AppHandle<R>);
 
 impl<R: Runtime> Desktop for Plugins<R> {
@@ -62,4 +47,61 @@ impl<R: Runtime> Desktop for Plugins<R> {
             Ok(dialog.await.map(|file| file.path().to_owned()))
         })
     }
+
+    fn show_main_window(&self) {
+        crate::shell::show_main_window(&self.0);
+    }
+
+    fn check_for_updates(&self) {
+        crate::updater::check_now(&self.0);
+    }
+
+    fn apply_ui_scale(&self, _scale: u32) {
+        crate::shell::apply_ui_scale(&self.0);
+    }
+
+    fn browser_process_pid(&self) -> BrowserProcess {
+        let app = self.0.clone();
+        Box::pin(async move { browser_process(&app).await })
+    }
+}
+
+/// The ID of WebView2's browser process, which all of the app's webviews
+/// share and which may hold the webview data for a while after the app
+/// exited. `None` if it cannot be read in time.
+#[cfg(windows)]
+async fn browser_process<R: Runtime>(app: &AppHandle<R>) -> Option<u32> {
+    let window = app.webview_windows().into_values().next()?;
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let asked = window.with_webview(move |webview| {
+        let mut pid = 0;
+        // SAFETY: COM calls on the webview's own thread; `pid` outlives them.
+        let read = unsafe {
+            webview
+                .controller()
+                .CoreWebView2()
+                .and_then(|core| core.BrowserProcessId(&mut pid))
+        };
+        // The receiver may have stopped waiting.
+        let _ = sender.send(read.map(|()| pid));
+    });
+    if let Err(error) = asked {
+        log::warn!("cannot ask for the webview's browser process: {error}");
+        return None;
+    }
+    match tokio::time::timeout(Duration::from_secs(1), receiver).await {
+        Ok(Ok(Ok(pid))) => Some(pid),
+        Ok(Ok(Err(error))) => {
+            log::warn!("cannot read the webview's browser process: {error}");
+            None
+        }
+        // The test runtime never calls back.
+        Ok(Err(_)) | Err(_) => None,
+    }
+}
+
+/// Only WebView2 (Windows) is known to outlive the app.
+#[cfg(not(windows))]
+async fn browser_process<R: Runtime>(_app: &AppHandle<R>) -> Option<u32> {
+    None
 }
