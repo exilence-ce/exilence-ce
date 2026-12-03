@@ -1,14 +1,14 @@
 //! Compact always-on-top Net Worth overlay window (`WindowKind::PopUp`) matching Exilence CE colors.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::TitleBar;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Window, WindowBounds, WindowKind, WindowOptions, bounds,
-    div, point, px, size,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowControlArea, WindowKind, WindowOptions, bounds, div, point, px, size,
 };
-use ipc::slices::Currency;
 
 use crate::state::AppState;
 use crate::theme;
@@ -16,6 +16,7 @@ use crate::theme;
 /// Compact floating Net Worth overlay view.
 pub struct OverlayView {
     app_state: Entity<AppState>,
+    last_backdrop: WindowBackgroundAppearance,
     _subscription: Subscription,
 }
 
@@ -25,33 +26,34 @@ impl OverlayView {
         let _subscription = cx.observe(&app_state, |_, _, cx| cx.notify());
         Self {
             app_state,
+            last_backdrop: theme::window_backdrop(),
             _subscription,
         }
     }
 }
 
 impl Render for OverlayView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (total_text, income_text, unit) = {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let backdrop = theme::window_backdrop();
+        if backdrop != self.last_backdrop {
+            self.last_backdrop = backdrop;
+            window.set_background_appearance(backdrop);
+        }
+
+        let (total_text, income_text) = {
             let state = self.app_state.read(cx);
             let nw = &state.ui.slices.net_worth;
-            let unit = match state.ui.slices.settings.currency {
-                Currency::Chaos => "c",
-                Currency::Exalted => "ex",
-                Currency::Divine => "div",
-            };
             (
                 state.format_currency(nw.total, false),
                 state.format_currency(nw.income, true),
-                unit,
             )
         };
 
         v_flex()
             .size_full()
-            .bg(theme::widget_bg())
+            .bg(theme::shell_bg())
             .border_1()
-            .border_color(theme::border_subtle())
+            .border_color(theme::widget_divider())
             .child(
                 h_flex()
                     .px_3()
@@ -61,6 +63,8 @@ impl Render for OverlayView {
                     .bg(theme::title_bar())
                     .child(
                         div()
+                            .flex_1()
+                            .window_control_area(WindowControlArea::Drag)
                             .text_xs()
                             .font_semibold()
                             .text_color(theme::primary_light())
@@ -116,7 +120,7 @@ impl Render for OverlayView {
                                         div()
                                             .text_xs()
                                             .text_color(theme::text_secondary())
-                                            .child(format!("/ h ({unit})")),
+                                            .child("/ h"),
                                     ),
                             ),
                     ),
@@ -132,9 +136,10 @@ pub fn open_overlay(app_state: Entity<AppState>, cx: &mut App) -> gpui_kit::Resu
             point(px(40.), px(40.)),
             size(px(340.), px(104.)),
         ))),
+        window_background: theme::window_backdrop(),
         focus: true,
         show: true,
-        ..WindowOptions::default()
+        ..TitleBar::window_options()
     };
     let (handle, _) =
         gpui_kit::open_window(options, cx, move |_, cx| cx.new(|cx| OverlayView::new(app_state, cx)))?;

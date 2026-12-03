@@ -73,6 +73,7 @@ impl WindowState {
         WindowOptions {
             window_bounds: Some(window_bounds),
             window_min_size: Some(gpui_kit::size(px(1150.0), px(800.0))),
+            window_background: crate::theme::window_backdrop(),
             ..gpui_kit::component::TitleBar::window_options()
         }
     }

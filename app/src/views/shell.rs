@@ -2,7 +2,7 @@
 //! black title strip, collapsible nav drawer, crimson gradient toolbar, and right drawers.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{Local, TimeZone as _};
 use exilence_core::{auth, diagnostics, github, links, profiles, snapshot};
@@ -16,8 +16,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyWindowHandle, AppContext as _, AsyncApp, Context, Entity, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, StatefulInteractiveElement as _,
-    Styled as _, Subscription, WeakEntity, Window, div, px, rgb, rgba,
+    IntoElement, MouseButton, ObjectFit, ParentElement as _, Render, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Subscription, WeakEntity, Window, div, img, px, rgb, rgba,
 };
 use ipc::command::{IssueTemplate, SettingsPatch};
 use ipc::links as allowed_links;
@@ -25,7 +25,7 @@ use ipc::slices::{LoginState, NotificationKind};
 
 use crate::state::{AppState, Route};
 use crate::theme;
-use crate::views::dashboard::DashboardView;
+use crate::views::dashboard::{DashboardView, currency_tooltip};
 use crate::views::group::GroupView;
 use crate::views::legacy_import::LegacyImportView;
 use crate::views::login;
@@ -55,6 +55,8 @@ pub struct ShellView {
     legacy_import: Entity<LegacyImportView>,
     overlay_window: Option<AnyWindowHandle>,
     group_open: bool,
+    group_progress: f32,
+    group_anim_last: Option<Instant>,
     snapshots_open: bool,
     info_modal: InfoModal,
     active_toast: Option<(u64, NotificationKind, String, Option<String>)>,
@@ -83,6 +85,10 @@ struct ShellSnapshot {
     unread_notifications: u32,
     notification_items: Vec<(NotificationKind, String, Option<String>, String)>,
     has_legacy_offer: bool,
+    divine_rate: Option<f64>,
+    mirror_rate: Option<f64>,
+    divine_icon: Option<String>,
+    mirror_icon: Option<String>,
 }
 
 impl ShellView {
@@ -105,6 +111,8 @@ impl ShellView {
             legacy_import,
             overlay_window: None,
             group_open: false,
+            group_progress: 0.0,
+            group_anim_last: None,
             snapshots_open: false,
             info_modal: InfoModal::None,
             active_toast: None,
@@ -202,6 +210,10 @@ impl ShellView {
             unread_notifications: slices.notifications.unread,
             notification_items,
             has_legacy_offer: slices.legacy_import.offer.is_some(),
+            divine_rate: slices.prices.divine_rate,
+            mirror_rate: slices.prices.mirror_rate,
+            divine_icon: slices.prices.divine_icon.clone(),
+            mirror_icon: slices.prices.mirror_icon.clone(),
         }
     }
 
@@ -387,7 +399,7 @@ impl ShellView {
         let mut sidebar = v_flex()
             .w(nav_width)
             .h_full()
-            .bg(theme::background())
+            .bg(theme::shell_bg())
             .border_r_1()
             .border_color(theme::border_subtle())
             .child(
@@ -461,12 +473,14 @@ impl ShellView {
         let can_remove = !busy && profile_items.len() >= 2 && active_id.is_some();
 
         let switcher = Popover::new("profile-switcher-popover")
-            .anchor(Anchor::TopLeft)
+            .anchor(Anchor::TopCenter)
+            .offset(px(8.))
             .trigger(
                 Button::new("profile-switcher-trigger")
                     .ghost()
                     .small()
                     .min_w(px(150.))
+                    .tooltip("Switch profile")
                     .disabled(busy || profile_items.is_empty())
                     .border_b_1()
                     .border_color(rgba(0xffffffb3))
@@ -490,28 +504,35 @@ impl ShellView {
                     let state = switch_state.clone();
                     let popover = popover.clone();
                     list = list.child(
-                        div().when(is_active, |row| row.bg(theme::nav_active_bg())).child(
-                            Button::new(("profile-opt", idx))
-                                .ghost()
-                                .small()
-                                .w_full()
-                                .justify_start()
-                                .label(name.clone())
-                                .on_click(move |_, window, cx| {
-                                    let core = Arc::clone(&state.read(cx).core);
-                                    let id = id.clone();
-                                    core.spawn({
-                                        let core = Arc::clone(&core);
-                                        async move {
-                                            if let Err(error) = profiles::set_active(&core, id).await
-                                            {
-                                                log::warn!("set_active failed: {error}");
-                                            }
+                        h_flex()
+                            .id(("profile-opt", idx))
+                            .w_full()
+                            .px_3()
+                            .py_1p5()
+                            .rounded_sm()
+                            .items_center()
+                            .justify_start()
+                            .cursor_pointer()
+                            .when(is_active, |row| {
+                                row.bg(theme::nav_active_bg())
+                                    .border_l_2()
+                                    .border_color(theme::primary_light())
+                            })
+                            .when(!is_active, |row| row.hover(|s| s.bg(rgba(0xffffff14))))
+                            .child(div().text_sm().truncate().child(name.clone()))
+                            .on_click(move |_, window, cx| {
+                                let core = Arc::clone(&state.read(cx).core);
+                                let id = id.clone();
+                                core.spawn({
+                                    let core = Arc::clone(&core);
+                                    async move {
+                                        if let Err(error) = profiles::set_active(&core, id).await {
+                                            log::warn!("set_active failed: {error}");
                                         }
-                                    });
-                                    popover.update(cx, |p, cx| p.dismiss(window, cx));
-                                }),
-                        ),
+                                    }
+                                });
+                                popover.update(cx, |p, cx| p.dismiss(window, cx));
+                            }),
                     );
                 }
                 list
@@ -521,7 +542,13 @@ impl ShellView {
         let remove_control: gpui_kit::AnyElement = if can_remove {
             Popover::new("remove-profile-popover")
                 .anchor(Anchor::TopRight)
-                .trigger(Button::new("remove-profile-btn").ghost().small().icon(IconName::Trash))
+                .trigger(
+                    Button::new("remove-profile-btn")
+                        .ghost()
+                        .small()
+                        .icon(IconName::Trash)
+                        .tooltip("Remove profile"),
+                )
                 .content(move |_, _, cx| {
                     let popover = cx.entity();
                     let pop_cancel = popover.clone();
@@ -576,6 +603,7 @@ impl ShellView {
                 .ghost()
                 .small()
                 .icon(IconName::Trash)
+                .tooltip("Remove profile")
                 .disabled(true)
                 .into_any_element()
         };
@@ -589,6 +617,7 @@ impl ShellView {
                     .ghost()
                     .small()
                     .icon(IconName::Settings)
+                    .tooltip("Edit profile")
                     .disabled(busy || snap.active_profile_id.is_none())
                     .on_click(cx.listener(|this, _, window, cx| {
                         let active = {
@@ -616,6 +645,7 @@ impl ShellView {
                     .ghost()
                     .small()
                     .icon(IconName::Plus)
+                    .tooltip("Create profile")
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.profiles.update(cx, |p, cx| p.open_create(window, cx));
@@ -646,6 +676,7 @@ impl ShellView {
                     .border_color(rgba(0xffffff33))
                     .icon(IconName::RefreshCw)
                     .label("TAKE SNAPSHOT")
+                    .tooltip("Take snapshot")
                     .disabled(!can_snapshot)
                     .on_click(move |_, _, cx| {
                         let core = Arc::clone(&snap_state.read(cx).core);
@@ -664,6 +695,7 @@ impl ShellView {
                     .ghost()
                     .small()
                     .icon(IconName::CircleX)
+                    .tooltip("Cancel snapshot")
                     .disabled(!snap.snapshot_running || snap.snapshot_saving)
                     .on_click(move |_, _, cx| {
                         let core = Arc::clone(&cancel_state.read(cx).core);
@@ -675,6 +707,7 @@ impl ShellView {
                     .ghost()
                     .small()
                     .icon(IconName::ListX)
+                    .tooltip("Manage snapshots")
                     .disabled(
                         snap.snapshot_running
                             || snap.operation_running
@@ -708,7 +741,8 @@ impl ShellView {
                 Button::new("drawer-notifs")
                     .ghost()
                     .small()
-                    .icon(IconName::Bell),
+                    .icon(IconName::Bell)
+                    .tooltip("Notifications"),
             )
             .content(move |_, _, _| {
                 let mut list = v_flex().w(px(340.)).gap_2();
@@ -769,9 +803,20 @@ impl ShellView {
                     .child(list)
             });
 
+        let account_tip = if account_name.is_empty() {
+            "Account".to_owned()
+        } else {
+            format!("Account ({account_name})")
+        };
         let account_menu = Popover::new("account-menu-popover")
             .anchor(Anchor::TopRight)
-            .trigger(Button::new("account-menu-btn").ghost().small().icon(IconName::CircleUser))
+            .trigger(
+                Button::new("account-menu-btn")
+                    .ghost()
+                    .small()
+                    .icon(IconName::CircleUser)
+                    .tooltip(account_tip),
+            )
             .content(move |_, _, cx| {
                 let popover = cx.entity();
                 let state = sign_out_state.clone();
@@ -788,26 +833,39 @@ impl ShellView {
                         )
                     })
                     .child(
-                        Button::new("sign-out")
-                            .ghost()
-                            .small()
+                        h_flex()
+                            .id("sign-out")
                             .w_full()
+                            .px_3()
+                            .py_1p5()
+                            .rounded_sm()
+                            .border_l_2()
+                            .border_color(rgba(0x00000000))
+                            .items_center()
                             .justify_start()
-                            .icon(IconName::LogOut)
-                            .label("Sign Out")
-                            .disabled(busy)
-                            .on_click(move |_, window, cx| {
-                                let core = Arc::clone(&state.read(cx).core);
-                                core.spawn({
-                                    let core = Arc::clone(&core);
-                                    async move {
-                                        if let Err(error) = auth::sign_out(&core).await {
-                                            log::warn!("sign_out failed: {error}");
-                                        }
-                                    }
-                                });
-                                popover.update(cx, |p, cx| p.dismiss(window, cx));
-                            }),
+                            .gap_2()
+                            .when(busy, |row| row.opacity(0.5))
+                            .when(!busy, |row| {
+                                row.cursor_pointer()
+                                    .hover(|s| {
+                                        s.bg(theme::nav_active_bg())
+                                            .border_color(theme::primary_light())
+                                    })
+                                    .on_click(move |_, window, cx| {
+                                        let core = Arc::clone(&state.read(cx).core);
+                                        core.spawn({
+                                            let core = Arc::clone(&core);
+                                            async move {
+                                                if let Err(error) = auth::sign_out(&core).await {
+                                                    log::warn!("sign_out failed: {error}");
+                                                }
+                                            }
+                                        });
+                                        popover.update(cx, |p, cx| p.dismiss(window, cx));
+                                    })
+                            })
+                            .child(Icon::new(IconName::LogOut).size(px(14.)))
+                            .child(div().text_sm().child("Sign Out")),
                     )
             });
 
@@ -857,6 +915,34 @@ impl ShellView {
                     .px_3()
                     .gap_3()
                     .items_center()
+                    .when_some(snap.divine_rate.filter(|&v| v > 0.0), |row, div_c| {
+                        row.child(rate_pill(
+                            "div-rate-pill",
+                            "Div",
+                            format_divine_price(div_c),
+                            snap.divine_icon.clone(),
+                            currency_tooltip(
+                                Some("Divine Orb".to_owned()),
+                                div_c,
+                                None,
+                                snap.divine_icon.clone(),
+                            ),
+                        ))
+                    })
+                    .when_some(snap.mirror_rate.filter(|&v| v > 0.0), |row, mir_c| {
+                        row.child(rate_pill(
+                            "mirror-rate-pill",
+                            "Mirror",
+                            format_mirror_price(mir_c, snap.divine_rate),
+                            snap.mirror_icon.clone(),
+                            currency_tooltip(
+                                Some("Mirror of Kalandra".to_owned()),
+                                mir_c,
+                                snap.divine_rate,
+                                snap.divine_icon.clone(),
+                            ),
+                        ))
+                    })
                     .when_some(snap.progress_label.clone(), |row, text| {
                         row.child(div().text_xs().text_color(theme::text_secondary()).child(text))
                     })
@@ -881,6 +967,7 @@ impl ShellView {
                         .ghost()
                         .small()
                         .icon(IconName::CopyPlus)
+                        .tooltip("Toggle net worth overlay")
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(handle) = this.overlay_window.take()
                                 && handle.update(cx, |_, window, _| window.remove_window()).is_ok()
@@ -901,6 +988,7 @@ impl ShellView {
                         .ghost()
                         .small()
                         .icon(IconName::Users)
+                        .tooltip("Group")
                         .when(in_group, |btn| btn.text_color(theme::primary_lighter()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.group_open = !this.group_open;
@@ -951,7 +1039,7 @@ impl Render for ShellView {
                         .gap_3()
                         .items_start()
                         .rounded_sm()
-                        .bg(theme::paper())
+                        .bg(theme::modal_bg())
                         .border_1()
                         .border_color(theme::border_subtle())
                         .border_l_4()
@@ -1004,9 +1092,30 @@ impl Render for ShellView {
             .min_w_0()
             .child(toolbar)
             .child(route_view);
-        let group_drawer = self.group_open.then(|| {
-            drawer_shell(px(460.), "Group", cx)
-                .child(div().flex_1().min_h_0().child(self.group.clone()))
+        let group_target = if self.group_open { 1.0 } else { 0.0 };
+        let now = Instant::now();
+        let dt = self
+            .group_anim_last
+            .map_or(1.0 / 60.0, |prev| (now - prev).as_secs_f32());
+        let (next_progress, anim_done) =
+            step_drawer_progress(self.group_progress, group_target, dt);
+        self.group_progress = next_progress;
+        if anim_done {
+            self.group_anim_last = None;
+        } else {
+            self.group_anim_last = Some(now);
+            window.request_animation_frame();
+        }
+        let group_drawer = (self.group_progress > 0.005).then(|| {
+            div()
+                .w(px(460.0 * self.group_progress))
+                .h_full()
+                .overflow_hidden()
+                .flex_shrink_0()
+                .child(
+                    drawer_shell(px(460.), "Group", cx)
+                        .child(div().flex_1().min_h_0().child(self.group.clone())),
+                )
         });
         let profile_modal_open = self.profiles.read(cx).is_open();
         let snapshots_modal_open = self.snapshots_open;
@@ -1029,12 +1138,13 @@ impl Render for ShellView {
                 root.child(
                     div()
                         .id("legacy-modal-backdrop")
+                        .occlude()
                         .absolute()
                         .inset_0()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(rgba(0x00000099))
+                        .bg(theme::modal_backdrop())
                         .child(self.legacy_import.clone()),
                 )
             })
@@ -1050,12 +1160,13 @@ impl Render for ShellView {
                 root.child(
                     div()
                         .id("info-modal-backdrop")
+                        .occlude()
                         .absolute()
                         .inset_0()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(rgba(0x00000099))
+                        .bg(theme::modal_backdrop())
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
@@ -1070,9 +1181,11 @@ impl Render for ShellView {
                                 .p_5()
                                 .gap_3()
                                 .rounded_sm()
-                                .bg(theme::paper())
+                                .bg(theme::modal_bg())
                                 .border_1()
-                                .border_color(theme::border_subtle())
+                                .border_color(theme::widget_divider())
+                                .shadow_lg()
+                                .occlude()
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                     cx.stop_propagation();
                                 })
@@ -1109,12 +1222,13 @@ impl Render for ShellView {
                 root.child(
                     div()
                         .id("profile-modal-backdrop")
+                        .occlude()
                         .absolute()
                         .inset_0()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(rgba(0x00000099))
+                        .bg(theme::modal_backdrop())
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
@@ -1128,12 +1242,13 @@ impl Render for ShellView {
                 root.child(
                     div()
                         .id("snapshots-modal-backdrop")
+                        .occlude()
                         .absolute()
                         .inset_0()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(rgba(0x00000099))
+                        .bg(theme::modal_backdrop())
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
@@ -1148,9 +1263,11 @@ impl Render for ShellView {
                                 .p_5()
                                 .gap_3()
                                 .rounded_sm()
-                                .bg(theme::paper())
+                                .bg(theme::modal_bg())
                                 .border_1()
-                                .border_color(theme::border_subtle())
+                                .border_color(theme::widget_divider())
+                                .shadow_lg()
+                                .occlude()
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                     cx.stop_propagation();
                                 })
@@ -1197,7 +1314,7 @@ impl Render for ShellView {
                         .gap_3()
                         .items_start()
                         .rounded_sm()
-                        .bg(theme::paper())
+                        .bg(theme::modal_bg())
                         .border_1()
                         .border_color(theme::border_subtle())
                         .border_l_4()
@@ -1238,6 +1355,15 @@ fn toolbar_divider() -> gpui_kit::Div {
     div().h_full().w(px(1.)).bg(theme::toolbar_divider())
 }
 
+fn step_drawer_progress(current: f32, target: f32, dt_secs: f32) -> (f32, bool) {
+    let diff = target - current;
+    if diff.abs() < 0.005 {
+        return (target, true);
+    }
+    let alpha = 1.0 - (-16.0 * dt_secs.clamp(0.001, 0.05)).exp();
+    (current + diff * alpha, false)
+}
+
 fn drawer_shell(
     width: gpui_kit::Pixels,
     title: &str,
@@ -1250,6 +1376,94 @@ fn drawer_shell(
         .p_3()
         .border_l_1()
         .border_color(theme::border_subtle())
-        .bg(theme::paper())
+        .bg(theme::shell_bg())
         .child(div().font_semibold().child(title.to_owned()))
+}
+
+fn format_divine_price(div_chaos: f64) -> String {
+    format!("{div_chaos:.1} c")
+}
+
+fn format_mirror_price(mirror_chaos: f64, divine_rate: Option<f64>) -> String {
+    match divine_rate {
+        Some(d) if d > 0.0 => {
+            let divs = mirror_chaos / d;
+            if divs >= 10.0 {
+                format!("{divs:.0} div")
+            } else {
+                format!("{divs:.1} div")
+            }
+        }
+        _ => format!("{mirror_chaos:.0} c"),
+    }
+}
+
+fn rate_pill(
+    id: &'static str,
+    label: &str,
+    value: String,
+    icon_url: Option<String>,
+    tip: impl Fn(&mut Window, &mut gpui_kit::App) -> gpui_kit::AnyView + 'static,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    h_flex()
+        .id(id)
+        .gap_1p5()
+        .px_2()
+        .py_0p5()
+        .rounded_sm()
+        .bg(rgba(0x0e0e0ecc))
+        .border_1()
+        .border_color(rgba(0xffffff2e))
+        .items_center()
+        .tooltip(tip)
+        .when_some(icon_url, |el, url| {
+            el.child(img(url).size(px(18.)).object_fit(ObjectFit::Contain))
+        })
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme::text_secondary())
+                .child(label.to_owned()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_semibold()
+                .text_color(theme::currency_gold())
+                .child(value),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn currency_rate_formatting_works() {
+        assert_eq!(format_divine_price(173.7), "173.7 c");
+        assert_eq!(format_mirror_price(150_000.0, Some(150.0)), "1000 div");
+        assert_eq!(format_mirror_price(750.0, Some(150.0)), "5.0 div");
+        assert_eq!(format_mirror_price(150_000.0, None), "150000 c");
+    }
+
+    #[test]
+    fn drawer_progress_converges_open_and_closed() {
+        let mut p = 0.0_f32;
+        for _ in 0..60 {
+            let (next, done) = step_drawer_progress(p, 1.0, 1.0 / 60.0);
+            p = next;
+            if done {
+                break;
+            }
+        }
+        assert_eq!(p, 1.0);
+        for _ in 0..60 {
+            let (next, done) = step_drawer_progress(p, 0.0, 1.0 / 60.0);
+            p = next;
+            if done {
+                break;
+            }
+        }
+        assert_eq!(p, 0.0);
+    }
 }

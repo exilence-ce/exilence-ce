@@ -3,6 +3,7 @@
 mod deep_link;
 mod desktop;
 mod http_client;
+mod smooth_scroll;
 mod state;
 mod theme;
 mod tray;

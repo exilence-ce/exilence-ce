@@ -19,6 +19,7 @@ use gpui_kit::{
 use ipc::command::GroupForm;
 
 use crate::state::AppState;
+use crate::theme;
 use crate::views::profiles::random_profile_name;
 
 /// Group collaboration view.
@@ -254,7 +255,7 @@ impl Render for GroupView {
                     .p_6()
                     .rounded_lg()
                     .border_1()
-                    .border_color(cx.theme().border)
+                    .border_color(theme::border_subtle())
                     .bg(cx.theme().group_box)
                     .child(div().text_lg().font_semibold().child("Group"))
                     .child(
@@ -275,7 +276,13 @@ impl Render for GroupView {
                         h_flex()
                             .gap_2()
                             .items_center()
-                            .child(div().flex_1().child(Input::new(&self.name_input)))
+                            .child(
+                                div().flex_1().child(
+                                    Input::new(&self.name_input)
+                                        .border_color(theme::widget_divider())
+                                        .when_some(theme::input_bg(), |el, bg| el.bg(bg)),
+                                ),
+                            )
                             .when(self.creating, |row| {
                                 row.child(
                                     Button::new("group-random-name")
@@ -291,7 +298,12 @@ impl Render for GroupView {
                                 )
                             }),
                     )
-                    .child(Input::new(&self.password_input).mask_toggle())
+                    .child(
+                        Input::new(&self.password_input)
+                            .mask_toggle()
+                            .border_color(theme::widget_divider())
+                            .when_some(theme::input_bg(), |el, bg| el.bg(bg)),
+                    )
                     .when_some(self.error.clone(), |col, err| {
                         col.child(div().text_xs().text_color(cx.theme().danger).child(err))
                     })

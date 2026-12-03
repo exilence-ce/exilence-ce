@@ -14,6 +14,8 @@ use crate::message::{Message, MessageKey};
 pub enum IpcError {
     /// A GGG request would exceed the rate limit (F7).
     RateLimited { seconds_left: u64 },
+    /// poe.ninja answered `429 Too Many Requests`.
+    NinjaRateLimited,
     /// The operation slot is taken, e.g. by a running Snapshot.
     Busy,
     /// A Snapshot cannot start: the session is not ready, the league has
@@ -75,6 +77,7 @@ impl IpcError {
             Self::RateLimited { seconds_left } => {
                 Message::new(MessageKey::ErrorRateLimited).arg("seconds", *seconds_left)
             }
+            Self::NinjaRateLimited => MessageKey::ErrorNinjaRateLimited.into(),
             Self::Busy => MessageKey::ErrorBusy.into(),
             Self::NotReady => MessageKey::ErrorNotReady.into(),
             Self::Offline => MessageKey::ErrorOffline.into(),
@@ -109,6 +112,9 @@ impl fmt::Display for IpcError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::RateLimited { seconds_left } => write!(f, "rate limited for {seconds_left} s"),
+            Self::NinjaRateLimited => {
+                f.write_str("rate limited by poe.ninja (429 Too Many Requests)")
+            }
             Self::Busy => f.write_str("busy"),
             Self::NotReady => f.write_str("not ready for a Snapshot"),
             Self::Offline => f.write_str("offline"),
@@ -142,6 +148,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&IpcError::RateLimited { seconds_left: 12 }).unwrap(),
             r#"{"kind":"rate_limited","seconds_left":12}"#
+        );
+        assert_eq!(
+            IpcError::NinjaRateLimited.message(),
+            Message::from(MessageKey::ErrorNinjaRateLimited)
         );
     }
 }

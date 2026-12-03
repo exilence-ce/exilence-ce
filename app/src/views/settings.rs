@@ -5,10 +5,10 @@ use std::sync::Arc;
 use exilence_core::{diagnostics, github, legacy_import, reset, settings};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, Theme, ThemeMode, h_flex,
-    v_flex,
+    Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -19,6 +19,7 @@ use gpui_kit::{
 use ipc::command::{IssueTemplate, SettingsPatch};
 use ipc::slices::{Currency, ExitAction};
 
+use crate::smooth_scroll;
 use crate::state::AppState;
 use crate::theme;
 use crate::views::prices::PricesView;
@@ -83,10 +84,12 @@ pub struct SettingsView {
     auto_min_input: Entity<InputState>,
     price_thresh_input: Entity<InputState>,
     total_thresh_input: Entity<InputState>,
+    opacity_slider: Entity<SliderState>,
     reset_armed: bool,
     resetting: bool,
     error: Option<String>,
     _subscription: Subscription,
+    _opacity_sub: Subscription,
 }
 
 impl SettingsView {
@@ -109,6 +112,26 @@ impl SettingsView {
             input.set_value(initial.total_price_threshold.to_string(), window, cx);
             input
         });
+        let opacity_slider = cx.new(|_| {
+            SliderState::new()
+                .min(10.0)
+                .max(100.0)
+                .step(5.0)
+                .default_value(f32::from(theme::glass_opacity_pct()))
+        });
+        let _opacity_sub = cx.subscribe(&opacity_slider, |_, _, ev: &SliderEvent, cx| {
+            let SliderEvent::Change(SliderValue::Single(val)) = ev else {
+                return;
+            };
+            let pct = val.round().clamp(10.0, 100.0) as u8;
+            if pct != theme::glass_opacity_pct() {
+                theme::set_glass_opacity_pct(pct);
+                if theme::current() == theme::AppTheme::ModernDark {
+                    theme::apply(theme::AppTheme::ModernDark, None, cx);
+                }
+                cx.notify();
+            }
+        });
         let _subscription = cx.observe(&app_state, |_, _, cx| cx.notify());
         Self {
             app_state,
@@ -117,10 +140,12 @@ impl SettingsView {
             auto_min_input,
             price_thresh_input,
             total_thresh_input,
+            opacity_slider,
             reset_armed: false,
             resetting: false,
             error: None,
             _subscription,
+            _opacity_sub,
         }
     }
 
@@ -180,11 +205,12 @@ impl Render for SettingsView {
                 state.ui.slices.status.debug_mode,
             )
         };
-        let is_dark = cx.theme().mode.is_dark();
+        let active_theme = theme::current();
 
         let mut tab_rail = v_flex()
             .w(px(160.))
             .h_full()
+            .bg(theme::shell_bg())
             .border_r_1()
             .border_color(theme::border_subtle());
         for (tab, label) in SettingsTab::ALL {
@@ -256,7 +282,15 @@ impl Render for SettingsView {
                                                 .text_color(theme::text_secondary())
                                                 .child("Interval (minutes, 5-1000)"),
                                         )
-                                        .child(div().w(px(140.)).child(Input::new(&self.auto_min_input))),
+                                        .child(
+                                            div().w(px(140.)).child(
+                                                Input::new(&self.auto_min_input)
+                                                    .border_color(theme::widget_divider())
+                                                    .when_some(theme::input_bg(), |el, bg| {
+                                                        el.bg(bg)
+                                                    }),
+                                            ),
+                                        ),
                                 ),
                         )
                         .child(
@@ -338,9 +372,13 @@ impl Render for SettingsView {
                                                 .child("Item Threshold (0-100 c)"),
                                         )
                                         .child(
-                                            div()
-                                                .w(px(140.))
-                                                .child(Input::new(&self.price_thresh_input)),
+                                            div().w(px(140.)).child(
+                                                Input::new(&self.price_thresh_input)
+                                                    .border_color(theme::widget_divider())
+                                                    .when_some(theme::input_bg(), |el, bg| {
+                                                        el.bg(bg)
+                                                    }),
+                                            ),
                                         ),
                                 )
                                 .child(
@@ -366,9 +404,13 @@ impl Render for SettingsView {
                                                 .child("Total Threshold (0-5000 c)"),
                                         )
                                         .child(
-                                            div()
-                                                .w(px(140.))
-                                                .child(Input::new(&self.total_thresh_input)),
+                                            div().w(px(140.)).child(
+                                                Input::new(&self.total_thresh_input)
+                                                    .border_color(theme::widget_divider())
+                                                    .when_some(theme::input_bg(), |el, bg| {
+                                                        el.bg(bg)
+                                                    }),
+                                            ),
                                         ),
                                 )
                                 .when_some(self.error.clone(), |sec, err| {
@@ -420,33 +462,90 @@ impl Render for SettingsView {
                             .gap_6()
                             .child(section("Currency", cx).child(currency_row))
                             .child(
-                                section("Appearance", cx).child(
-                                    h_flex()
-                                        .gap_2()
-                                        .items_center()
-                                        .child({
-                                            let btn = Button::new("theme-dark")
-                                                .small()
-                                                .label("Exilence Dark")
-                                                .on_click(|_, _, cx| {
-                                                    theme::apply_exilence_dark(cx);
-                                                });
-                                            if is_dark { btn.primary() } else { btn.outline() }
-                                        })
-                                        .child({
-                                            let btn = Button::new("theme-light")
-                                                .small()
-                                                .label("Light")
-                                                .on_click(|_, window, cx| {
-                                                    Theme::change(
-                                                        ThemeMode::Light,
-                                                        Some(window),
-                                                        cx,
-                                                    );
-                                                });
-                                            if !is_dark { btn.primary() } else { btn.outline() }
-                                        }),
-                                ),
+                                section("Appearance", cx)
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .items_center()
+                                            .child({
+                                                let btn = Button::new("theme-dark")
+                                                    .small()
+                                                    .label("Exilence Dark")
+                                                    .on_click(cx.listener(|_, _, window, cx| {
+                                                        theme::apply(
+                                                            theme::AppTheme::ExilenceDark,
+                                                            Some(window),
+                                                            cx,
+                                                        );
+                                                        cx.notify();
+                                                    }));
+                                                if active_theme == theme::AppTheme::ExilenceDark {
+                                                    btn.primary()
+                                                } else {
+                                                    btn.outline()
+                                                }
+                                            })
+                                            .child({
+                                                let btn = Button::new("theme-modern-dark")
+                                                    .small()
+                                                    .label("Modern Dark")
+                                                    .on_click(cx.listener(|_, _, window, cx| {
+                                                        theme::apply(
+                                                            theme::AppTheme::ModernDark,
+                                                            Some(window),
+                                                            cx,
+                                                        );
+                                                        cx.notify();
+                                                    }));
+                                                if active_theme == theme::AppTheme::ModernDark {
+                                                    btn.primary()
+                                                } else {
+                                                    btn.outline()
+                                                }
+                                            }),
+                                    )
+                                    .when(
+                                        active_theme == theme::AppTheme::ModernDark
+                                            && theme::GLASS_PLATFORM,
+                                        |sec| {
+                                            sec.child(
+                                                h_flex()
+                                                    .gap_3()
+                                                    .items_center()
+                                                    .child(
+                                                        div()
+                                                            .w(px(120.))
+                                                            .text_sm()
+                                                            .text_color(theme::text_secondary())
+                                                            .child("Opacity"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .w(px(200.))
+                                                            .child(Slider::new(&self.opacity_slider)),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .w(px(44.))
+                                                            .text_sm()
+                                                            .text_color(theme::text_secondary())
+                                                            .child(format!(
+                                                                "{}%",
+                                                                theme::glass_opacity_pct()
+                                                            )),
+                                                    ),
+                                            )
+                                        },
+                                    )
+                                    .child(
+                                        Switch::new("smooth-scrolling")
+                                            .label("Smooth Scrolling")
+                                            .checked(smooth_scroll::is_enabled())
+                                            .on_change(cx.listener(|_, checked: &bool, _, cx| {
+                                                smooth_scroll::set_enabled(*checked);
+                                                cx.notify();
+                                            })),
+                                    ),
                             ),
                     )
                     .into_any_element()
@@ -601,7 +700,7 @@ impl Render for SettingsView {
 
         h_flex()
             .size_full()
-            .bg(theme::background())
+            .bg(theme::pane_bg())
             .child(tab_rail)
             .child(div().flex_1().h_full().min_w_0().child(panel))
     }

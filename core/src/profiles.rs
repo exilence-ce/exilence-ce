@@ -336,13 +336,17 @@ pub async fn options(
     };
     if let Err(error) = price_leagues(core).await {
         log::warn!("the price leagues did not load: {error}");
+        let detail = if error.is_rate_limited() {
+            MessageKey::ErrorNinjaRateLimited
+        } else {
+            MessageKey::ErrorPriceLeagues
+        };
         state::push(
             core,
-            NotificationKind::Error,
+            NotificationKind::Warning,
             title.into(),
-            Some(MessageKey::ErrorPriceLeagues.into()),
+            Some(detail.into()),
         );
-        return Err(internal(error));
     }
     let leagues = core.characters.leagues();
     let Some(league) = league.or_else(|| leagues.first().cloned()) else {

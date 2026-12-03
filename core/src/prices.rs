@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use domain::pricing::{self, CustomPrice, PriceEntry, PriceKey};
 use ipc::command::{self, PriceTableRow};
-use ipc::slices::{PriceAvailability, PriceTrend, Prices, Profiles, Status};
+use ipc::slices::{NotificationKind, PriceAvailability, PriceTrend, Prices, Profiles, Status};
 use ipc::{Field, IpcError, MessageKey};
 use ninja::Overviews;
 use sqlx::SqlitePool;
@@ -28,7 +28,7 @@ use sqlx::SqlitePool;
 use crate::AppCore;
 use crate::scheduler::Deadline;
 use crate::session_start::signed_in;
-use crate::{internal, items, profiles};
+use crate::{internal, items, profiles, state};
 
 /// Prices older than this are fetched again.
 pub const MAX_AGE_MS: i64 = 60 * 60 * 1000;
@@ -146,6 +146,14 @@ pub async fn ensure(core: &Arc<AppCore>, league: &str) -> Result<Arc<Vec<PriceEn
         }
         Err(error) => {
             log::warn!("prices of {league} did not load: {error}");
+            if error.is_rate_limited() {
+                state::push(
+                    core,
+                    NotificationKind::Warning,
+                    MessageKey::ErrorNinjaRateLimited.into(),
+                    None,
+                );
+            }
             Err(error.into())
         }
     };
@@ -238,11 +246,21 @@ pub async fn push(core: &AppCore) {
             .as_ref()
             .and_then(|(table, _)| pricing::currency_rate(table, custom, name))
     };
+    let icon = |name: &str| {
+        loaded
+            .as_ref()
+            .and_then(|(table, _)| table.iter().find(|e| e.key.name == name))
+            .map(|e| e.key.icon.clone())
+            .filter(|s| !s.is_empty())
+    };
     let prices = Prices {
         fetched_at: loaded.as_ref().map(|(_, at)| *at),
         availability,
         exalted_rate: rate("Exalted Orb"),
         divine_rate: rate("Divine Orb"),
+        mirror_rate: rate("Mirror of Kalandra"),
+        divine_icon: icon("Divine Orb"),
+        mirror_icon: icon("Mirror of Kalandra"),
         price_league_id: league,
     };
     core.store.update::<Prices>(|p| *p = prices);
@@ -332,6 +350,9 @@ pub async fn price_table(
         // Logged by `ensure`.
         Err(error) => match core.price_tables.get(league) {
             Some((table, _)) => table,
+            None if matches!(error, LoadError::Ninja(ref e) if e.is_rate_limited()) => {
+                return Err(IpcError::NinjaRateLimited);
+            }
             None => return Err(internal(error)),
         },
     };

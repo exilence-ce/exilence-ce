@@ -119,8 +119,10 @@ impl Render for LegacyImportView {
             .gap_4()
             .rounded_sm()
             .border_1()
-            .border_color(theme::border_subtle())
-            .bg(theme::paper())
+            .border_color(theme::widget_divider())
+            .bg(theme::modal_bg())
+            .shadow_lg()
+            .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation();
             })
