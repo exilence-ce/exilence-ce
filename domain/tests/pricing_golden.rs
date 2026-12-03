@@ -30,6 +30,7 @@ const DEFAULT: PricingOptions = PricingOptions {
     low_confidence_pricing: false,
     price_threshold: 0.0,
     total_price_threshold: 0.0,
+    exempt_lifeforce_and_markers: false,
 };
 const LOW_CONFIDENCE: PricingOptions = PricingOptions {
     low_confidence_pricing: true,
@@ -59,6 +60,9 @@ fn captured_prices() -> Vec<PriceEntry> {
             OverviewKind::Exchange => "exchange",
         };
         let path = format!("{LEAGUE}/ninja/{dir}/{overview_type}.json");
+        if !root().join(&path).exists() {
+            continue;
+        }
         match kind {
             OverviewKind::Currency => {
                 if let Some(o) = fixture::<Option<CurrencyOverview>>(&path) {

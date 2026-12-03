@@ -81,11 +81,14 @@ pub fn merge<'a>(rows: impl IntoIterator<Item = TabRow<'a>>) -> Vec<MergedRow<'a
 fn same_item(merged: &ItemDefinition, item: &ItemDefinition) -> bool {
     let map = merged.type_line.contains(" Map");
     merged.name == item.name
+        && (merged.frame_type != frame_type::VISCERA || merged.variant == item.variant)
         && (map || merged.quality == item.quality)
         && merged.links == item.links
         && merged.level == item.level
         && merged.corrupted == item.corrupted
-        && (!merged.type_line.contains(" Seed") || map || merged.ilvl == item.ilvl)
+        && ((!merged.type_line.contains(" Seed") && !merged.name.ends_with(" Wombgift"))
+            || map
+            || merged.ilvl == item.ilvl)
         // The frame type counts, except for maps that are not unique.
         && (merged.frame_type == item.frame_type
             || (merged.name.contains(" Map") && merged.frame_type != frame_type::UNIQUE))
@@ -110,15 +113,33 @@ pub struct Difference<'a> {
 /// items negated. Rows without a change in quantity or value are dropped.
 /// A Snapshot without item detail passes no rows.
 pub fn compare<'a>(older: &[MergedRow<'a>], newer: &[MergedRow<'a>]) -> Vec<Difference<'a>> {
-    let find = |rows: &[MergedRow<'a>], item: &MergedRow<'a>| {
-        rows.iter()
-            .position(|r| same_item(r.definition, item.definition))
+    // Every legacy rule compares the name first.
+    let by_name = |rows: &[MergedRow<'a>]| {
+        let mut by_name: HashMap<&'a str, Vec<usize>> = HashMap::new();
+        for (i, row) in rows.iter().enumerate() {
+            by_name
+                .entry(row.definition.name.as_str())
+                .or_default()
+                .push(i);
+        }
+        by_name
+    };
+    let (older_by_name, newer_by_name) = (by_name(older), by_name(newer));
+    let find = |rows: &[MergedRow<'a>],
+                by_name: &HashMap<&'a str, Vec<usize>>,
+                item: &MergedRow<'a>|
+     -> Option<usize> {
+        by_name
+            .get(item.definition.name.as_str())?
+            .iter()
+            .copied()
+            .find(|&i| same_item(rows[i].definition, item.definition))
     };
     let signed = |quantity: u64| i64::try_from(quantity).unwrap_or(i64::MAX);
     let mut changed = Vec::new();
     let mut added = Vec::new();
     for item in newer {
-        match find(older, item) {
+        match find(older, &older_by_name, item) {
             Some(i) if older[i].quantity != item.quantity => changed.push(Difference {
                 definition: item.definition,
                 price: item.price,
@@ -136,7 +157,7 @@ pub fn compare<'a>(older: &[MergedRow<'a>], newer: &[MergedRow<'a>]) -> Vec<Diff
     }
     let vanished = older
         .iter()
-        .filter(|item| find(newer, item).is_none())
+        .filter(|item| find(newer, &newer_by_name, item).is_none())
         .map(|item| Difference {
             definition: item.definition,
             price: item.price,
@@ -160,16 +181,25 @@ pub fn merge_comparisons<'a>(
     players: impl IntoIterator<Item = Vec<Difference<'a>>>,
 ) -> Vec<Difference<'a>> {
     let mut merged: Vec<Difference<'a>> = Vec::new();
+    // Every legacy rule compares the name first.
+    let mut by_name: HashMap<&'a str, Vec<usize>> = HashMap::new();
     for difference in players.into_iter().flatten() {
-        match merged
-            .iter_mut()
-            .find(|m| same_item(m.definition, difference.definition))
-        {
-            Some(item) => {
-                item.quantity += difference.quantity;
-                item.total += difference.total;
+        let named = by_name
+            .entry(difference.definition.name.as_str())
+            .or_default();
+        let found = named
+            .iter()
+            .copied()
+            .find(|&i| same_item(merged[i].definition, difference.definition));
+        match found {
+            Some(i) => {
+                merged[i].quantity += difference.quantity;
+                merged[i].total += difference.total;
             }
-            None => merged.push(difference),
+            None => {
+                named.push(merged.len());
+                merged.push(difference);
+            }
         }
     }
     merged.retain(|d| d.quantity != 0 && d.total != 0.0);
@@ -290,6 +320,35 @@ mod tests {
         assert_eq!(
             merge([row(0, &linked, 1, 1.0), row(0, &unlinked, 1, 1.0)]).len(),
             2
+        );
+
+        let viscera_a = ItemDefinition {
+            variant: "+# to maximum number of Spectres".to_owned(),
+            ..definition(
+                "Coven Queen's Crown",
+                "Coven Queen's Crown",
+                frame_type::VISCERA,
+            )
+        };
+        let viscera_b = ItemDefinition {
+            variant: "#% reduced bonuses gained from Equipped Boots".to_owned(),
+            ..viscera_a.clone()
+        };
+        assert_eq!(
+            merge([row(0, &viscera_a, 1, 100.0), row(0, &viscera_b, 1, 10.0)]).len(),
+            2,
+            "viscera with different variants stay separate rows"
+        );
+
+        let wombgift = |ilvl| ItemDefinition {
+            ilvl,
+            ..definition("Ancient Wombgift", "Ancient Wombgift", frame_type::CURRENCY)
+        };
+        let (wg_low, wg_high) = (wombgift(40), wombgift(84));
+        assert_eq!(
+            merge([row(0, &wg_low, 1, 118.5), row(0, &wg_high, 1, 18.0)]).len(),
+            2,
+            "wombgifts with different item levels stay separate rows"
         );
     }
 

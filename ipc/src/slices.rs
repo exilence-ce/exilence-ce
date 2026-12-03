@@ -206,12 +206,14 @@ pub struct ItemRow {
 impl ItemRow {
     /// The names of the tabs holding the item, comma-separated.
     pub fn tab_names(&self, tabs: &[ItemTab]) -> String {
-        self.tabs
-            .iter()
-            .filter_map(|t| tabs.get(t.tab as usize))
-            .map(|t| t.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
+        let mut out = String::new();
+        for tab in self.tabs.iter().filter_map(|t| tabs.get(t.tab as usize)) {
+            if !out.is_empty() {
+                out.push_str(", ");
+            }
+            out.push_str(&tab.name);
+        }
+        out
     }
 }
 
@@ -323,6 +325,7 @@ pub struct Settings {
     pub price_threshold: f64,
     /// Chaos, 0..=5000.
     pub total_price_threshold: f64,
+    pub exempt_lifeforce_and_markers: bool,
     pub currency: Currency,
     pub chart_time_span: TimeSpan,
     pub net_worth_chart_open: bool,
@@ -356,6 +359,7 @@ impl Default for Settings {
             low_confidence_pricing: false,
             price_threshold: 0.0,
             total_price_threshold: 0.0,
+            exempt_lifeforce_and_markers: false,
             currency: Currency::Chaos,
             chart_time_span: TimeSpan::All,
             net_worth_chart_open: false,

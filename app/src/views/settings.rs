@@ -213,6 +213,7 @@ impl Render for SettingsView {
 
         let auto_state = self.app_state.clone();
         let low_conf_state = self.app_state.clone();
+        let exempt_state = self.app_state.clone();
         let debug_state = self.app_state.clone();
         let export_state = self.app_state.clone();
         let log_dir_state = self.app_state.clone();
@@ -341,6 +342,17 @@ impl Render for SettingsView {
                                                 .w(px(140.))
                                                 .child(Input::new(&self.price_thresh_input)),
                                         ),
+                                )
+                                .child(
+                                    Switch::new("exempt-lifeforce-and-markers")
+                                        .label("Exempt Harvest Lifeforce & Rogue's Markers")
+                                        .checked(s.exempt_lifeforce_and_markers)
+                                        .on_change(move |checked, _, cx| {
+                                            exempt_state.read(cx).update_settings(SettingsPatch {
+                                                exempt_lifeforce_and_markers: Some(*checked),
+                                                ..SettingsPatch::default()
+                                            });
+                                        }),
                                 )
                                 .child(
                                     h_flex()
