@@ -7,7 +7,8 @@ use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowKind, WindowOptions, bounds, div, point, px, size,
+    WindowBounds, WindowControlArea, WindowDecorations, WindowKind, WindowOptions, bounds, div,
+    point, px, size,
 };
 
 use crate::state::AppState;
@@ -137,6 +138,7 @@ pub fn open_overlay(app_state: Entity<AppState>, cx: &mut App) -> gpui_kit::Resu
             size(px(340.), px(104.)),
         ))),
         window_background: theme::window_backdrop(),
+        window_decorations: Some(WindowDecorations::Client),
         focus: true,
         show: true,
         ..TitleBar::window_options()

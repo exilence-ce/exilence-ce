@@ -4,7 +4,9 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use gpui_kit::{Bounds, Pixels, Window, WindowBounds, WindowOptions, bounds, point, px, size};
+use gpui_kit::{
+    Bounds, Pixels, Window, WindowBounds, WindowDecorations, WindowOptions, bounds, point, px, size,
+};
 use serde::{Deserialize, Serialize};
 
 const FILE_NAME: &str = "window-state.json";
@@ -74,6 +76,7 @@ impl WindowState {
             window_bounds: Some(window_bounds),
             window_min_size: Some(gpui_kit::size(px(1150.0), px(800.0))),
             window_background: crate::theme::window_backdrop(),
+            window_decorations: Some(WindowDecorations::Client),
             ..gpui_kit::component::TitleBar::window_options()
         }
     }
@@ -123,6 +126,10 @@ mod tests {
     fn missing_or_corrupt_file_returns_default() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(load(dir.path()), WindowState::default());
+        assert_eq!(
+            WindowState::default().to_window_options().window_decorations,
+            Some(WindowDecorations::Client)
+        );
 
         fs::write(dir.path().join(FILE_NAME), b"{not valid json").unwrap();
         assert_eq!(load(dir.path()), WindowState::default());

@@ -45,8 +45,57 @@ pub fn register_scheme() -> io::Result<()> {
     Ok(())
 }
 
-/// Registers nothing on non-Windows hosts in Milestone 1.
-#[cfg(not(windows))]
+/// Registers `<data_home>/applications/exilence-ce-ng-handler.desktop` and sets
+/// it as the default handler for `exilence-ce-ng://`.
+#[cfg(target_os = "linux")]
+pub fn register_scheme() -> io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let data_home = dirs::data_local_dir()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no local data directory"))?;
+    let apps_dir = write_linux_desktop_handler(&data_home, &exe)?;
+
+    let _ = std::process::Command::new("update-desktop-database")
+        .arg(&apps_dir)
+        .status();
+
+    let desktop_name = format!("{}-handler.desktop", auth::DEEP_LINK_SCHEME);
+    let mime = format!("x-scheme-handler/{}", auth::DEEP_LINK_SCHEME);
+    match std::process::Command::new("xdg-mime")
+        .args(["default", &desktop_name, &mime])
+        .status()
+    {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(io::Error::other(format!("xdg-mime exited with {status}"))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn write_linux_desktop_handler(data_home: &Path, exe: &Path) -> io::Result<std::path::PathBuf> {
+    let apps_dir = data_home.join("applications");
+    fs::create_dir_all(&apps_dir)?;
+    let desktop_path = apps_dir.join(format!("{}-handler.desktop", auth::DEEP_LINK_SCHEME));
+    let content = format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name=Exilence-CE-NG\n\
+         Exec=\"{exec}\" %u\n\
+         Categories=Game;\n\
+         Terminal=false\n\
+         NoDisplay=true\n\
+         MimeType=x-scheme-handler/{scheme};\n",
+        exec = exe.display(),
+        scheme = auth::DEEP_LINK_SCHEME,
+    );
+    if fs::read(&desktop_path).ok().as_deref() != Some(content.as_bytes()) {
+        fs::write(&desktop_path, content)?;
+    }
+    Ok(apps_dir)
+}
+
+/// Registers nothing on unsupported platforms.
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn register_scheme() -> io::Result<()> {
     Ok(())
 }
@@ -167,6 +216,23 @@ mod tests {
         assert_eq!(
             received,
             "exilence-ce-ng://auth/callback?code=42&state=ng-9"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_desktop_handler_writes_expected_exec_and_mime_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = Path::new("/tmp/exilence-gpui");
+        let apps_dir = write_linux_desktop_handler(dir.path(), exe).unwrap();
+        assert_eq!(apps_dir, dir.path().join("applications"));
+
+        let desktop = fs::read_to_string(apps_dir.join("exilence-ce-ng-handler.desktop")).unwrap();
+        assert!(desktop.lines().any(|l| l == "Exec=\"/tmp/exilence-gpui\" %u"));
+        assert!(
+            desktop
+                .lines()
+                .any(|l| l == "MimeType=x-scheme-handler/exilence-ce-ng;")
         );
     }
 }

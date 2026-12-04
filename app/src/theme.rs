@@ -16,8 +16,9 @@ pub enum AppTheme {
     ModernDark,
 }
 
-/// Platforms whose compositor blurs behind translucent windows (Windows Acrylic / macOS Vibrancy).
-pub const GLASS_PLATFORM: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+/// Platforms whose compositor blurs behind translucent windows (Windows Acrylic / macOS Vibrancy / Wayland blur).
+pub const GLASS_PLATFORM: bool =
+    cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux"));
 /// Default Modern Dark glass opacity percentage (`10..=100`).
 pub const DEFAULT_GLASS_OPACITY_PCT: u8 = 40;
 
