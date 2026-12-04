@@ -445,6 +445,8 @@ pub fn apply(preset: AppTheme, window: Option<&mut Window>, cx: &mut App) {
         c.accent = nav_active_bg();
         c.success = positive();
         c.danger = negative();
+        c.danger_foreground = rgb(fg_hex).into();
+        c.button_danger_foreground = rgb(fg_hex).into();
         c.switch = rgba(0xffffff1a).into();
         c.switch_thumb = primary_lighter();
         c.chart_1 = primary_light();

@@ -23,7 +23,7 @@ use exilence_core::{
     AppCore, DISTRO_PACKAGE, Environment, auth, backend, clock, db, diagnostics, ggg, github,
     logging, reset, scheduler, session_start,
 };
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Global, Window};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Global, QuitMode, Window};
 use ipc::slices::{ExitAction, LoginState, Session};
 use tokio::sync::mpsc;
 
@@ -140,7 +140,9 @@ fn main() {
     let ui_core = Arc::clone(&core);
     let ui_data_dir = data_dir.clone();
 
-    let mut app = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
+    let mut app = gpui_kit::application()
+        .with_quit_mode(QuitMode::Explicit)
+        .with_assets(gpui_kit::assets::AllAssets);
     match http_client::ReqwestHttpClient::new(runtime.handle().clone()) {
         Ok(client) => app = app.with_http_client(Arc::new(client)),
         Err(error) => log::warn!("cannot initialize image HTTP client: {error}"),

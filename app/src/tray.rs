@@ -24,8 +24,46 @@ fn decode_icon() -> Result<Icon, String> {
         .map_err(|error| format!("cannot build tray icon: {error}"))
 }
 
+#[cfg(target_os = "windows")]
+fn enable_windows_dark_menus() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryA(lp_lib_file_name: *const u8) -> *mut core::ffi::c_void;
+        fn GetProcAddress(
+            h_module: *mut core::ffi::c_void,
+            lp_proc_name: *const u8,
+        ) -> *mut core::ffi::c_void;
+    }
+
+    const FORCE_DARK: i32 = 2;
+    const SET_PREFERRED_APP_MODE_ORDINAL: usize = 135;
+    const FLUSH_MENU_THEMES_ORDINAL: usize = 136;
+
+    // SAFETY: `LoadLibraryA` and `GetProcAddress` are standard kernel32 entry points;
+    // ordinals 135/136 in uxtheme.dll are checked for non-null before transmute/call.
+    unsafe {
+        let uxtheme = LoadLibraryA(c"uxtheme.dll".as_ptr().cast());
+        if uxtheme.is_null() {
+            return;
+        }
+        let set_mode = GetProcAddress(uxtheme, SET_PREFERRED_APP_MODE_ORDINAL as *const u8);
+        if !set_mode.is_null() {
+            let func: unsafe extern "system" fn(i32) -> i32 = core::mem::transmute(set_mode);
+            func(FORCE_DARK);
+        }
+        let flush = GetProcAddress(uxtheme, FLUSH_MENU_THEMES_ORDINAL as *const u8);
+        if !flush.is_null() {
+            let func: unsafe extern "system" fn() = core::mem::transmute(flush);
+            func();
+        }
+    }
+}
+
 /// Builds the system tray icon and wires menu/click events to `host_tx`.
 pub fn create(host_tx: mpsc::UnboundedSender<HostCommand>) -> Result<TrayIcon, String> {
+    #[cfg(target_os = "windows")]
+    enable_windows_dark_menus();
+
     let locale = Locale::english();
     let show = MenuItem::with_id(SHOW_ID, locale.key(MessageKey::TrayShow), true, None);
     let donate = MenuItem::with_id(DONATE_ID, locale.key(MessageKey::TrayDonate), true, None);
