@@ -3,12 +3,13 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex, window_corner_radii};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowDecorations, WindowKind, WindowOptions, bounds, div,
-    point, px, size,
+    AnyWindowHandle, App, AppContext as _, Context, Decorations, Entity, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Render, Styled as _, Subscription, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowKind,
+    WindowOptions, bounds, div, point, px, size,
 };
 
 use crate::state::AppState;
@@ -50,15 +51,26 @@ impl Render for OverlayView {
             )
         };
 
+        let radii = window_corner_radii(window, cx);
+        let is_client_decorated = matches!(window.window_decorations(), Decorations::Client { .. });
+
         v_flex()
             .size_full()
+            .overflow_hidden()
+            .rounded_tl(radii.top_left)
+            .rounded_tr(radii.top_right)
+            .rounded_bl(radii.bottom_left)
+            .rounded_br(radii.bottom_right)
             .bg(theme::shell_bg())
-            .border_1()
-            .border_color(theme::widget_divider())
+            .when(!is_client_decorated, |el| {
+                el.border_1().border_color(theme::widget_divider())
+            })
             .child(
                 h_flex()
                     .px_3()
                     .py_1p5()
+                    .rounded_tl(radii.top_left)
+                    .rounded_tr(radii.top_right)
                     .justify_between()
                     .items_center()
                     .bg(theme::title_bar())
@@ -66,6 +78,9 @@ impl Render for OverlayView {
                         div()
                             .flex_1()
                             .window_control_area(WindowControlArea::Drag)
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.start_window_move();
+                            })
                             .text_xs()
                             .font_semibold()
                             .text_color(theme::primary_light())
@@ -131,11 +146,12 @@ impl Render for OverlayView {
 
 /// Opens the floating always-on-top Net Worth overlay window.
 pub fn open_overlay(app_state: Entity<AppState>, cx: &mut App) -> gpui_kit::Result<AnyWindowHandle> {
+    let shadow_pad = if cfg!(target_os = "linux") { 40.0 } else { 0.0 };
     let options = WindowOptions {
         kind: WindowKind::PopUp,
         window_bounds: Some(WindowBounds::Windowed(bounds(
             point(px(40.), px(40.)),
-            size(px(340.), px(104.)),
+            size(px(340.0 + shadow_pad), px(104.0 + shadow_pad)),
         ))),
         window_background: theme::window_backdrop(),
         window_decorations: Some(WindowDecorations::Client),

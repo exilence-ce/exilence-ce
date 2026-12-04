@@ -11,7 +11,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar, h_flex,
-    v_flex,
+    v_flex, window_corner_radii,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -1012,12 +1012,18 @@ impl Render for ShellView {
         self.push_pending_toasts(cx);
 
         let top_bar = self.render_top_bar(cx);
+        let radii = window_corner_radii(window, cx);
 
         let login_state = self.app_state.read(cx).ui.slices.session.login;
         if login_state != LoginState::SignedIn {
             return v_flex()
                 .relative()
                 .size_full()
+                .overflow_hidden()
+                .rounded_tl(radii.top_left)
+                .rounded_tr(radii.top_right)
+                .rounded_bl(radii.bottom_left)
+                .rounded_br(radii.bottom_right)
                 .bg(theme::background())
                 .child(top_bar)
                 .child(div().flex_1().min_h_0().child(login::render(&self.app_state, window, cx)))
@@ -1076,7 +1082,7 @@ impl Render for ShellView {
         }
 
         let snap = self.snapshot(cx);
-        let sidebar = self.render_sidebar(snap.route, snap.nav_open);
+        let sidebar = self.render_sidebar(snap.route, snap.nav_open).rounded_bl(radii.bottom_left);
         let toolbar = self.render_toolbar(&snap, cx);
         let route_view = match snap.route {
             Route::NetWorth => {
@@ -1124,6 +1130,11 @@ impl Render for ShellView {
         v_flex()
             .relative()
             .size_full()
+            .overflow_hidden()
+            .rounded_tl(radii.top_left)
+            .rounded_tr(radii.top_right)
+            .rounded_bl(radii.bottom_left)
+            .rounded_br(radii.bottom_right)
             .bg(theme::background())
             .child(top_bar)
             .child(

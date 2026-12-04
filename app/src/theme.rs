@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{
     App, Background, Hsla, Window, WindowBackgroundAppearance, linear_color_stop,
-    linear_gradient, rgb, rgba,
+    linear_gradient, px, rgb, rgba,
 };
 
 /// Selectable dark theme preset.
@@ -116,7 +116,10 @@ pub const MC_TEXT_SECONDARY_HEX: u32 = 0x969696;
 pub fn title_bar() -> Hsla {
     match current() {
         AppTheme::ExilenceDark => rgb(TITLE_BAR_HEX).into(),
-        AppTheme::ModernDark if GLASS_PLATFORM => glass(0x09090c, 0x5c as f32 / 255.0),
+        // shortcut: KWin 6.8 shifts ext_background_effect blur by 20px CSD inset; drop Linux guard when upstream aligns blur_region.
+        AppTheme::ModernDark if GLASS_PLATFORM && !cfg!(target_os = "linux") => {
+            glass(0x09090c, 0x5c as f32 / 255.0)
+        }
         AppTheme::ModernDark => rgb(MC_TITLE_BAR_HEX).into(),
     }
 }
@@ -124,7 +127,9 @@ pub fn title_bar() -> Hsla {
 pub fn shell_bg() -> Hsla {
     match current() {
         AppTheme::ExilenceDark => background(),
-        AppTheme::ModernDark if GLASS_PLATFORM => glass(0x101014, 0x66 as f32 / 255.0),
+        AppTheme::ModernDark if GLASS_PLATFORM && !cfg!(target_os = "linux") => {
+            glass(0x101014, 0x66 as f32 / 255.0)
+        }
         AppTheme::ModernDark => rgb(0x181818).into(),
     }
 }
@@ -315,7 +320,9 @@ pub fn apply(preset: AppTheme, window: Option<&mut Window>, cx: &mut App) {
     };
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| {
+        theme.window_radius = px(8.0);
         let c = &mut theme.colors;
+        c.window_border = border_subtle();
         c.background = pane_bg();
         c.group_box = paper();
         c.popover = popover_bg();
