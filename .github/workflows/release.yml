@@ -224,7 +224,12 @@ jobs:
           </plist>
           PLIST
               codesign --force --deep --sign - "$app_dir"
+              # hdiutil's own size estimate for `-srcfolder` comes out too small
+              # for the universal binary ("No space left on device"): size the
+              # volume from the bundle, with headroom for the file system.
+              app_mb=$(du -sm "$app_dir" | cut -f1)
               hdiutil create -volname "Exilence CE NG" -srcfolder "$app_dir" -ov -format UDZO \
+                -size "$((app_mb * 2 + 20))m" \
                 "dist/Exilence-CE-NG_${VERSION}_universal.dmg"
               if [ "$SIGNED" = true ]; then
                 tar -czf "dist/Exilence-CE-NG_${VERSION}_universal.app.tar.gz" -C bundle "Exilence CE NG.app"
