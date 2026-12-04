@@ -219,9 +219,7 @@ impl Updater {
         core: &Arc<AppCore>,
         channel: ReleaseChannel,
     ) -> Result<bool, String> {
-        let client = reqwest::Client::builder()
-            .user_agent(auth::user_agent())
-            .build()
+        let client = ninja::http::client(auth::user_agent())
             .map_err(|e| format!("cannot build update HTTP client: {e}"))?;
 
         let manifest: UpdateManifest = client
@@ -262,6 +260,7 @@ impl Updater {
 
         let mut response = client
             .get(&asset.url)
+            .timeout(std::time::Duration::from_secs(300))
             .send()
             .await
             .map_err(|e| format!("update download request failed: {e}"))?
@@ -504,5 +503,10 @@ mod tests {
             signed_version("timestamp:1700000000\tfile:app.tar.gz"),
             None
         );
+    }
+
+    #[test]
+    fn f16_updater_http_client_builds_without_panic() {
+        ninja::http::client(auth::user_agent()).unwrap();
     }
 }
