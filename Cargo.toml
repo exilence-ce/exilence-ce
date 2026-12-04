@@ -17,3 +17,6 @@ expect_used = "warn"
 # profile covers `cargo test` too.
 [profile.dev]
 debug = 0
+
+[patch.crates-io]
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }

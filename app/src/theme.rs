@@ -116,10 +116,7 @@ pub const MC_TEXT_SECONDARY_HEX: u32 = 0x969696;
 pub fn title_bar() -> Hsla {
     match current() {
         AppTheme::ExilenceDark => rgb(TITLE_BAR_HEX).into(),
-        // shortcut: KWin 6.8 shifts ext_background_effect blur by 20px CSD inset; drop Linux guard when upstream aligns blur_region.
-        AppTheme::ModernDark if GLASS_PLATFORM && !cfg!(target_os = "linux") => {
-            glass(0x09090c, 0x5c as f32 / 255.0)
-        }
+        AppTheme::ModernDark if GLASS_PLATFORM => glass(0x09090c, 0x5c as f32 / 255.0),
         AppTheme::ModernDark => rgb(MC_TITLE_BAR_HEX).into(),
     }
 }
@@ -127,9 +124,7 @@ pub fn title_bar() -> Hsla {
 pub fn shell_bg() -> Hsla {
     match current() {
         AppTheme::ExilenceDark => background(),
-        AppTheme::ModernDark if GLASS_PLATFORM && !cfg!(target_os = "linux") => {
-            glass(0x101014, 0x66 as f32 / 255.0)
-        }
+        AppTheme::ModernDark if GLASS_PLATFORM => glass(0x101014, 0x66 as f32 / 255.0),
         AppTheme::ModernDark => rgb(0x181818).into(),
     }
 }
