@@ -144,7 +144,11 @@ mod tests {
         let opts = WindowState::default().to_window_options();
         assert_eq!(opts.window_decorations, Some(WindowDecorations::Client));
         assert_eq!(opts.app_id.as_deref(), Some(APP_ID));
-        assert!(opts.icon.as_ref().is_some_and(|i| i.width() == 128 && i.height() == 128));
+        assert!(
+            opts.icon
+                .as_ref()
+                .is_some_and(|i| i.width() == 128 && i.height() == 128)
+        );
 
         fs::write(dir.path().join(FILE_NAME), b"{not valid json").unwrap();
         assert_eq!(load(dir.path()), WindowState::default());

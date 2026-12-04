@@ -26,9 +26,7 @@ use ipc::command::{PriceKey, PriceTableRow};
 use crate::smooth_scroll::{SmoothScroll, smooth_scroll_layer};
 use crate::state::AppState;
 use crate::theme;
-use crate::views::dashboard::{
-    currency_tooltip, sparkline_with_tooltip, trend_sparkline_data,
-};
+use crate::views::dashboard::{currency_tooltip, sparkline_with_tooltip, trend_sparkline_data};
 
 /// Filters `rows` by case-insensitive item name and optional custom-price presence.
 pub fn filter_price_rows(
@@ -279,7 +277,12 @@ impl TableDelegate for PriceTableDelegate {
             let (rarity, icon_url) = self
                 .rows
                 .get(row_ix)
-                .map(|r| (theme::rarity_color(r.key.frame_type.unwrap_or(0)), r.key.icon.clone()))
+                .map(|r| {
+                    (
+                        theme::rarity_color(r.key.frame_type.unwrap_or(0)),
+                        r.key.icon.clone(),
+                    )
+                })
                 .unwrap_or_else(|| (theme::rarity_color(0), String::new()));
             return h_flex()
                 .size_full()
@@ -485,7 +488,9 @@ impl PricesView {
             .filter(|s| !s.is_empty())
             .or_else(|| self.app_state.read(cx).ui.slices.prices.divine_icon.clone());
         self.table_state.update(cx, |table, cx| {
-            table.delegate_mut().set_data(filtered, divine_rate, divine_icon);
+            table
+                .delegate_mut()
+                .set_data(filtered, divine_rate, divine_icon);
             table.refresh(cx);
         });
     }
@@ -635,7 +640,8 @@ impl Render for PricesView {
             )
         };
         let app_rail_w = if nav_open { 240.0 } else { 57.0 };
-        let avail_w = (f32::from(window.viewport_size().width) - app_rail_w - 220.0 - 64.0).max(700.0);
+        let avail_w =
+            (f32::from(window.viewport_size().width) - app_rail_w - 220.0 - 64.0).max(700.0);
         if (avail_w - self.last_table_width).abs() > 8.0 {
             self.last_table_width = avail_w;
             self.table_state.update(cx, |table, cx| {
@@ -770,7 +776,11 @@ impl Render for PricesView {
                         self.smooth_scroll.clone(),
                         self.table_state.read(cx).vertical_scroll_handle.clone(),
                     ))
-                    .child(DataTable::new(&self.table_state).stripe(true).bordered(true)),
+                    .child(
+                        DataTable::new(&self.table_state)
+                            .stripe(true)
+                            .bordered(true),
+                    ),
             )
     }
 }

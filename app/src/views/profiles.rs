@@ -11,14 +11,12 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{
-    Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AppContext as _, AsyncApp, Context, Entity, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, WeakEntity, Window, div, px, rgb, rgba,
+    Anchor, AppContext as _, AsyncApp, Context, Entity, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription,
+    WeakEntity, Window, div, px, rgb, rgba,
 };
 use ipc::command::{NewProfile, ProfileOptions};
 use ipc::slices::Profile;
@@ -27,13 +25,25 @@ use crate::state::AppState;
 use crate::theme;
 
 const PREFIXES: &[&str] = &[
-    "Divine", "Exalted", "Chaos", "Vaal", "Mirror", "Elder", "Shaper", "Crimson",
-    "Golden", "Ancient", "Eternal", "Runic", "Abyssal", "Astral",
+    "Divine", "Exalted", "Chaos", "Vaal", "Mirror", "Elder", "Shaper", "Crimson", "Golden",
+    "Ancient", "Eternal", "Runic", "Abyssal", "Astral",
 ];
 
 const SUFFIXES: &[&str] = &[
-    "Trader", "Exile", "Delver", "Crafter", "Farmer", "Mapper", "Bosskiller",
-    "Hoarder", "Alchemist", "Raider", "Seeker", "Runner", "Collector", "Tracker",
+    "Trader",
+    "Exile",
+    "Delver",
+    "Crafter",
+    "Farmer",
+    "Mapper",
+    "Bosskiller",
+    "Hoarder",
+    "Alchemist",
+    "Raider",
+    "Seeker",
+    "Runner",
+    "Collector",
+    "Tracker",
 ];
 
 /// Generates a random two-word PoE-themed profile name.
@@ -305,7 +315,11 @@ impl ProfilesView {
         .detach();
     }
 
-    fn render_price_league_field(&self, price_choices: &[String], cx: &mut Context<Self>) -> gpui_kit::Div {
+    fn render_price_league_field(
+        &self,
+        price_choices: &[String],
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
         let selected = if self.selected_price_league.is_empty() {
             "Select pricing league".to_owned()
         } else {
@@ -448,12 +462,22 @@ impl ProfilesView {
         tabs: &[ipc::command::StashTab],
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
-        let mut chips = h_flex().flex_1().min_w_0().gap_1().flex_wrap().items_center();
+        let mut chips = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .flex_wrap()
+            .items_center();
         for (idx, tab_id) in self.selected_tabs.iter().enumerate() {
             let (name, colour) = tabs
                 .iter()
                 .find(|t| t.id == *tab_id)
-                .map(|t| (t.name.clone(), parse_tab_colour(t.colour.as_deref().unwrap_or(""))))
+                .map(|t| {
+                    (
+                        t.name.clone(),
+                        parse_tab_colour(t.colour.as_deref().unwrap_or("")),
+                    )
+                })
                 .unwrap_or_else(|| (tab_id.clone(), theme::border_subtle()));
             let remove_id = tab_id.clone();
             chips = chips.child(
@@ -575,7 +599,11 @@ impl ProfilesView {
         )
     }
 
-    fn render_character_field(&self, characters: &[String], cx: &mut Context<Self>) -> gpui_kit::Div {
+    fn render_character_field(
+        &self,
+        characters: &[String],
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
         let selected = self
             .selected_character
             .clone()
@@ -865,7 +893,8 @@ mod tests {
         assert_eq!(ids, vec!["t2"]);
 
         assert!(build_new_profile("  ", "Settlers", "Settlers", &[], None, false, false).is_err());
-        let ok = build_new_profile("Main", "Settlers", "Settlers", &ids, None, false, true).unwrap();
+        let ok =
+            build_new_profile("Main", "Settlers", "Settlers", &ids, None, false, true).unwrap();
         assert_eq!(ok.name, "Main");
         assert!(ok.include_inventory);
     }

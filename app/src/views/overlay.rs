@@ -107,7 +107,12 @@ impl Render for OverlayView {
                         h_flex()
                             .justify_between()
                             .items_center()
-                            .child(div().text_xs().text_color(theme::text_secondary()).child("Total"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme::text_secondary())
+                                    .child("Total"),
+                            )
                             .child(
                                 div()
                                     .text_sm()
@@ -120,7 +125,12 @@ impl Render for OverlayView {
                         h_flex()
                             .justify_between()
                             .items_center()
-                            .child(div().text_xs().text_color(theme::text_secondary()).child("Income"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme::text_secondary())
+                                    .child("Income"),
+                            )
                             .child(
                                 h_flex()
                                     .gap_1()
@@ -145,7 +155,10 @@ impl Render for OverlayView {
 }
 
 /// Opens the floating always-on-top Net Worth overlay window.
-pub fn open_overlay(app_state: Entity<AppState>, cx: &mut App) -> gpui_kit::Result<AnyWindowHandle> {
+pub fn open_overlay(
+    app_state: Entity<AppState>,
+    cx: &mut App,
+) -> gpui_kit::Result<AnyWindowHandle> {
     let shadow_pad = if cfg!(target_os = "linux") { 40.0 } else { 0.0 };
     let options = WindowOptions {
         kind: WindowKind::PopUp,
@@ -159,7 +172,8 @@ pub fn open_overlay(app_state: Entity<AppState>, cx: &mut App) -> gpui_kit::Resu
         show: true,
         ..TitleBar::window_options()
     };
-    let (handle, _) =
-        gpui_kit::open_window(options, cx, move |_, cx| cx.new(|cx| OverlayView::new(app_state, cx)))?;
+    let (handle, _) = gpui_kit::open_window(options, cx, move |_, cx| {
+        cx.new(|cx| OverlayView::new(app_state, cx))
+    })?;
     Ok(handle)
 }

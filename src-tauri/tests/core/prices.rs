@@ -322,8 +322,7 @@ fn f5_the_minute_check_refetches_after_60_minutes_and_skips_while_a_snapshot_run
     // returns, no load started.
     let core = harness.core();
     let held = block_on(core.slot.hold());
-    core.store
-        .update::<Status>(|s| s.snapshot_running = true);
+    core.store.update::<Status>(|s| s.snapshot_running = true);
     harness.check_after(MAX_AGE_MS);
     assert_eq!(
         requests(&ninja).len(),
@@ -335,8 +334,7 @@ fn f5_the_minute_check_refetches_after_60_minutes_and_skips_while_a_snapshot_run
         Some(START + MAX_AGE_MS + CHECK_MS),
         "the next tick is set"
     );
-    core.store
-        .update::<Status>(|s| s.snapshot_running = false);
+    core.store.update::<Status>(|s| s.snapshot_running = false);
     drop(held);
 
     // The next tick catches up.

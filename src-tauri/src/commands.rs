@@ -20,7 +20,10 @@ use crate::{
 
 /// `get_state(slices)`.
 #[tauri::command]
-pub fn get_state(core: State<'_, Arc<AppCore>>, slices: Vec<SliceName>) -> Result<Vec<Event>, IpcError> {
+pub fn get_state(
+    core: State<'_, Arc<AppCore>>,
+    slices: Vec<SliceName>,
+) -> Result<Vec<Event>, IpcError> {
     Ok(core.store.get(&slices))
 }
 
@@ -361,19 +364,13 @@ pub async fn check_group_name(
 
 /// `create_group(group)` (F13).
 #[tauri::command]
-pub async fn create_group(
-    core: State<'_, Arc<AppCore>>,
-    group: GroupForm,
-) -> Result<(), IpcError> {
+pub async fn create_group(core: State<'_, Arc<AppCore>>, group: GroupForm) -> Result<(), IpcError> {
     group::enter(&core, group::Entry::Create, group).await
 }
 
 /// `join_group(group)` (F13).
 #[tauri::command]
-pub async fn join_group(
-    core: State<'_, Arc<AppCore>>,
-    group: GroupForm,
-) -> Result<(), IpcError> {
+pub async fn join_group(core: State<'_, Arc<AppCore>>, group: GroupForm) -> Result<(), IpcError> {
     group::enter(&core, group::Entry::Join, group).await
 }
 

@@ -26,9 +26,7 @@ pub async fn list(core: &AppCore) -> Result<Vec<SnapshotEntry>, IpcError> {
         .fetch_optional(&core.pool)
         .await
         .map_err(internal)?;
-    let active = core
-        .store
-        .read(|p: &Profiles| p.active_profile_id.clone());
+    let active = core.store.read(|p: &Profiles| p.active_profile_id.clone());
     let (Some(account_id), Some(profile_id)) = (account_id, active) else {
         return Ok(Vec::new());
     };

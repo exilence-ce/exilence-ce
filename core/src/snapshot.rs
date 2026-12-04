@@ -752,10 +752,7 @@ pub(crate) async fn send(
         .collect();
     let mut request = backend::request("UploadSnapshot", message, Some(session_token));
     request.set_timeout(UPLOAD_DEADLINE);
-    core.backend
-        .profile()
-        .upload_snapshot(request)
-        .await?;
+    core.backend.profile().upload_snapshot(request).await?;
     mark_uploaded(&core.pool, &uploaded_ids).await;
     Ok(())
 }

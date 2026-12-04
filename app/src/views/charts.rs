@@ -31,10 +31,10 @@ pub fn series_points(series: &Series, currency_kind: Currency, prices: &Prices) 
         .points
         .iter()
         .map(|pt| {
-            let label = Local
-                .timestamp_millis_opt(pt.at)
-                .earliest()
-                .map_or_else(|| pt.at.to_string(), |dt| dt.format("%m-%d %H:%M").to_string());
+            let label = Local.timestamp_millis_opt(pt.at).earliest().map_or_else(
+                || pt.at.to_string(),
+                |dt| dt.format("%m-%d %H:%M").to_string(),
+            );
             let value = currency::convert(pt.value, currency_kind, prices).unwrap_or(pt.value);
             ChartPoint {
                 label: label.into(),
@@ -77,6 +77,9 @@ mod tests {
         );
         assert_eq!(format_chart_value(2.0, Currency::Divine).as_ref(), "2 div");
         assert_eq!(format_chart_value(12.5, Currency::Chaos).as_ref(), "12.5 c");
-        assert_eq!(format_chart_value(-0.0001, Currency::Exalted).as_ref(), "0 ex");
+        assert_eq!(
+            format_chart_value(-0.0001, Currency::Exalted).as_ref(),
+            "0 ex"
+        );
     }
 }

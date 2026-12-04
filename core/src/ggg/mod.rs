@@ -358,7 +358,11 @@ impl Ggg {
     }
 
     /// The stash tabs of `league` as GGG lists them (`/stash/<league>`).
-    pub async fn stash_tabs(&self, core: &Arc<AppCore>, league: &str) -> Result<Vec<StashTab>, Error> {
+    pub async fn stash_tabs(
+        &self,
+        core: &Arc<AppCore>,
+        league: &str,
+    ) -> Result<Vec<StashTab>, Error> {
         let list: StashList = self.get(core, Request::StashList { league }).await?;
         Ok(list.stashes)
     }
@@ -388,7 +392,11 @@ impl Ggg {
     }
 
     /// A character's inventory and equipment (`/character/<name>`).
-    pub async fn character(&self, core: &Arc<AppCore>, name: &str) -> Result<CharacterItems, Error> {
+    pub async fn character(
+        &self,
+        core: &Arc<AppCore>,
+        name: &str,
+    ) -> Result<CharacterItems, Error> {
         let response: CharacterResponse = self.get(core, Request::Character { name }).await?;
         Ok(response.character)
     }

@@ -238,12 +238,7 @@ impl Setup {
 fn f3_d26_a_snapshot_counts_children_and_the_character_and_shows_its_total_without_the_backend() {
     let setup = Setup::ready(None, ggg_with_stash(Duration::ZERO));
     // A custom price at the Snapshot's start applies (F6).
-    let (table, _) = setup
-        .harness
-        .core()
-        .price_tables
-        .get(LEAGUE)
-        .unwrap();
+    let (table, _) = setup.harness.core().price_tables.get(LEAGUE).unwrap();
     let divine = table.iter().find(|p| p.key.name == "Divine Orb").unwrap();
     setup
         .harness
@@ -424,12 +419,7 @@ fn f3_start_conditions() {
             .read(|s: &Session| s.ready)
             .then_some(())
     });
-    assert!(
-        !harness
-            .core()
-            .store
-            .read(|s: &Session| s.league_has_tabs)
-    );
+    assert!(!harness.core().store.read(|s: &Session| s.league_has_tabs));
     assert_eq!(
         harness.invoke::<TakeSnapshot>(&NoArgs {}),
         Err(IpcError::NotReady)

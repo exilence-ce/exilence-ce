@@ -155,8 +155,14 @@ impl Render for SnapshotsView {
             let timestamp = Local
                 .timestamp_millis_opt(entry.created_at)
                 .earliest()
-                .map_or_else(|| entry.created_at.to_string(), |dt| dt.format("%Y-%m-%d %H:%M:%S").to_string());
-            let value_text = self.app_state.read(cx).format_currency(entry.total_value, false);
+                .map_or_else(
+                    || entry.created_at.to_string(),
+                    |dt| dt.format("%Y-%m-%d %H:%M:%S").to_string(),
+                );
+            let value_text = self
+                .app_state
+                .read(cx)
+                .format_currency(entry.total_value, false);
 
             rows = rows.child(
                 h_flex()
@@ -171,14 +177,12 @@ impl Render for SnapshotsView {
                         h_flex()
                             .gap_3()
                             .items_center()
-                            .child(
-                                Checkbox::new(("snap-sel", idx))
-                                    .checked(checked)
-                                    .on_change(cx.listener(move |this, _, _, cx| {
-                                        toggle_selected(&mut this.selected, &id);
-                                        cx.notify();
-                                    })),
-                            )
+                            .child(Checkbox::new(("snap-sel", idx)).checked(checked).on_change(
+                                cx.listener(move |this, _, _, cx| {
+                                    toggle_selected(&mut this.selected, &id);
+                                    cx.notify();
+                                }),
+                            ))
                             .child(div().text_sm().child(timestamp))
                             .when(!entry.item_detail, |row| {
                                 row.child(

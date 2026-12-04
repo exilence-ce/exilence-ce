@@ -35,13 +35,17 @@ const PLATFORMS: [(Platform, MessageKey, IconName); 3] = [
 
 fn app_logo() -> Arc<Image> {
     static LOGO: OnceLock<Arc<Image>> = OnceLock::new();
-    Arc::clone(LOGO.get_or_init(|| {
-        Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON_PNG.to_vec()))
-    }))
+    Arc::clone(
+        LOGO.get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON_PNG.to_vec()))),
+    )
 }
 
 /// Renders the sign-in screen.
-pub fn render(app_state: &Entity<AppState>, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+pub fn render(
+    app_state: &Entity<AppState>,
+    _window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
     let (title, platform_label, authorize_label, copy_hint, copy_label, signing_in, selected) = {
         let state = app_state.read(cx);
         let signing_in = state.ui.slices.session.login == LoginState::SigningIn;
@@ -167,12 +171,9 @@ pub fn render(app_state: &Entity<AppState>, _window: &mut Window, cx: &mut App) 
                                                 .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
                                         ),
                                 )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme::text_secondary())
-                                        .child("Track Path of Exile stash net worth and hourly income."),
-                                ),
+                                .child(div().text_xs().text_color(theme::text_secondary()).child(
+                                    "Track Path of Exile stash net worth and hourly income.",
+                                )),
                         ),
                 )
                 .child(

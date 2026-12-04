@@ -188,9 +188,7 @@ async fn totals(
 
 /// The signed-in account and its active Profile, if both exist.
 async fn active(core: &AppCore) -> sqlx::Result<Option<(String, String)>> {
-    let active = core
-        .store
-        .read(|p: &Profiles| p.active_profile_id.clone());
+    let active = core.store.read(|p: &Profiles| p.active_profile_id.clone());
     let Some(profile_id) = active else {
         return Ok(None);
     };
@@ -262,10 +260,7 @@ pub async fn snapshot_taken(core: &AppCore) {
 pub async fn reset_income(core: &AppCore) {
     // A push that read the income before the reset never lands after it.
     let _pushing = core.pushing_net_worth.lock().await;
-    let Some(profile_id) = core
-        .store
-        .read(|p: &Profiles| p.active_profile_id.clone())
-    else {
+    let Some(profile_id) = core.store.read(|p: &Profiles| p.active_profile_id.clone()) else {
         return;
     };
     let window = IncomeWindow {

@@ -199,9 +199,13 @@ mod tests {
     async fn tcp_handoff_forwards_deep_link_to_listener() {
         let dir = tempfile::tempdir().unwrap();
         let (tx, mut rx) = mpsc::unbounded_channel();
-        start_listener_with(dir.path(), &tokio::runtime::Handle::current(), move |line| {
-            let _ = tx.send(line);
-        })
+        start_listener_with(
+            dir.path(),
+            &tokio::runtime::Handle::current(),
+            move |line| {
+                let _ = tx.send(line);
+            },
+        )
         .unwrap();
 
         let forwarded = try_forward_to_existing(
@@ -228,7 +232,11 @@ mod tests {
         assert_eq!(apps_dir, dir.path().join("applications"));
 
         let desktop = fs::read_to_string(apps_dir.join("exilence-ce-ng-handler.desktop")).unwrap();
-        assert!(desktop.lines().any(|l| l == "Exec=\"/tmp/exilence-gpui\" %u"));
+        assert!(
+            desktop
+                .lines()
+                .any(|l| l == "Exec=\"/tmp/exilence-gpui\" %u")
+        );
         assert!(
             desktop
                 .lines()

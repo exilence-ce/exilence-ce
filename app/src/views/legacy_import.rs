@@ -8,8 +8,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
-    Context, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Render, Styled as _, Subscription, Window, div, px,
+    Context, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render,
+    Styled as _, Subscription, Window, div, px,
 };
 use ipc::slices::LegacyImportOffer;
 
@@ -126,7 +126,12 @@ impl Render for LegacyImportView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation();
             })
-            .child(div().text_lg().font_semibold().child("Import from Exilence CE"))
+            .child(
+                div()
+                    .text_lg()
+                    .font_semibold()
+                    .child("Import from Exilence CE"),
+            )
             .child(
                 div()
                     .text_xs()

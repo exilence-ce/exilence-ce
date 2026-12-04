@@ -479,13 +479,10 @@ fn command_pushes_its_slice_whole() {
         message: Message::new(MessageKey::ErrorOffline),
         description: None,
     };
-    harness
-        .core()
-        .store
-        .update::<Notifications>(|n| {
-            n.newest.push(unread.clone());
-            n.unread = 1;
-        });
+    harness.core().store.update::<Notifications>(|n| {
+        n.newest.push(unread.clone());
+        n.unread = 1;
+    });
     let events = harness.events(SliceName::Notifications.event_name());
 
     harness.invoke::<MarkNotificationsRead>(&NoArgs {}).unwrap();

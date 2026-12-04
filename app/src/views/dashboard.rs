@@ -88,7 +88,12 @@ impl ItemFilter {
                 .position(|r| *r == trimmed)
                 .map(|i| i as u32),
             name: (!trimmed.is_empty())
-                .then(|| RegexBuilder::new(&trimmed).case_insensitive(true).build().ok())
+                .then(|| {
+                    RegexBuilder::new(&trimmed)
+                        .case_insensitive(true)
+                        .build()
+                        .ok()
+                })
                 .flatten(),
             text: trimmed,
         }
@@ -255,8 +260,13 @@ impl Default for ItemTableDelegate {
     fn default() -> Self {
         let visible_cols = vec![0, 1, 2, 5, 8, 9, 10, 11, 12];
         let table_width = 1200.0;
-        let columns =
-            Self::build_columns(SortCol::Total, true, &visible_cols, Currency::Chaos, table_width);
+        let columns = Self::build_columns(
+            SortCol::Total,
+            true,
+            &visible_cols,
+            Currency::Chaos,
+            table_width,
+        );
         Self {
             rows: Vec::new(),
             tabs: Vec::new(),
@@ -300,8 +310,16 @@ impl ItemTableDelegate {
             .into_iter()
             .filter_map(|(idx, width)| match idx {
                 0 => Some(Column::new("icon", "Icon").width(px(width))),
-                1 => Some(Column::new("name", "Name").width(px(width)).sort(sort_for(SortCol::Name))),
-                2 => Some(Column::new("tabs", "Tabs").width(px(width)).sort(sort_for(SortCol::Tabs))),
+                1 => Some(
+                    Column::new("name", "Name")
+                        .width(px(width))
+                        .sort(sort_for(SortCol::Name)),
+                ),
+                2 => Some(
+                    Column::new("tabs", "Tabs")
+                        .width(px(width))
+                        .sort(sort_for(SortCol::Tabs)),
+                ),
                 3 => Some(
                     Column::new("ilvl", "Ilvl/Tier")
                         .width(px(width))
@@ -463,16 +481,32 @@ impl TableDelegate for ItemTableDelegate {
                 if v > 0 { v.to_string() } else { String::new() }
             }
             4 => {
-                if row.corrupted { "Yes".to_owned() } else { String::new() }
+                if row.corrupted {
+                    "Yes".to_owned()
+                } else {
+                    String::new()
+                }
             }
             5 => {
-                if row.links > 0 { row.links.to_string() } else { "N/A".to_owned() }
+                if row.links > 0 {
+                    row.links.to_string()
+                } else {
+                    "N/A".to_owned()
+                }
             }
             6 => {
-                if row.quality > 0 { format!("{}%", row.quality) } else { String::new() }
+                if row.quality > 0 {
+                    format!("{}%", row.quality)
+                } else {
+                    String::new()
+                }
             }
             7 => {
-                if row.level > 0 { row.level.to_string() } else { String::new() }
+                if row.level > 0 {
+                    row.level.to_string()
+                } else {
+                    String::new()
+                }
             }
             8 => row.quantity.to_string(),
             9 => row
@@ -534,7 +568,14 @@ impl TableDelegate for ItemTableDelegate {
                 .justify_between()
                 .gap_2()
                 .overflow_hidden()
-                .child(div().flex_1().min_w_0().text_color(rarity).overflow_hidden().child(text))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(rarity)
+                        .overflow_hidden()
+                        .child(text),
+                )
                 .when_some(ninja_url, |cell, url| {
                     cell.child(
                         Button::new(("ninja-row", row_ix))
@@ -682,8 +723,7 @@ struct DashboardSnapshot {
 impl DashboardView {
     /// Creates a Net Worth view synced to `app_state`.
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search items ..."));
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search items ..."));
         let table_state = cx.new(|cx| {
             TableState::new(ItemTableDelegate::default(), window, cx).col_selectable(false)
         });
@@ -735,7 +775,11 @@ impl DashboardView {
             let mut filtered = filter_rows(source, &state.ui.slices.items.tabs, &filter_text);
             if !self.comparison_mode && !self.excluded_tabs.is_empty() {
                 filtered.retain(|row| {
-                    row.tabs.is_empty() || row.tabs.iter().any(|t| !self.excluded_tabs.contains(&t.tab))
+                    row.tabs.is_empty()
+                        || row
+                            .tabs
+                            .iter()
+                            .any(|t| !self.excluded_tabs.contains(&t.tab))
                 });
             }
             (
@@ -855,12 +899,19 @@ impl DashboardView {
                                             .icon(IconName::RefreshCw)
                                             .on_click(move |_, _, cx| {
                                                 let next = currency::next(
-                                                    currency_state.read(cx).ui.slices.settings.currency,
+                                                    currency_state
+                                                        .read(cx)
+                                                        .ui
+                                                        .slices
+                                                        .settings
+                                                        .currency,
                                                 );
-                                                currency_state.read(cx).update_settings(SettingsPatch {
-                                                    currency: Some(next),
-                                                    ..SettingsPatch::default()
-                                                });
+                                                currency_state.read(cx).update_settings(
+                                                    SettingsPatch {
+                                                        currency: Some(next),
+                                                        ..SettingsPatch::default()
+                                                    },
+                                                );
                                             }),
                                     ),
                             ),
@@ -872,7 +923,12 @@ impl DashboardView {
                             .items_center()
                             .text_xs()
                             .child(div().text_color(theme::text_secondary()).child("Net worth"))
-                            .child(div().font_semibold().text_color(change_color).child(snap.change_text.clone())),
+                            .child(
+                                div()
+                                    .font_semibold()
+                                    .text_color(change_color)
+                                    .child(snap.change_text.clone()),
+                            ),
                     ),
             )
             .child(
@@ -901,7 +957,12 @@ impl DashboardView {
                                             .text_color(theme::currency_gold())
                                             .child(snap.income_text.clone()),
                                     )
-                                    .child(div().text_sm().text_color(theme::text_secondary()).child("/ h"))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(theme::text_secondary())
+                                            .child("/ h"),
+                                    )
                                     .when(!snap.in_group, |row| {
                                         row.child(
                                             Button::new("reset-income")
@@ -914,7 +975,8 @@ impl DashboardView {
                                                 .text_color(gpui_kit::rgb(0x151515))
                                                 .icon(IconName::X)
                                                 .on_click(move |_, _, cx| {
-                                                    let core = Arc::clone(&reset_state.read(cx).core);
+                                                    let core =
+                                                        Arc::clone(&reset_state.read(cx).core);
                                                     core.spawn({
                                                         let core = Arc::clone(&core);
                                                         async move {
@@ -965,8 +1027,16 @@ impl DashboardView {
                             .justify_between()
                             .items_center()
                             .text_xs()
-                            .child(div().text_color(theme::text_secondary()).child("Snapshot count"))
-                            .child(div().text_color(rgb_white()).child(snap.last_snapshot_text.clone())),
+                            .child(
+                                div()
+                                    .text_color(theme::text_secondary())
+                                    .child("Snapshot count"),
+                            )
+                            .child(
+                                div()
+                                    .text_color(rgb_white())
+                                    .child(snap.last_snapshot_text.clone()),
+                            ),
                     ),
             )
     }
@@ -1067,65 +1137,65 @@ impl DashboardView {
             .bg(theme::paper())
             .border_1()
             .border_color(theme::border_subtle())
+            .child(
+                h_flex()
+                    .id("toggle-nw-chart-hdr")
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgba(0xffffff0a)))
+                    .px_4()
+                    .py_2()
+                    .justify_between()
+                    .items_center()
+                    .on_click(move |_, _, cx| {
+                        toggle_nw_state.read(cx).update_settings(SettingsPatch {
+                            net_worth_chart_open: Some(!nw_open),
+                            ..SettingsPatch::default()
+                        });
+                    })
                     .child(
                         h_flex()
-                            .id("toggle-nw-chart-hdr")
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgba(0xffffff0a)))
-                            .px_4()
-                            .py_2()
-                            .justify_between()
+                            .gap_2()
                             .items_center()
-                            .on_click(move |_, _, cx| {
-                                toggle_nw_state.read(cx).update_settings(SettingsPatch {
-                                    net_worth_chart_open: Some(!nw_open),
-                                    ..SettingsPatch::default()
-                                });
-                            })
                             .child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(
-                                        Icon::new(IconName::TrendingUp)
-                                            .size(px(14.))
-                                            .text_color(theme::text_secondary()),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_semibold()
-                                            .text_color(theme::text_secondary())
-                                            .child("NET WORTH HISTORY CHART"),
-                                    ),
+                                Icon::new(IconName::TrendingUp)
+                                    .size(px(14.))
+                                    .text_color(theme::text_secondary()),
                             )
                             .child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .when(nw_open, |row| {
-                                        row.child(
-                                            div()
-                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                    cx.stop_propagation();
-                                                })
-                                                .child(span_bar),
-                                        )
-                                    })
-                                    .child(
-                                        Icon::new(if nw_open {
-                                            IconName::ChevronUp
-                                        } else {
-                                            IconName::ChevronDown
-                                        })
-                                        .size(px(14.))
-                                        .text_color(theme::text_secondary()),
-                                    ),
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(theme::text_secondary())
+                                    .child("NET WORTH HISTORY CHART"),
                             ),
                     )
-                    .when(nw_open, |card| {
-                        card.child(div().px_3().pb_3().child(nw_chart_body))
-                    });
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .when(nw_open, |row| {
+                                row.child(
+                                    div()
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .child(span_bar),
+                                )
+                            })
+                            .child(
+                                Icon::new(if nw_open {
+                                    IconName::ChevronUp
+                                } else {
+                                    IconName::ChevronDown
+                                })
+                                .size(px(14.))
+                                .text_color(theme::text_secondary()),
+                            ),
+                    ),
+            )
+            .when(nw_open, |card| {
+                card.child(div().px_3().pb_3().child(nw_chart_body))
+            });
 
         let tab_card = v_flex()
             .when(stacked, |el| el.w_full())
@@ -1134,65 +1204,65 @@ impl DashboardView {
             .bg(theme::paper())
             .border_1()
             .border_color(theme::border_subtle())
+            .child(
+                h_flex()
+                    .id("toggle-tab-chart-hdr")
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgba(0xffffff0a)))
+                    .px_4()
+                    .py_2()
+                    .justify_between()
+                    .items_center()
+                    .on_click(move |_, _, cx| {
+                        toggle_tab_state.read(cx).update_settings(SettingsPatch {
+                            tab_chart_open: Some(!tab_open),
+                            ..SettingsPatch::default()
+                        });
+                    })
                     .child(
                         h_flex()
-                            .id("toggle-tab-chart-hdr")
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgba(0xffffff0a)))
-                            .px_4()
-                            .py_2()
-                            .justify_between()
+                            .gap_2()
                             .items_center()
-                            .on_click(move |_, _, cx| {
-                                toggle_tab_state.read(cx).update_settings(SettingsPatch {
-                                    tab_chart_open: Some(!tab_open),
-                                    ..SettingsPatch::default()
-                                });
-                            })
                             .child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(
-                                        Icon::new(IconName::Layers)
-                                            .size(px(14.))
-                                            .text_color(theme::text_secondary()),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_semibold()
-                                            .text_color(theme::text_secondary())
-                                            .child("TAB BREAKDOWN HISTORY CHART"),
-                                    ),
+                                Icon::new(IconName::Layers)
+                                    .size(px(14.))
+                                    .text_color(theme::text_secondary()),
                             )
                             .child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .when(tab_open, |row| {
-                                        row.child(
-                                            div()
-                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                    cx.stop_propagation();
-                                                })
-                                                .child(tab_pills),
-                                        )
-                                    })
-                                    .child(
-                                        Icon::new(if tab_open {
-                                            IconName::ChevronUp
-                                        } else {
-                                            IconName::ChevronDown
-                                        })
-                                        .size(px(14.))
-                                        .text_color(theme::text_secondary()),
-                                    ),
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(theme::text_secondary())
+                                    .child("TAB BREAKDOWN HISTORY CHART"),
                             ),
                     )
-                    .when(tab_open, |card| {
-                        card.child(div().px_3().pb_3().child(tab_chart_body))
-                    });
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .when(tab_open, |row| {
+                                row.child(
+                                    div()
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .child(tab_pills),
+                                )
+                            })
+                            .child(
+                                Icon::new(if tab_open {
+                                    IconName::ChevronUp
+                                } else {
+                                    IconName::ChevronDown
+                                })
+                                .size(px(14.))
+                                .text_color(theme::text_secondary()),
+                            ),
+                    ),
+            )
+            .when(tab_open, |card| {
+                card.child(div().px_3().pb_3().child(tab_chart_body))
+            });
 
         if stacked {
             v_flex().gap_4().child(nw_card).child(tab_card)
@@ -1209,14 +1279,25 @@ impl DashboardView {
         let (row_count, subtotal_chaos, row_keys, tabs) = {
             let table = self.table_state.read(cx);
             let del = table.delegate();
-            (del.rows.len(), del.subtotal_chaos(), del.row_keys(), del.tabs.clone())
+            (
+                del.rows.len(),
+                del.subtotal_chaos(),
+                del.row_keys(),
+                del.tabs.clone(),
+            )
         };
-        let subtotal_text = self.app_state.read(cx).format_currency(subtotal_chaos, false);
+        let subtotal_text = self
+            .app_state
+            .read(cx)
+            .format_currency(subtotal_chaos, false);
         let fetched_label = snap.prices_fetched_at.and_then(|ms| {
-            Local
-                .timestamp_millis_opt(ms)
-                .earliest()
-                .map(|dt| format!("Prices fetched from {} at {}", allowed_links::POE_NINJA, dt.format("%H:%M")))
+            Local.timestamp_millis_opt(ms).earliest().map(|dt| {
+                format!(
+                    "Prices fetched from {} at {}",
+                    allowed_links::POE_NINJA,
+                    dt.format("%H:%M")
+                )
+            })
         });
         let toggle_items_state = self.app_state.clone();
         let export_state = self.app_state.clone();
@@ -1745,7 +1826,11 @@ pub(crate) fn sparkline_point_info(
         };
         let chaos = (base * (1.0 + pct / 100.0)).max(0.0);
         let min_pct = data.points.iter().copied().fold(f64::INFINITY, f64::min);
-        let max_pct = data.points.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let max_pct = data
+            .points
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max);
         let range_label = format!("Low {min_pct:+.1}% · High {max_pct:+.1}%");
         (time_label, pct_label, chaos, range_label)
     } else {
@@ -1764,7 +1849,11 @@ pub(crate) fn sparkline_point_info(
         };
         let pct_label = format!("{pct:+.1}%");
         let min_c = data.points.iter().copied().fold(f64::INFINITY, f64::min);
-        let max_c = data.points.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let max_c = data
+            .points
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max);
         let range_label = format!("Low {min_c:.0} c · High {max_c:.0} c");
         (time_label, pct_label, val, range_label)
     }
@@ -1791,7 +1880,11 @@ fn render_price_with_icons(
                 .child(d)
                 .child(div().text_color(theme::text_secondary()).child("·"))
         })
-        .child(img(CHAOS_ORB_ICON).size(px(14.)).object_fit(ObjectFit::Contain))
+        .child(
+            img(CHAOS_ORB_ICON)
+                .size(px(14.))
+                .object_fit(ObjectFit::Contain),
+        )
         .child(chaos_str)
 }
 
@@ -1824,7 +1917,12 @@ fn render_sparkline_card(data: &SparklineTooltipData, ix: usize) -> gpui_kit::Di
                                 .child(time_label),
                         ),
                 )
-                .child(div().font_semibold().text_color(rgb_white()).child(pct_label)),
+                .child(
+                    div()
+                        .font_semibold()
+                        .text_color(rgb_white())
+                        .child(pct_label),
+                ),
         )
         .child(render_price_with_icons(
             hovered_chaos,
@@ -1889,7 +1987,9 @@ pub(crate) fn sparkline_with_tooltip(
     height: f32,
     data: Option<SparklineTooltipData>,
 ) -> AnyElement {
-    let accent = data.as_ref().map_or_else(theme::primary_light, |d| d.accent);
+    let accent = data
+        .as_ref()
+        .map_or_else(theme::primary_light, |d| d.accent);
     let tip = data.filter(|_| points.len() >= 2);
     let interactive = tip.is_some();
     let active_hover = HOVERED_SPARKLINE
@@ -1908,8 +2008,8 @@ pub(crate) fn sparkline_with_tooltip(
             interactive,
         ))
         .when(interactive, |el| {
-            el.on_mouse_move(|_, window, _| window.refresh())
-                .on_hover(move |&hovered, window, _| {
+            el.on_mouse_move(|_, window, _| window.refresh()).on_hover(
+                move |&hovered, window, _| {
                     if !hovered {
                         let cleared = HOVERED_SPARKLINE.with(|c| {
                             if c.get().is_some_and(|h| h.key == spark_key) {
@@ -1923,7 +2023,8 @@ pub(crate) fn sparkline_with_tooltip(
                             window.refresh();
                         }
                     }
-                })
+                },
+            )
         })
         .when_some(tip.zip(active_hover), |el, (d, h)| {
             el.child(
@@ -1983,56 +2084,56 @@ fn sparkline_canvas(
 
             if interactive && hitbox.is_hovered(window) {
                 let mouse = window.mouse_position();
-                    let w = f32::from(bounds.size.width).max(1.0);
-                    let t = ((f32::from(mouse.x) - f32::from(bounds.origin.x)) / w).clamp(0.0, 1.0);
-                    let hover_ix = ((t * (pts.len() - 1) as f32).round() as usize).min(pts.len() - 1);
-                    let anchor_x = f32::from(mouse.x) + 12.0;
-                    let anchor_y = f32::from(bottom) + 8.0;
-                    let next = HoveredSparkline {
-                        key: spark_key,
-                        ix: hover_ix,
-                        anchor_x,
-                        anchor_y,
-                    };
-                    let changed = HOVERED_SPARKLINE.with(|c| {
-                        let prev = c.get();
-                        let diff = prev.is_none_or(|p| {
-                            p.key != next.key
-                                || p.ix != next.ix
-                                || (p.anchor_x - next.anchor_x).abs() > 1.0
-                                || (p.anchor_y - next.anchor_y).abs() > 1.0
-                        });
-                        c.set(Some(next));
-                        diff
+                let w = f32::from(bounds.size.width).max(1.0);
+                let t = ((f32::from(mouse.x) - f32::from(bounds.origin.x)) / w).clamp(0.0, 1.0);
+                let hover_ix = ((t * (pts.len() - 1) as f32).round() as usize).min(pts.len() - 1);
+                let anchor_x = f32::from(mouse.x) + 12.0;
+                let anchor_y = f32::from(bottom) + 8.0;
+                let next = HoveredSparkline {
+                    key: spark_key,
+                    ix: hover_ix,
+                    anchor_x,
+                    anchor_y,
+                };
+                let changed = HOVERED_SPARKLINE.with(|c| {
+                    let prev = c.get();
+                    let diff = prev.is_none_or(|p| {
+                        p.key != next.key
+                            || p.ix != next.ix
+                            || (p.anchor_x - next.anchor_x).abs() > 1.0
+                            || (p.anchor_y - next.anchor_y).abs() > 1.0
                     });
-                    if changed {
-                        window.refresh();
-                    }
-                    let pt = pts[hover_ix];
+                    c.set(Some(next));
+                    diff
+                });
+                if changed {
+                    window.refresh();
+                }
+                let pt = pts[hover_ix];
 
-                    let mut vline = PathBuilder::stroke(px(1.0));
-                    vline.move_to(point(pt.x, bounds.origin.y));
-                    vline.line_to(point(pt.x, bottom));
-                    if let Ok(path) = vline.build() {
-                        window.paint_path(path, rgba(0xffffff66));
-                    }
+                let mut vline = PathBuilder::stroke(px(1.0));
+                vline.move_to(point(pt.x, bounds.origin.y));
+                vline.line_to(point(pt.x, bottom));
+                if let Ok(path) = vline.build() {
+                    window.paint_path(path, rgba(0xffffff66));
+                }
 
-                    let r = 3.5_f32;
-                    let cx_p = f32::from(pt.x);
-                    let cy_p = f32::from(pt.y);
-                    let mut dot = PathBuilder::fill();
-                    for step in 0..16 {
-                        let angle = (step as f32 / 16.0) * std::f32::consts::TAU;
-                        let p = point(px(cx_p + r * angle.cos()), px(cy_p + r * angle.sin()));
-                        if step == 0 {
-                            dot.move_to(p);
-                        } else {
-                            dot.line_to(p);
-                        }
+                let r = 3.5_f32;
+                let cx_p = f32::from(pt.x);
+                let cy_p = f32::from(pt.y);
+                let mut dot = PathBuilder::fill();
+                for step in 0..16 {
+                    let angle = (step as f32 / 16.0) * std::f32::consts::TAU;
+                    let p = point(px(cx_p + r * angle.cos()), px(cy_p + r * angle.sin()));
+                    if step == 0 {
+                        dot.move_to(p);
+                    } else {
+                        dot.line_to(p);
                     }
-                    if let Ok(path) = dot.build() {
-                        window.paint_path(path, accent);
-                    }
+                }
+                if let Ok(path) = dot.build() {
+                    window.paint_path(path, accent);
+                }
             }
         },
     )
@@ -2114,7 +2215,8 @@ mod tests {
 
     #[test]
     fn sparkline_normalization_handles_flat_and_ascending_series() {
-        let box_bounds = gpui_kit::bounds(point(px(0.0), px(0.0)), gpui_kit::size(px(100.0), px(20.0)));
+        let box_bounds =
+            gpui_kit::bounds(point(px(0.0), px(0.0)), gpui_kit::size(px(100.0), px(20.0)));
         assert!(normalize_sparkline(&[10.0], box_bounds).is_empty());
 
         let flat = normalize_sparkline(&[5.0, 5.0, 5.0], box_bounds);
@@ -2128,7 +2230,8 @@ mod tests {
 
     #[test]
     fn trend_sparkline_point_info_and_formatting_work() {
-        let data = trend_sparkline_data(150.0, 50.0, &[0.0, 25.0, 50.0], Some(150.0), None).unwrap();
+        let data =
+            trend_sparkline_data(150.0, 50.0, &[0.0, 25.0, 50.0], Some(150.0), None).unwrap();
         let (time, pct, chaos, range) = sparkline_point_info(&data, 1);
         assert_eq!(time, "1d ago");
         assert_eq!(pct, "+25.0%");

@@ -14,10 +14,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Install WebKitGTK
+      - name: Install WebKitGTK and GPUI Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxkbcommon-x11-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -65,18 +65,23 @@ jobs:
       - run: dbus-run-session -- xvfb-run -a tools/ui-smoke.sh target/debug/exilence-ce-ng
 
   # Windows and macOS code (paths, tray, deep links) must compile on every PR;
-  # their tests run only in os-tests.yml. `cargo check` links nothing, but
-  # `ring`'s build script still compiles C with the target's tools, which a
-  # Linux runner lacks (MSVC `cl`/`lib`, Apple's `cc`). The C compiler is
-  # therefore `true` and, for MSVC, the archiver a script that creates the
-  # `-out:` file: the check never reads the objects.
+  # their tests run only in os-tests.yml. Windows cross-checks on Ubuntu with a
+  # stubbed C toolchain (`CC=true`, `noar`) because `cargo check` links nothing
+  # while `ring` still compiles C. macOS runs on `macos-latest` because
+  # `gpui-pre-apple` compiles Metal shaders in its build script.
   cross-check:
     name: Check (${{ matrix.target }})
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        target: [x86_64-pc-windows-msvc, x86_64-apple-darwin]
+        include:
+          - target: x86_64-pc-windows-msvc
+            os: ubuntu-24.04
+            cross: true
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            cross: false
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -93,6 +98,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends llvm
       - name: Stub the C toolchain
+        if: matrix.cross
         env:
           TARGET: ${{ matrix.target }}
         run: |

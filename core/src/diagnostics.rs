@@ -122,7 +122,11 @@ pub async fn export(core: &AppCore) -> Result<(), IpcError> {
         }
         Err(error) => {
             let error = internal(format!("cannot export diagnostics: {error}"));
-            notify_failure(core, MessageKey::NotificationDiagnosticsExportFailed, &error);
+            notify_failure(
+                core,
+                MessageKey::NotificationDiagnosticsExportFailed,
+                &error,
+            );
             Err(error)
         }
     }

@@ -335,15 +335,16 @@ pub(crate) async fn backend_failed(core: &Arc<AppCore>, error: IpcError) {
             let failed = core.backend_attempts.0.fetch_add(1, Ordering::SeqCst);
             let wait = core.scheduler.backoff(failed);
             log::info!("session start on the backend failed ({error}); retrying in {wait} ms");
-            core.scheduler
-                .set_in(Deadline::BackendSessionRetry, wait);
+            core.scheduler.set_in(Deadline::BackendSessionRetry, wait);
         }
     }
 }
 
 /// `StartSession` with the stored Login's session token; `None` without a
 /// Login.
-pub(crate) async fn start_session(core: &Arc<AppCore>) -> Result<Option<StartSessionResponse>, IpcError> {
+pub(crate) async fn start_session(
+    core: &Arc<AppCore>,
+) -> Result<Option<StartSessionResponse>, IpcError> {
     core.backend.check_superseded()?;
     let session_token: Option<String> = sqlx::query_scalar("SELECT session_token FROM login")
         .fetch_optional(&core.pool)

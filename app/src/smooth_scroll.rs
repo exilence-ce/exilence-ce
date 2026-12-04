@@ -99,44 +99,42 @@ pub fn smooth_scroll_layer(smooth: SmoothScroll, handle: UniformListScrollHandle
                 move |_bounds, hitbox, window, _| {
                     let smooth = smooth.clone();
                     let handle = handle.clone();
-                    window.on_mouse_event(
-                        move |ev: &ScrollEvent, phase, window, cx| {
-                            if !is_enabled()
-                                || phase != DispatchPhase::Capture
-                                || !hitbox.is_hovered(window)
-                            {
-                                return;
-                            }
-                            let delta = ev.delta.pixel_delta(px(WHEEL_PIXELS_PER_LINE));
-                            let dy = f32::from(delta.y);
-                            let dx = f32::from(delta.x);
-                            if dy.abs() < dx.abs() || dy == 0.0 {
-                                return;
-                            }
-                            cx.stop_propagation();
+                    window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
+                        if !is_enabled()
+                            || phase != DispatchPhase::Capture
+                            || !hitbox.is_hovered(window)
+                        {
+                            return;
+                        }
+                        let delta = ev.delta.pixel_delta(px(WHEEL_PIXELS_PER_LINE));
+                        let dy = f32::from(delta.y);
+                        let dx = f32::from(delta.x);
+                        if dy.abs() < dx.abs() || dy == 0.0 {
+                            return;
+                        }
+                        cx.stop_propagation();
 
-                            let should_start = {
-                                let base = &handle.0.borrow().base_handle;
-                                let min_y = -f32::from(base.max_offset().y).max(0.0);
-                                let cur_y = f32::from(base.offset().y);
-                                let mut st = smooth.state.borrow_mut();
-                                if !st.animating {
-                                    st.target_y = cur_y;
-                                }
-                                st.target_y = (st.target_y + dy).clamp(min_y, 0.0);
-                                if st.animating {
-                                    false
-                                } else {
-                                    st.animating = true;
-                                    st.last_frame = Some(Instant::now());
-                                    true
-                                }
-                            };
-                            if should_start {
-                                schedule_frame(smooth.clone(), handle.clone(), window);
+                        let should_start = {
+                            let base = &handle.0.borrow().base_handle;
+                            let min_y = -f32::from(base.max_offset().y).max(0.0);
+                            let cur_y = f32::from(base.offset().y);
+                            let mut st = smooth.state.borrow_mut();
+                            if !st.animating {
+                                st.target_y = cur_y;
                             }
-                        },
-                    );
+                            st.target_y = (st.target_y + dy).clamp(min_y, 0.0);
+                            if st.animating {
+                                false
+                            } else {
+                                st.animating = true;
+                                st.last_frame = Some(Instant::now());
+                                true
+                            }
+                        };
+                        if should_start {
+                            schedule_frame(smooth.clone(), handle.clone(), window);
+                        }
+                    });
                 },
             )
             .size_full(),

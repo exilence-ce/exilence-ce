@@ -17,8 +17,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyWindowHandle, AppContext as _, AsyncApp, Context, Entity, InteractiveElement as _,
-    IntoElement, MouseButton, ObjectFit, ParentElement as _, Render, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Subscription, WeakEntity, Window, div, img, px, rgb, rgba,
+    IntoElement, MouseButton, ObjectFit, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, WeakEntity,
+    Window, div, img, px, rgb, rgba,
 };
 use ipc::command::{IssueTemplate, SettingsPatch};
 use ipc::links as allowed_links;
@@ -223,7 +224,12 @@ impl ShellView {
         let shell_view = cx.entity();
         let support_popover = Popover::new("support-popover")
             .anchor(Anchor::TopRight)
-            .trigger(Button::new("support-menu-btn").ghost().xsmall().icon(IconName::CircleQuestionMark))
+            .trigger(
+                Button::new("support-menu-btn")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::CircleQuestionMark),
+            )
             .content(move |_, _, cx| {
                 let popover = cx.entity();
                 let diag_state = diag_state.clone();
@@ -458,13 +464,19 @@ impl ShellView {
                         cx.notify();
                     });
                 });
-            let row = div().when(active, |el| el.bg(theme::nav_active_bg())).child(btn);
+            let row = div()
+                .when(active, |el| el.bg(theme::nav_active_bg()))
+                .child(btn);
             sidebar = sidebar.child(row);
         }
         sidebar
     }
 
-    fn render_profile_controls(&self, snap: &ShellSnapshot, cx: &mut Context<Self>) -> gpui_kit::Div {
+    fn render_profile_controls(
+        &self,
+        snap: &ShellSnapshot,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
         let busy = snap.snapshot_running || snap.operation_running;
         let profile_items = snap.profiles.clone();
         let active_id = snap.active_profile_id.clone();
@@ -636,7 +648,8 @@ impl ShellView {
                             })
                         };
                         if let Some(profile) = active {
-                            this.profiles.update(cx, |p, cx| p.open_edit(profile, window, cx));
+                            this.profiles
+                                .update(cx, |p, cx| p.open_edit(profile, window, cx));
                         }
                     })),
             )
@@ -655,7 +668,11 @@ impl ShellView {
             .child(remove_control)
     }
 
-    fn render_snapshot_controls(&self, snap: &ShellSnapshot, cx: &mut Context<Self>) -> gpui_kit::Div {
+    fn render_snapshot_controls(
+        &self,
+        snap: &ShellSnapshot,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
         let snap_state = self.app_state.clone();
         let cancel_state = self.app_state.clone();
         let can_snapshot = snap.ready
@@ -1005,7 +1022,12 @@ impl ShellView {
                         )
                     })
                     .when(snap.debug_mode, |row| {
-                        row.child(div().text_xs().text_color(theme::primary_lighter()).child("DEBUG"))
+                        row.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme::primary_lighter())
+                                .child("DEBUG"),
+                        )
                     }),
             )
             .child(toolbar_divider())
@@ -1022,7 +1044,9 @@ impl ShellView {
                         .tooltip("Toggle net worth overlay")
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(handle) = this.overlay_window.take()
-                                && handle.update(cx, |_, window, _| window.remove_window()).is_ok()
+                                && handle
+                                    .update(cx, |_, window, _| window.remove_window())
+                                    .is_ok()
                             {
                                 return;
                             }
@@ -1044,7 +1068,9 @@ impl ShellView {
                         .when(in_group, |btn| btn.text_color(theme::primary_lighter()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.group_open = !this.group_open;
-                            if this.group_open && this.app_state.read(cx).ui.slices.settings.nav_drawer_open {
+                            if this.group_open
+                                && this.app_state.read(cx).ui.slices.settings.nav_drawer_open
+                            {
                                 this.app_state.read(cx).update_settings(SettingsPatch {
                                     nav_drawer_open: Some(false),
                                     ..SettingsPatch::default()
@@ -1078,72 +1104,83 @@ impl Render for ShellView {
                 .rounded_br(radii.bottom_right)
                 .bg(theme::background())
                 .child(top_bar)
-                .child(div().flex_1().min_h_0().child(login::render(&self.app_state, window, cx)))
-                .when_some(self.active_toast.clone(), |root, (_, kind, title, desc)| {
-                let (accent, icon) = match kind {
-                    NotificationKind::Info => (theme::primary_light(), IconName::Info),
-                    NotificationKind::Success => (theme::positive(), IconName::CircleCheck),
-                    NotificationKind::Warning => (cx.theme().warning, IconName::TriangleAlert),
-                    NotificationKind::Error => (theme::negative(), IconName::CircleAlert),
-                };
-                root.child(
-                    h_flex()
-                        .id("bottom-left-toast")
-                        .absolute()
-                        .bottom_4()
-                        .left_4()
-                        .w(px(340.))
-                        .p_3()
-                        .gap_3()
-                        .items_start()
-                        .rounded_sm()
-                        .bg(theme::modal_bg())
-                        .border_1()
-                        .border_color(theme::border_subtle())
-                        .border_l_4()
-                        .border_color(accent)
-                        .child(Icon::new(icon).size(px(16.)).text_color(accent))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_1()
-                                .child(div().text_xs().font_semibold().child(title))
-                                .when_some(desc, |col, text| {
-                                    col.child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(theme::text_secondary())
-                                            .child(text),
-                                    )
-                                }),
-                        )
-                        .child(
-                            Button::new("dismiss-toast")
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::X)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.active_toast = None;
-                                    cx.notify();
-                                })),
-                        ),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(login::render(&self.app_state, window, cx)),
                 )
-            })
-            .into_any_element();
+                .when_some(self.active_toast.clone(), |root, (_, kind, title, desc)| {
+                    let (accent, icon) = match kind {
+                        NotificationKind::Info => (theme::primary_light(), IconName::Info),
+                        NotificationKind::Success => (theme::positive(), IconName::CircleCheck),
+                        NotificationKind::Warning => (cx.theme().warning, IconName::TriangleAlert),
+                        NotificationKind::Error => (theme::negative(), IconName::CircleAlert),
+                    };
+                    root.child(
+                        h_flex()
+                            .id("bottom-left-toast")
+                            .absolute()
+                            .bottom_4()
+                            .left_4()
+                            .w(px(340.))
+                            .p_3()
+                            .gap_3()
+                            .items_start()
+                            .rounded_sm()
+                            .bg(theme::modal_bg())
+                            .border_1()
+                            .border_color(theme::border_subtle())
+                            .border_l_4()
+                            .border_color(accent)
+                            .child(Icon::new(icon).size(px(16.)).text_color(accent))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_1()
+                                    .child(div().text_xs().font_semibold().child(title))
+                                    .when_some(desc, |col, text| {
+                                        col.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(theme::text_secondary())
+                                                .child(text),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                Button::new("dismiss-toast")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::X)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.active_toast = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                })
+                .into_any_element();
         }
 
         let snap = self.snapshot(cx);
-        let sidebar = self.render_sidebar(snap.route, snap.nav_open).rounded_bl(radii.bottom_left);
+        let sidebar = self
+            .render_sidebar(snap.route, snap.nav_open)
+            .rounded_bl(radii.bottom_left);
         let viewport_w = f32::from(window.viewport_size().width);
         let toolbar = self.render_toolbar(&snap, viewport_w, cx);
         let route_view = match snap.route {
-            Route::NetWorth => {
-                div().flex_1().min_h_0().child(self.dashboard.clone()).into_any_element()
-            }
-            Route::Settings => {
-                div().flex_1().min_h_0().child(self.settings.clone()).into_any_element()
-            }
+            Route::NetWorth => div()
+                .flex_1()
+                .min_h_0()
+                .child(self.dashboard.clone())
+                .into_any_element(),
+            Route::Settings => div()
+                .flex_1()
+                .min_h_0()
+                .child(self.settings.clone())
+                .into_any_element(),
         };
         let main_col = v_flex()
             .flex_1()

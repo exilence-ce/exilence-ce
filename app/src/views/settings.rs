@@ -12,9 +12,7 @@ use gpui_kit::component::setting::{
     Settings,
 };
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
-use gpui_kit::component::{
-    Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, App, AppContext as _, AsyncApp, Context, Entity, InteractiveElement as _, IntoElement,
@@ -415,64 +413,72 @@ impl SettingsView {
         let mut appearance = SettingGroup::new()
             .item(group_header("Appearance", None))
             .item(
-            SettingItem::new(
-                "Theme",
-                SettingField::render({
-                    let theme_dir = theme_dir.clone();
-                    move |_, _, _| {
-                        let active = theme::current();
-                        let v1 = view_theme.clone();
-                        let v2 = view_theme.clone();
-                        let dir1 = theme_dir.clone();
-                        let dir2 = theme_dir.clone();
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child({
-                            let btn = Button::new("theme-dark")
-                                .small()
-                                .label("Exilence Dark")
-                                .on_click(move |_, window, cx| {
-                                    theme::apply(theme::AppTheme::ExilenceDark, Some(window), cx);
-                                    theme::save_current_prefs(&dir1);
-                                    v1.update(cx, |_, cx| cx.notify());
-                                });
-                            if active == theme::AppTheme::ExilenceDark {
-                                btn.primary()
-                            } else {
-                                btn.outline()
-                            }
-                        })
-                        .child({
-                            let btn = Button::new("theme-modern-dark")
-                                .small()
-                                .label("Modern Dark")
-                                .on_click(move |_, window, cx| {
-                                    theme::apply(theme::AppTheme::ModernDark, Some(window), cx);
-                                    theme::save_current_prefs(&dir2);
-                                    v2.update(cx, |_, cx| cx.notify());
-                                });
-                            if active == theme::AppTheme::ModernDark {
-                                btn.primary()
-                            } else {
-                                btn.outline()
-                            }
-                        })
-                    }
-                })
-                .on_reset(
-                    |_| theme::current() != theme::AppTheme::ExilenceDark,
-                    {
-                        let data_dir = self.app_state.read(cx).core.data_dir.clone();
-                        move |window, cx| {
-                            theme::apply(theme::AppTheme::ExilenceDark, Some(window), cx);
-                            theme::save_current_prefs(&data_dir);
+                SettingItem::new(
+                    "Theme",
+                    SettingField::render({
+                        let theme_dir = theme_dir.clone();
+                        move |_, _, _| {
+                            let active = theme::current();
+                            let v1 = view_theme.clone();
+                            let v2 = view_theme.clone();
+                            let dir1 = theme_dir.clone();
+                            let dir2 = theme_dir.clone();
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child({
+                                    let btn = Button::new("theme-dark")
+                                        .small()
+                                        .label("Exilence Dark")
+                                        .on_click(move |_, window, cx| {
+                                            theme::apply(
+                                                theme::AppTheme::ExilenceDark,
+                                                Some(window),
+                                                cx,
+                                            );
+                                            theme::save_current_prefs(&dir1);
+                                            v1.update(cx, |_, cx| cx.notify());
+                                        });
+                                    if active == theme::AppTheme::ExilenceDark {
+                                        btn.primary()
+                                    } else {
+                                        btn.outline()
+                                    }
+                                })
+                                .child({
+                                    let btn = Button::new("theme-modern-dark")
+                                        .small()
+                                        .label("Modern Dark")
+                                        .on_click(move |_, window, cx| {
+                                            theme::apply(
+                                                theme::AppTheme::ModernDark,
+                                                Some(window),
+                                                cx,
+                                            );
+                                            theme::save_current_prefs(&dir2);
+                                            v2.update(cx, |_, cx| cx.notify());
+                                        });
+                                    if active == theme::AppTheme::ModernDark {
+                                        btn.primary()
+                                    } else {
+                                        btn.outline()
+                                    }
+                                })
                         }
-                    },
-                ),
-            )
-            .description("Switch between classic Exilence Dark and translucent Modern Dark."),
-        );
+                    })
+                    .on_reset(
+                        |_| theme::current() != theme::AppTheme::ExilenceDark,
+                        {
+                            let data_dir = self.app_state.read(cx).core.data_dir.clone();
+                            move |window, cx| {
+                                theme::apply(theme::AppTheme::ExilenceDark, Some(window), cx);
+                                theme::save_current_prefs(&data_dir);
+                            }
+                        },
+                    ),
+                )
+                .description("Switch between classic Exilence Dark and translucent Modern Dark."),
+            );
 
         if theme::current() == theme::AppTheme::ModernDark {
             let view_accent = cx.entity();
@@ -489,45 +495,49 @@ impl SettingsView {
                                 let selected = swatch_accent == active_accent;
                                 let v = view_accent.clone();
                                 let dir = accent_dir.clone();
-                            row = row.child(
-                                div()
-                                    .id(("accent-swatch", swatch_accent as usize))
-                                    .w(px(24.))
-                                    .h(px(24.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded_full()
-                                    .border_2()
-                                    .border_color(if selected {
-                                        rgb(0xdedede)
-                                    } else {
-                                        rgba(0x00000000)
-                                    })
-                                    .cursor_pointer()
-                                    .hover(|s| s.border_color(rgba(0xffffff55)))
-                                    .tooltip(move |window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(
-                                            swatch_accent.name(),
-                                        )
-                                        .build(window, cx)
-                                    })
-                                    .on_click(move |_, window, cx| {
-                                        theme::set_accent(swatch_accent);
-                                        theme::apply(theme::AppTheme::ModernDark, Some(window), cx);
-                                        theme::save_current_prefs(&dir);
-                                        v.update(cx, |_, cx| cx.notify());
-                                    })
-                                    .child(
-                                        div()
-                                            .w(px(16.))
-                                            .h(px(16.))
-                                            .rounded_full()
-                                            .bg(swatch_accent.swatch()),
-                                    ),
-                            );
-                        }
-                        row
+                                row = row.child(
+                                    div()
+                                        .id(("accent-swatch", swatch_accent as usize))
+                                        .w(px(24.))
+                                        .h(px(24.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded_full()
+                                        .border_2()
+                                        .border_color(if selected {
+                                            rgb(0xdedede)
+                                        } else {
+                                            rgba(0x00000000)
+                                        })
+                                        .cursor_pointer()
+                                        .hover(|s| s.border_color(rgba(0xffffff55)))
+                                        .tooltip(move |window, cx| {
+                                            gpui_kit::component::tooltip::Tooltip::new(
+                                                swatch_accent.name(),
+                                            )
+                                            .build(window, cx)
+                                        })
+                                        .on_click(move |_, window, cx| {
+                                            theme::set_accent(swatch_accent);
+                                            theme::apply(
+                                                theme::AppTheme::ModernDark,
+                                                Some(window),
+                                                cx,
+                                            );
+                                            theme::save_current_prefs(&dir);
+                                            v.update(cx, |_, cx| cx.notify());
+                                        })
+                                        .child(
+                                            div()
+                                                .w(px(16.))
+                                                .h(px(16.))
+                                                .rounded_full()
+                                                .bg(swatch_accent.swatch()),
+                                        ),
+                                );
+                            }
+                            row
                         }
                     })
                     .on_reset(
@@ -617,121 +627,127 @@ impl SettingsView {
                 SettingGroup::new()
                     .item(group_header("Currency", None))
                     .item(
-                    SettingItem::new(
-                        "Display Currency",
-                        SettingField::render({
-                            let st = s_curr.clone();
-                            move |_, _, cx| {
-                                let (active_curr, divine_icon) = {
-                                    let guard = st.read(cx);
-                                    (
-                                        guard.ui.slices.settings.currency,
-                                        guard.ui.slices.prices.divine_icon.clone(),
-                                    )
-                                };
-                                let (active_label, active_icon) =
-                                    currency_meta(active_curr, divine_icon.as_deref());
-                                let pop_state = st.clone();
-                                Popover::new("settings-currency-pop")
-                                    .anchor(Anchor::TopRight)
-                                    .trigger(
-                                        Button::new("settings-currency-btn")
-                                            .outline()
-                                            .small()
-                                            .min_w(px(128.))
-                                            .dropdown_caret(true)
-                                            .child(
-                                                h_flex()
-                                                    .gap_2()
-                                                    .items_center()
-                                                    .child(
-                                                        img(active_icon)
-                                                            .size(px(16.))
-                                                            .object_fit(ObjectFit::Contain),
-                                                    )
-                                                    .child(active_label),
-                                            ),
-                                    )
-                                    .content(move |_, _, cx| {
-                                        let mut menu = v_flex().min_w(px(140.)).gap_1();
-                                        for curr in
-                                            [Currency::Chaos, Currency::Exalted, Currency::Divine]
-                                        {
-                                            let (label, icon_url) =
-                                                currency_meta(curr, divine_icon.as_deref());
-                                            let selected = curr == active_curr;
-                                            let click_state = pop_state.clone();
-                                            let pop = cx.entity();
-                                            menu = menu.child(
-                                                h_flex()
-                                                    .id(("settings-curr-opt", curr as usize))
-                                                    .gap_2()
-                                                    .px_2()
-                                                    .py_1p5()
-                                                    .rounded_sm()
-                                                    .items_center()
-                                                    .justify_between()
-                                                    .cursor_pointer()
-                                                    .text_sm()
-                                                    .when(selected, |row| {
-                                                        row.bg(theme::nav_active_bg())
-                                                    })
-                                                    .hover(|s| s.bg(theme::nav_active_bg()))
-                                                    .child(
-                                                        h_flex()
-                                                            .gap_2()
-                                                            .items_center()
-                                                            .child(
-                                                                img(icon_url)
-                                                                    .size(px(16.))
-                                                                    .object_fit(ObjectFit::Contain),
-                                                            )
-                                                            .child(label),
-                                                    )
-                                                    .when(selected, |row| {
-                                                        row.child(
-                                                            Icon::new(IconName::Check)
-                                                                .size(px(14.)),
-                                                        )
-                                                    })
-                                                    .on_click(move |_, window, cx| {
-                                                        update_settings_patch(
-                                                            &click_state,
-                                                            cx,
-                                                            SettingsPatch {
-                                                                currency: Some(curr),
-                                                                ..SettingsPatch::default()
-                                                            },
-                                                        );
-                                                        pop.update(cx, |s, cx| {
-                                                            s.dismiss(window, cx)
-                                                        });
-                                                    }),
-                                            );
-                                        }
-                                        menu
-                                    })
-                            }
-                        })
-                        .on_reset(
-                            {
+                        SettingItem::new(
+                            "Display Currency",
+                            SettingField::render({
                                 let st = s_curr.clone();
-                                move |cx| st.read(cx).ui.slices.settings.currency != Currency::Chaos
-                            },
-                            move |_, cx| {
-                                update_settings_patch(
-                                    &s_curr,
-                                    cx,
-                                    SettingsPatch {
-                                        currency: Some(Currency::Chaos),
-                                        ..SettingsPatch::default()
-                                    },
-                                );
-                            },
-                        ),
-                    )
-                    .description("Currency unit used for net worth, charts, and item totals."),
-                ),
+                                move |_, _, cx| {
+                                    let (active_curr, divine_icon) = {
+                                        let guard = st.read(cx);
+                                        (
+                                            guard.ui.slices.settings.currency,
+                                            guard.ui.slices.prices.divine_icon.clone(),
+                                        )
+                                    };
+                                    let (active_label, active_icon) =
+                                        currency_meta(active_curr, divine_icon.as_deref());
+                                    let pop_state = st.clone();
+                                    Popover::new("settings-currency-pop")
+                                        .anchor(Anchor::TopRight)
+                                        .trigger(
+                                            Button::new("settings-currency-btn")
+                                                .outline()
+                                                .small()
+                                                .min_w(px(128.))
+                                                .dropdown_caret(true)
+                                                .child(
+                                                    h_flex()
+                                                        .gap_2()
+                                                        .items_center()
+                                                        .child(
+                                                            img(active_icon)
+                                                                .size(px(16.))
+                                                                .object_fit(ObjectFit::Contain),
+                                                        )
+                                                        .child(active_label),
+                                                ),
+                                        )
+                                        .content(move |_, _, cx| {
+                                            let mut menu = v_flex().min_w(px(140.)).gap_1();
+                                            for curr in [
+                                                Currency::Chaos,
+                                                Currency::Exalted,
+                                                Currency::Divine,
+                                            ] {
+                                                let (label, icon_url) =
+                                                    currency_meta(curr, divine_icon.as_deref());
+                                                let selected = curr == active_curr;
+                                                let click_state = pop_state.clone();
+                                                let pop = cx.entity();
+                                                menu = menu.child(
+                                                    h_flex()
+                                                        .id(("settings-curr-opt", curr as usize))
+                                                        .gap_2()
+                                                        .px_2()
+                                                        .py_1p5()
+                                                        .rounded_sm()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .cursor_pointer()
+                                                        .text_sm()
+                                                        .when(selected, |row| {
+                                                            row.bg(theme::nav_active_bg())
+                                                        })
+                                                        .hover(|s| s.bg(theme::nav_active_bg()))
+                                                        .child(
+                                                            h_flex()
+                                                                .gap_2()
+                                                                .items_center()
+                                                                .child(
+                                                                    img(icon_url)
+                                                                        .size(px(16.))
+                                                                        .object_fit(
+                                                                            ObjectFit::Contain,
+                                                                        ),
+                                                                )
+                                                                .child(label),
+                                                        )
+                                                        .when(selected, |row| {
+                                                            row.child(
+                                                                Icon::new(IconName::Check)
+                                                                    .size(px(14.)),
+                                                            )
+                                                        })
+                                                        .on_click(move |_, window, cx| {
+                                                            update_settings_patch(
+                                                                &click_state,
+                                                                cx,
+                                                                SettingsPatch {
+                                                                    currency: Some(curr),
+                                                                    ..SettingsPatch::default()
+                                                                },
+                                                            );
+                                                            pop.update(cx, |s, cx| {
+                                                                s.dismiss(window, cx)
+                                                            });
+                                                        }),
+                                                );
+                                            }
+                                            menu
+                                        })
+                                }
+                            })
+                            .on_reset(
+                                {
+                                    let st = s_curr.clone();
+                                    move |cx| {
+                                        st.read(cx).ui.slices.settings.currency != Currency::Chaos
+                                    }
+                                },
+                                move |_, cx| {
+                                    update_settings_patch(
+                                        &s_curr,
+                                        cx,
+                                        SettingsPatch {
+                                            currency: Some(Currency::Chaos),
+                                            ..SettingsPatch::default()
+                                        },
+                                    );
+                                },
+                            ),
+                        )
+                        .description("Currency unit used for net worth, charts, and item totals."),
+                    ),
             )
             .group(appearance)
     }
@@ -744,14 +760,18 @@ impl SettingsView {
             .resettable(false)
             .description("Browse poe.ninja prices and configure custom item overrides.")
             .group(
-                SettingGroup::new()
-                    .variant(GroupBoxVariant::Normal)
-                    .item(
-                        SettingItem::render(move |_, _, _| {
-                            div().w_full().h(px(height)).child(prices_view.clone())
-                        })
-                        .keywords(["prices", "poe.ninja", "custom", "override", "league"]),
-                    ),
+                SettingGroup::new().variant(GroupBoxVariant::Normal).item(
+                    SettingItem::render(move |_, _, _| {
+                        div().w_full().h(px(height)).child(prices_view.clone())
+                    })
+                    .keywords([
+                        "prices",
+                        "poe.ninja",
+                        "custom",
+                        "override",
+                        "league",
+                    ]),
+                ),
             )
     }
 
@@ -840,27 +860,27 @@ impl SettingsView {
                 SettingGroup::new()
                     .item(group_header("Data & Migration", None))
                     .item(
-                    SettingItem::new(
-                        "Import from Exilence CE",
-                        SettingField::render(move |_, _, _| {
-                            let st = legacy_state.clone();
-                            Button::new("scan-legacy")
-                                .outline()
-                                .small()
-                                .label("Scan & Import")
-                                .on_click(move |_, _, cx| {
-                                    let core = Arc::clone(&st.read(cx).core);
-                                    core.spawn({
-                                        let core = Arc::clone(&core);
-                                        async move {
-                                            let _ = legacy_import::scan_command(&core).await;
-                                        }
-                                    });
-                                })
-                        }),
-                    )
-                    .description("Scan for and import profiles from legacy Exilence CE."),
-                ),
+                        SettingItem::new(
+                            "Import from Exilence CE",
+                            SettingField::render(move |_, _, _| {
+                                let st = legacy_state.clone();
+                                Button::new("scan-legacy")
+                                    .outline()
+                                    .small()
+                                    .label("Scan & Import")
+                                    .on_click(move |_, _, cx| {
+                                        let core = Arc::clone(&st.read(cx).core);
+                                        core.spawn({
+                                            let core = Arc::clone(&core);
+                                            async move {
+                                                let _ = legacy_import::scan_command(&core).await;
+                                            }
+                                        });
+                                    })
+                            }),
+                        )
+                        .description("Scan for and import profiles from legacy Exilence CE."),
+                    ),
             )
             .group(
                 SettingGroup::new()

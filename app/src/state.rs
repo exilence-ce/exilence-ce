@@ -206,7 +206,10 @@ mod tests {
         }));
 
         assert_eq!(ui.slices.session.login, LoginState::SignedIn);
-        assert_eq!(ui.slices.session.account_name.as_deref(), Some("Exile#1234"));
+        assert_eq!(
+            ui.slices.session.account_name.as_deref(),
+            Some("Exile#1234")
+        );
         assert_eq!(ui.pending_toasts.len(), 1);
     }
 }

@@ -583,8 +583,10 @@ fn f7_overdue_deadlines_fire_once_after_a_clock_jump() {
         Some(START + 60_000)
     );
     let core = harness.core();
-    core.scheduler.set(Deadline::GggSessionRetry, START + 45_000);
-    core.scheduler.set(Deadline::BackendSessionRetry, START + 5_000);
+    core.scheduler
+        .set(Deadline::GggSessionRetry, START + 45_000);
+    core.scheduler
+        .set(Deadline::BackendSessionRetry, START + 5_000);
     assert_eq!(harness.tick(), []);
 
     // The machine slept for an hour.

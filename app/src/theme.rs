@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{
-    App, Background, Hsla, Window, WindowBackgroundAppearance, linear_color_stop,
-    linear_gradient, px, rgb, rgba,
+    App, Background, Hsla, Window, WindowBackgroundAppearance, linear_color_stop, linear_gradient,
+    px, rgb, rgba,
 };
 use serde::{Deserialize, Serialize};
 
@@ -21,8 +21,11 @@ pub enum AppTheme {
 }
 
 /// Platforms whose compositor blurs behind translucent windows (Windows Acrylic / macOS Vibrancy / Wayland blur).
-pub const GLASS_PLATFORM: bool =
-    cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux"));
+pub const GLASS_PLATFORM: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux"
+));
 /// Default Modern Dark glass opacity percentage (`10..=100`).
 pub const DEFAULT_GLASS_OPACITY_PCT: u8 = 40;
 

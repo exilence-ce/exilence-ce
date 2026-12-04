@@ -460,10 +460,7 @@ fn fire_upload_retry(harness: &Harness) {
 #[track_caller]
 fn run_upload_retry(harness: &Harness) {
     upload_retry_due(harness);
-    harness
-        .core()
-        .scheduler
-        .clear(Deadline::GroupUploadRetry);
+    harness.core().scheduler.clear(Deadline::GroupUploadRetry);
     block_on(group_upload_queue::drain(&harness.core()));
 }
 

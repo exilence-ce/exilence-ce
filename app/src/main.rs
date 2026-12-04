@@ -93,9 +93,7 @@ fn main() {
         return;
     }
 
-    if !DISTRO_PACKAGE
-        && let Err(error) = deep_link::register_scheme()
-    {
+    if !DISTRO_PACKAGE && let Err(error) = deep_link::register_scheme() {
         log::warn!(
             "cannot register the {} scheme: {error}",
             auth::DEEP_LINK_SCHEME
@@ -149,68 +147,66 @@ fn main() {
     }
 
     app.run(move |cx| {
-            gpui_kit::init(cx);
-            theme::init_from_prefs(&ui_data_dir, cx);
+        gpui_kit::init(cx);
+        theme::init_from_prefs(&ui_data_dir, cx);
 
-            let tray_icon = match tray::create(host_tx) {
-                Ok(icon) => Some(icon),
-                Err(error) => {
-                    log::warn!("cannot create tray icon: {error}");
-                    None
-                }
-            };
-            let has_tray = tray_icon.is_some();
-            cx.set_global(TrayHolder(tray_icon));
-
-            let app_state = cx.new(|_| AppState::new(Arc::clone(&ui_core)));
-            state::start_bridge(app_state.clone(), cx);
-
-            let main_window: Rc<RefCell<Option<AnyWindowHandle>>> = Rc::new(RefCell::new(None));
-            match open_main_window(app_state.clone(), &ui_data_dir, has_tray, cx) {
-                Ok(handle) => *main_window.borrow_mut() = Some(handle),
-                Err(error) => {
-                    log::error!("failed to open window: {error}");
-                    cx.quit();
-                    return;
-                }
+        let tray_icon = match tray::create(host_tx) {
+            Ok(icon) => Some(icon),
+            Err(error) => {
+                log::warn!("cannot create tray icon: {error}");
+                None
             }
+        };
+        let has_tray = tray_icon.is_some();
+        cx.set_global(TrayHolder(tray_icon));
 
-            let host_window = Rc::clone(&main_window);
-            let host_state = app_state;
-            let host_dir = ui_data_dir;
-            cx.spawn(async move |cx: &mut AsyncApp| {
-                while let Some(cmd) = host_rx.recv().await {
-                    match cmd {
-                        HostCommand::ShowMainWindow => {
-                            cx.update(|cx| {
-                                let existing = *host_window.borrow();
-                                let activated = existing.is_some_and(|handle| {
-                                    handle.update(cx, |_, window, _| window.activate_window()).is_ok()
-                                });
-                                if !activated {
-                                    match open_main_window(
-                                        host_state.clone(),
-                                        &host_dir,
-                                        has_tray,
-                                        cx,
-                                    ) {
-                                        Ok(handle) => *host_window.borrow_mut() = Some(handle),
-                                        Err(error) => {
-                                            log::warn!("cannot reopen main window: {error}");
-                                        }
+        let app_state = cx.new(|_| AppState::new(Arc::clone(&ui_core)));
+        state::start_bridge(app_state.clone(), cx);
+
+        let main_window: Rc<RefCell<Option<AnyWindowHandle>>> = Rc::new(RefCell::new(None));
+        match open_main_window(app_state.clone(), &ui_data_dir, has_tray, cx) {
+            Ok(handle) => *main_window.borrow_mut() = Some(handle),
+            Err(error) => {
+                log::error!("failed to open window: {error}");
+                cx.quit();
+                return;
+            }
+        }
+
+        let host_window = Rc::clone(&main_window);
+        let host_state = app_state;
+        let host_dir = ui_data_dir;
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            while let Some(cmd) = host_rx.recv().await {
+                match cmd {
+                    HostCommand::ShowMainWindow => {
+                        cx.update(|cx| {
+                            let existing = *host_window.borrow();
+                            let activated = existing.is_some_and(|handle| {
+                                handle
+                                    .update(cx, |_, window, _| window.activate_window())
+                                    .is_ok()
+                            });
+                            if !activated {
+                                match open_main_window(host_state.clone(), &host_dir, has_tray, cx)
+                                {
+                                    Ok(handle) => *host_window.borrow_mut() = Some(handle),
+                                    Err(error) => {
+                                        log::warn!("cannot reopen main window: {error}");
                                     }
                                 }
-                            });
-                        }
-                        HostCommand::Quit => {
-                            cx.update(|cx| cx.quit());
-                            break;
-                        }
+                            }
+                        });
+                    }
+                    HostCommand::Quit => {
+                        cx.update(|cx| cx.quit());
+                        break;
                     }
                 }
-            })
-            .detach();
-        });
+            }
+        })
+        .detach();
+    });
 
     runtime.block_on(diagnostics::mark_clean_exit(&core.pool));
 }

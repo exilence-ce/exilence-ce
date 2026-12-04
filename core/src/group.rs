@@ -341,11 +341,7 @@ pub enum Entry {
 /// password shows on its field; a wrong password is told nowhere else, any
 /// other failure (a refused name too) is a notification with a toast, an
 /// expired session goes to login.
-pub async fn enter(
-    core: &Arc<AppCore>,
-    entry: Entry,
-    form: GroupForm,
-) -> Result<(), IpcError> {
+pub async fn enter(core: &Arc<AppCore>, entry: Entry, form: GroupForm) -> Result<(), IpcError> {
     let done = async {
         let _held = slot::try_hold(core)?;
         let _change = Change::begin(core);
@@ -584,7 +580,8 @@ async fn open(core: &Arc<AppCore>, token: &str) -> Result<(), IpcError> {
         async move { read(&core, stream, &token, events).await }
     });
     let mut reader = Some(reader);
-    core.groups.change(stream, |joined| joined.reader = reader.take());
+    core.groups
+        .change(stream, |joined| joined.reader = reader.take());
     // Closed meanwhile.
     if let Some(reader) = reader {
         reader.abort();
@@ -596,12 +593,7 @@ async fn open(core: &Arc<AppCore>, token: &str) -> Result<(), IpcError> {
 /// Applies the stream's events in order until it ends. Every event keeps
 /// it alive; `Superseded` takes the client offline until restarted; an end
 /// or error otherwise means the connection is lost (D22, D25).
-async fn read(
-    core: &Arc<AppCore>,
-    stream: u64,
-    token: &str,
-    mut events: Streaming<GroupEvent>,
-) {
+async fn read(core: &Arc<AppCore>, stream: u64, token: &str, mut events: Streaming<GroupEvent>) {
     let why = loop {
         match events.message().await {
             Ok(Some(GroupEvent {
@@ -747,13 +739,7 @@ async fn apply(core: &Arc<AppCore>, stream: u64, token: &str, event: Event) {
 
 /// Applies a `GroupSync`. The first one of a join selects every member;
 /// a later one keeps the selection, new members unselected (F13).
-async fn apply_sync(
-    core: &Arc<AppCore>,
-    stream: u64,
-    token: &str,
-    sync: GroupSync,
-    first: bool,
-) {
+async fn apply_sync(core: &Arc<AppCore>, stream: u64, token: &str, sync: GroupSync, first: bool) {
     let me: Option<String> = match sqlx::query_scalar("SELECT account_id FROM login")
         .fetch_optional(&core.pool)
         .await
