@@ -9,6 +9,7 @@ use exilence_core::{auth, diagnostics, github, links, profiles, snapshot};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar, h_flex,
     v_flex, window_corner_radii,
@@ -964,13 +965,44 @@ impl ShellView {
                         })
                     })
                     .when_some(snap.progress_label.clone(), |row, text| {
-                        row.child(div().text_xs().text_color(theme::text_secondary()).child(text))
+                        row.child(
+                            h_flex()
+                                .gap_1p5()
+                                .items_center()
+                                .min_w_0()
+                                .child(Spinner::new().xsmall().color(theme::primary_lighter()))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_medium()
+                                        .text_color(cx.theme().foreground)
+                                        .child(text),
+                                ),
+                        )
                     })
                     .when(snap.rate_limited, |row| {
-                        row.child(div().text_xs().text_color(cx.theme().warning).child("Rate limited"))
+                        row.child(
+                            h_flex()
+                                .gap_1()
+                                .items_center()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(cx.theme().warning)
+                                .child(Icon::new(IconName::TriangleAlert).size(px(13.)))
+                                .child("Rate limited"),
+                        )
                     })
                     .when(snap.offline, |row| {
-                        row.child(div().text_xs().text_color(cx.theme().warning).child("Offline"))
+                        row.child(
+                            h_flex()
+                                .gap_1()
+                                .items_center()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(cx.theme().warning)
+                                .child(Icon::new(IconName::TriangleAlert).size(px(13.)))
+                                .child("Offline"),
+                        )
                     })
                     .when(snap.debug_mode, |row| {
                         row.child(div().text_xs().text_color(theme::primary_lighter()).child("DEBUG"))
