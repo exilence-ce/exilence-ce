@@ -1,9 +1,9 @@
 name: Release
 
-# ADR 0003. A `v*` tag checks the update signing key, runs the tests on
-# Windows and macOS (os-tests.yml), then builds the Windows installer, the
-# universal macOS `.dmg`, and the Linux AppImage, `.deb`, `.rpm` and the
-# distro packages' tarball into a draft release. Publishing a release rewrites
+# ADR 0003. A `v*` tag checks the update signing key and creates the draft
+# release, then each OS tests, builds, signs, and uploads its installers
+# independently as soon as it finishes: Windows installer, universal macOS `.dmg`
+# + `.app.tar.gz`, and Linux AppImage, `.deb`, `.rpm` and distro tarball.
 # `latest.json` and `beta.json` on the fixed prerelease `updater`; publishing a
 # stable one also updates the AUR packages (packaging/aur/). The repository is
 # always `github.repository` (`GH_REPO` for `gh`), never a literal name.
@@ -91,18 +91,9 @@ jobs:
             exit 1
           fi
 
-  # A dry run has no `check` (no tag): `!failure()` lets the skipped job pass.
-  test:
-    name: Test
-    needs: check
-    if: ${{ !failure() && !cancelled() && (github.event_name == 'push' || inputs.dry_run && inputs.os != 'ubuntu-24.04') }}
-    uses: ./.github/workflows/os-tests.yml
-    with:
-      os: ${{ inputs.dry_run && inputs.os != 'all' && inputs.os || 'both' }}
-
   draft:
     name: Create the draft release
-    needs: [check, signing-check, test]
+    needs: [check, signing-check]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     steps:
@@ -130,7 +121,7 @@ jobs:
 
   build:
     name: Build (${{ matrix.os }})
-    needs: [check, signing-check, test, draft]
+    needs: [check, signing-check, draft]
     if: ${{ !failure() && !cancelled() && (github.event_name == 'push' || inputs.dry_run) }}
     # Holds the update key's secrets, restricted to `v*` tags. A dry run (any
     # branch) uses the secretless, unrestricted `dry-run` environment: an
@@ -163,6 +154,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.os }}
+      - name: Test
+        if: runner.os != 'Linux'
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Build and package
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ !inputs.dry_run && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
