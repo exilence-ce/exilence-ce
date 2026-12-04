@@ -23,7 +23,7 @@ use gpui_kit::{
 };
 use ipc::command::{IssueTemplate, SettingsPatch};
 use ipc::links as allowed_links;
-use ipc::slices::{LoginState, NotificationKind};
+use ipc::slices::{LoginState, NotificationKind, UpdateState};
 
 use crate::state::{AppState, Route};
 use crate::theme;
@@ -380,6 +380,51 @@ impl ShellView {
                         h_flex()
                             .gap_2()
                             .items_center()
+                            .map(|row| {
+                                let update_state =
+                                    self.app_state.read(cx).ui.slices.update.state.clone();
+                                match update_state {
+                                    UpdateState::Downloading { version, percent } => row.child(
+                                        h_flex()
+                                            .gap_1p5()
+                                            .items_center()
+                                            .px_2()
+                                            .h(px(23.))
+                                            .rounded_sm()
+                                            .bg(rgba(0xffffff12))
+                                            .child(
+                                                Spinner::new()
+                                                    .xsmall()
+                                                    .color(theme::primary_lighter()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(format!(
+                                                        "Downloading v{version} ({percent}%)"
+                                                    )),
+                                            ),
+                                    ),
+                                    UpdateState::Ready { version } => {
+                                        let state_install = self.app_state.clone();
+                                        row.child(
+                                            Button::new("update-ready-btn")
+                                                .primary()
+                                                .xsmall()
+                                                .h(px(23.))
+                                                .px_2()
+                                                .rounded_sm()
+                                                .icon(IconName::ArrowUp)
+                                                .label(format!("Update to v{version}"))
+                                                .on_click(move |_, _, cx| {
+                                                    state_install.read(cx).install_update();
+                                                }),
+                                        )
+                                    }
+                                    _ => row,
+                                }
+                            })
                             .child(
                                 Button::new("kofi-top")
                                     .ghost()

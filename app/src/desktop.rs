@@ -9,6 +9,7 @@ use tokio::sync::mpsc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostCommand {
     ShowMainWindow,
+    CheckForUpdates,
     Quit,
 }
 
@@ -52,5 +53,9 @@ impl Desktop for GpuiDesktop {
 
     fn show_main_window(&self) {
         let _ = self.host_tx.send(HostCommand::ShowMainWindow);
+    }
+
+    fn check_for_updates(&self) {
+        let _ = self.host_tx.send(HostCommand::CheckForUpdates);
     }
 }

@@ -20,7 +20,7 @@ use gpui_kit::{
     Styled as _, StyledImage as _, Subscription, WeakEntity, Window, div, img, px, rgb, rgba,
 };
 use ipc::command::{IssueTemplate, SettingsPatch};
-use ipc::slices::{Currency, ExitAction};
+use ipc::slices::{Currency, ExitAction, ReleaseChannel};
 
 use crate::smooth_scroll;
 use crate::state::AppState;
@@ -176,13 +176,14 @@ impl SettingsView {
         let s_auto = self.app_state.clone();
         let s_min = self.app_state.clone();
         let s_exit = self.app_state.clone();
+        let s_channel = self.app_state.clone();
+        let channel_choice = self.app_state.read(cx).ui.slices.update.channel_choice;
         let s_low_conf = self.app_state.clone();
         let s_price_thresh = self.app_state.clone();
         let s_exempt = self.app_state.clone();
         let s_total_thresh = self.app_state.clone();
-        let _ = cx;
 
-        SettingPage::new("General")
+        let mut page = SettingPage::new("General")
             .icon(IconName::Settings)
             .description("Configure automatic snapshots, window behavior, and pricing thresholds.")
             .group(
@@ -249,9 +250,7 @@ impl SettingsView {
                     ),
             )
             .group(
-                SettingGroup::new()
-                    .item(group_header("Window", None))
-                    .item(
+                SettingGroup::new().item(group_header("Window", None)).item(
                     SettingItem::new(
                         "Close Button Behavior",
                         SettingField::dropdown(
@@ -283,7 +282,50 @@ impl SettingsView {
                         "Choose whether closing the window hides to the system tray or exits.",
                     ),
                 ),
-            )
+            );
+        if channel_choice {
+            page = page.group(
+                SettingGroup::new()
+                    .item(group_header("Updates", None))
+                    .item(
+                    SettingItem::new(
+                        "Release Channel",
+                        SettingField::dropdown(
+                            vec![
+                                ("latest".into(), "Latest Stable".into()),
+                                ("beta".into(), "Beta".into()),
+                            ],
+                            {
+                                let st = s_channel.clone();
+                                move |cx| match st.read(cx).ui.slices.settings.release_channel {
+                                    ReleaseChannel::Latest => "latest".into(),
+                                    ReleaseChannel::Beta => "beta".into(),
+                                }
+                            },
+                            move |val: SharedString, cx| {
+                                let release_channel = match val.as_ref() {
+                                    "beta" => ReleaseChannel::Beta,
+                                    _ => ReleaseChannel::Latest,
+                                };
+                                update_settings_patch(
+                                    &s_channel,
+                                    cx,
+                                    SettingsPatch {
+                                        release_channel: Some(release_channel),
+                                        ..SettingsPatch::default()
+                                    },
+                                );
+                            },
+                        )
+                        .default_value(SharedString::from("latest")),
+                    )
+                    .description(
+                        "Choose stable releases or early beta builds. Takes effect after restart.",
+                    ),
+                ),
+            );
+        }
+        page
             .group(
                 SettingGroup::new()
                     .item(group_header(

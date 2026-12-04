@@ -3,14 +3,17 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use exilence_core::{AppCore, auto_snapshot, charts, diagnostics, settings};
+use exilence_core::{AppCore, auto_snapshot, charts, diagnostics, settings, state};
 use gpui_kit::{App, AsyncApp, Entity};
 use ipc::command::SettingsPatch;
 use ipc::currency::{self, NumberFormat};
-use ipc::slices::{Notifications, Platform, Settings, Toast};
-use ipc::{Event, Locale, SliceName, Slices};
+use ipc::slices::{NotificationKind, Notifications, Platform, Settings, Toast};
+use ipc::{Event, Locale, MessageKey, SliceName, Slices};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
+
+use crate::desktop::HostCommand;
+use crate::updater::Updater;
 
 /// Primary page route matching `ui/src/main.rs` (`Net worth` and `Settings`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,6 +77,8 @@ impl UiSlices {
 /// Shared GPUI entity holding `Arc<AppCore>` and mirrored UI slices.
 pub struct AppState {
     pub core: Arc<AppCore>,
+    pub updater: Arc<Updater>,
+    pub host_tx: mpsc::UnboundedSender<HostCommand>,
     pub ui: UiSlices,
     pub locale: Locale,
     pub route: Route,
@@ -82,11 +87,17 @@ pub struct AppState {
 
 impl AppState {
     /// Creates `AppState` seeded synchronously from `core.store`.
-    pub fn new(core: Arc<AppCore>) -> Self {
+    pub fn new(
+        core: Arc<AppCore>,
+        updater: Arc<Updater>,
+        host_tx: mpsc::UnboundedSender<HostCommand>,
+    ) -> Self {
         let ui = UiSlices::from_events(core.store.get(SliceName::ALL));
         let selected_platform = ui.slices.settings.platform;
         Self {
             core,
+            updater,
+            host_tx,
             ui,
             locale: Locale::english(),
             route: Route::NetWorth,
@@ -138,6 +149,24 @@ impl AppState {
     /// Marks all notifications as read.
     pub fn mark_notifications_read(&self) {
         self.core.store.update::<Notifications>(|n| n.unread = 0);
+    }
+
+    /// Installs a downloaded update and restarts into it.
+    pub fn install_update(&self) {
+        let core = Arc::clone(&self.core);
+        let updater = Arc::clone(&self.updater);
+        let host_tx = self.host_tx.clone();
+        self.core.spawn(async move {
+            if let Err(error) = updater.install(&core, &host_tx).await {
+                log::error!("installing update failed: {error}");
+                state::push(
+                    &core,
+                    NotificationKind::Error,
+                    MessageKey::TitleBarUpdateReady.into(),
+                    None,
+                );
+            }
+        });
     }
 }
 

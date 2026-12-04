@@ -9,6 +9,7 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 use crate::desktop::HostCommand;
 
 const SHOW_ID: &str = "show";
+const CHECK_UPDATES_ID: &str = "check_updates";
 const DONATE_ID: &str = "donate";
 const DISCORD_HELP_ID: &str = "discord_help";
 const QUIT_ID: &str = "quit";
@@ -66,6 +67,12 @@ pub fn create(host_tx: mpsc::UnboundedSender<HostCommand>) -> Result<TrayIcon, S
 
     let locale = Locale::english();
     let show = MenuItem::with_id(SHOW_ID, locale.key(MessageKey::TrayShow), true, None);
+    let check_updates = MenuItem::with_id(
+        CHECK_UPDATES_ID,
+        locale.key(MessageKey::TrayCheckForUpdates),
+        true,
+        None,
+    );
     let donate = MenuItem::with_id(DONATE_ID, locale.key(MessageKey::TrayDonate), true, None);
     let discord = MenuItem::with_id(
         DISCORD_HELP_ID,
@@ -77,13 +84,28 @@ pub fn create(host_tx: mpsc::UnboundedSender<HostCommand>) -> Result<TrayIcon, S
     let sep1 = PredefinedMenuItem::separator();
     let sep2 = PredefinedMenuItem::separator();
 
-    let menu = Menu::with_items(&[&show, &sep1, &donate, &discord, &sep2, &quit])
-        .map_err(|error| format!("cannot build tray menu: {error}"))?;
+    let menu = if crate::updater::ENABLED {
+        Menu::with_items(&[
+            &show,
+            &check_updates,
+            &sep1,
+            &donate,
+            &discord,
+            &sep2,
+            &quit,
+        ])
+    } else {
+        Menu::with_items(&[&show, &sep1, &donate, &discord, &sep2, &quit])
+    }
+    .map_err(|error| format!("cannot build tray menu: {error}"))?;
 
     let menu_tx = host_tx.clone();
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| match event.id().0.as_str() {
         SHOW_ID => {
             let _ = menu_tx.send(HostCommand::ShowMainWindow);
+        }
+        CHECK_UPDATES_ID => {
+            let _ = menu_tx.send(HostCommand::CheckForUpdates);
         }
         DONATE_ID => {
             if let Err(error) = links::open(allowed_links::KOFI) {

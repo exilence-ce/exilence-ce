@@ -10,6 +10,7 @@ mod smooth_scroll;
 mod state;
 mod theme;
 mod tray;
+mod updater;
 mod views;
 mod window_state;
 
@@ -119,11 +120,13 @@ fn main() {
             return;
         }
     };
+    let updater = Arc::new(updater::Updater::default());
 
     if let Err(error) = deep_link::start_listener(&data_dir, Arc::clone(&core)) {
         log::warn!("cannot start single-instance listener: {error}");
     }
     scheduler::start(&core);
+    updater.check_now(&core);
 
     if core.store.read(|s: &Session| s.login) == LoginState::SignedIn {
         core.spawn({
@@ -137,6 +140,8 @@ fn main() {
 
     let ui_core = Arc::clone(&core);
     let ui_data_dir = data_dir.clone();
+    let ui_updater = Arc::clone(&updater);
+    let ui_host_tx = host_tx.clone();
 
     let mut app = gpui_kit::application()
         .with_quit_mode(QuitMode::Explicit)
@@ -160,7 +165,13 @@ fn main() {
         let has_tray = tray_icon.is_some();
         cx.set_global(TrayHolder(tray_icon));
 
-        let app_state = cx.new(|_| AppState::new(Arc::clone(&ui_core)));
+        let app_state = cx.new(|_| {
+            AppState::new(
+                Arc::clone(&ui_core),
+                Arc::clone(&ui_updater),
+                ui_host_tx.clone(),
+            )
+        });
         state::start_bridge(app_state.clone(), cx);
 
         let main_window: Rc<RefCell<Option<AnyWindowHandle>>> = Rc::new(RefCell::new(None));
@@ -198,6 +209,9 @@ fn main() {
                             }
                         });
                     }
+                    HostCommand::CheckForUpdates => {
+                        ui_updater.check_now(&ui_core);
+                    }
                     HostCommand::Quit => {
                         cx.update(|cx| cx.quit());
                         break;
@@ -234,7 +248,7 @@ async fn open_core(
         data_dir.to_path_buf(),
         log_dir.to_path_buf(),
         runtime_info,
-        false,
+        updater::channel_choice(),
     )
     .await
 }
