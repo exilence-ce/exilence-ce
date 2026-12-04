@@ -178,6 +178,65 @@ const COL_LABELS: [(usize, &str); 13] = [
 
 const DEFAULT_HIDDEN_COLS: [usize; 4] = [3, 4, 6, 7];
 
+fn col_spec(idx: usize) -> (f32, f32) {
+    match idx {
+        0 => (80.0, 56.0),
+        1 => (220.0, 140.0),
+        2 => (140.0, 90.0),
+        3 => (80.0, 64.0),
+        4 => (88.0, 72.0),
+        5 => (96.0, 72.0),
+        6 => (70.0, 56.0),
+        7 => (70.0, 56.0),
+        8 => (110.0, 80.0),
+        9 => (260.0, 180.0),
+        10 => (135.0, 96.0),
+        11 => (145.0, 104.0),
+        12 => (145.0, 104.0),
+        _ => (100.0, 64.0),
+    }
+}
+
+fn compute_column_widths(visible_cols: &[usize], table_width: f32) -> Vec<(usize, f32)> {
+    if visible_cols.is_empty() {
+        return Vec::new();
+    }
+    let specs: Vec<(usize, f32, f32)> = visible_cols
+        .iter()
+        .map(|&idx| {
+            let (base, min) = col_spec(idx);
+            (idx, base, min)
+        })
+        .collect();
+    let total_base: f32 = specs.iter().map(|(_, b, _)| *b).sum();
+    let total_min: f32 = specs.iter().map(|(_, _, m)| *m).sum();
+    let target = table_width.max(total_min);
+
+    let mut widths: Vec<(usize, f32)> = if total_base <= 0.0 {
+        specs.iter().map(|(idx, _, m)| (*idx, *m)).collect()
+    } else if target >= total_base {
+        let scale = target / total_base;
+        specs
+            .iter()
+            .map(|(idx, b, m)| (*idx, (b * scale).round().max(*m)))
+            .collect()
+    } else {
+        let shrink_room = (total_base - total_min).max(1.0);
+        let ratio = ((target - total_min) / shrink_room).clamp(0.0, 1.0);
+        specs
+            .iter()
+            .map(|(idx, b, m)| (*idx, (m + (b - m) * ratio).round().max(*m)))
+            .collect()
+    };
+
+    let sum: f32 = widths.iter().map(|(_, w)| *w).sum();
+    if let Some(last) = widths.last_mut() {
+        let last_min = col_spec(last.0).1;
+        last.1 = (last.1 + (target - sum)).max(last_min);
+    }
+    widths
+}
+
 /// Virtualized table delegate driving `gpui-kit`'s `DataTable`.
 pub struct ItemTableDelegate {
     rows: Vec<ItemRow>,
@@ -189,12 +248,15 @@ pub struct ItemTableDelegate {
     sort_desc: bool,
     visible_cols: Vec<usize>,
     columns: Vec<Column>,
+    table_width: f32,
 }
 
 impl Default for ItemTableDelegate {
     fn default() -> Self {
         let visible_cols = vec![0, 1, 2, 5, 8, 9, 10, 11, 12];
-        let columns = Self::build_columns(SortCol::Total, true, &visible_cols, Currency::Chaos);
+        let table_width = 1200.0;
+        let columns =
+            Self::build_columns(SortCol::Total, true, &visible_cols, Currency::Chaos, table_width);
         Self {
             rows: Vec::new(),
             tabs: Vec::new(),
@@ -205,6 +267,7 @@ impl Default for ItemTableDelegate {
             sort_desc: true,
             visible_cols,
             columns,
+            table_width,
         }
     }
 }
@@ -215,6 +278,7 @@ impl ItemTableDelegate {
         sort_desc: bool,
         visible_cols: &[usize],
         curr: Currency,
+        table_width: f32,
     ) -> Vec<Column> {
         let sort_for = |target: SortCol| {
             if sort_col == target {
@@ -232,65 +296,69 @@ impl ItemTableDelegate {
             Currency::Exalted => "ex",
             Currency::Divine => "div",
         };
-        visible_cols
-            .iter()
-            .filter_map(|&idx| match idx {
-                0 => Some(Column::new("icon", "Icon").width(px(110.))),
-                1 => Some(Column::new("name", "Name").width(px(220.)).sort(sort_for(SortCol::Name))),
-                2 => Some(Column::new("tabs", "Tabs").width(px(160.)).sort(sort_for(SortCol::Tabs))),
+        compute_column_widths(visible_cols, table_width)
+            .into_iter()
+            .filter_map(|(idx, width)| match idx {
+                0 => Some(Column::new("icon", "Icon").width(px(width))),
+                1 => Some(Column::new("name", "Name").width(px(width)).sort(sort_for(SortCol::Name))),
+                2 => Some(Column::new("tabs", "Tabs").width(px(width)).sort(sort_for(SortCol::Tabs))),
                 3 => Some(
                     Column::new("ilvl", "Ilvl/Tier")
-                        .width(px(80.))
+                        .width(px(width))
                         .text_right()
                         .sort(sort_for(SortCol::IlvlTier)),
                 ),
                 4 => Some(
                     Column::new("corrupted", "Corrupted")
-                        .width(px(90.))
+                        .width(px(width))
                         .sort(sort_for(SortCol::Corrupted)),
                 ),
                 5 => Some(
                     Column::new("links", "Links")
-                        .width(px(100.))
+                        .width(px(width))
                         .sort(sort_for(SortCol::Links)),
                 ),
                 6 => Some(
                     Column::new("quality", "Quality")
-                        .width(px(70.))
+                        .width(px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Quality)),
                 ),
                 7 => Some(
                     Column::new("level", "Level")
-                        .width(px(70.))
+                        .width(px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Level)),
                 ),
                 8 => Some(
                     Column::new("qty", "Quantity")
-                        .width(px(130.))
+                        .width(px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Quantity)),
                 ),
                 9 => Some(
                     Column::new("trend", "Price last 7 days")
-                        .width(px(320.))
+                        .width(px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Trend)),
                 ),
                 10 => Some(
                     Column::new("price", format!("Price ({unit})"))
-                        .width(px(160.))
+                        .width(px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Price)),
                 ),
                 11 => Some(
                     Column::new("total", format!("Total value ({unit})"))
-                        .width(px(170.))
+                        .width(px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Total)),
                 ),
-                12 => Some(Column::new("cumulative", format!("Cumulative ({unit})")).width(px(170.)).text_right()),
+                12 => Some(
+                    Column::new("cumulative", format!("Cumulative ({unit})"))
+                        .width(px(width))
+                        .text_right(),
+                ),
                 _ => None,
             })
             .collect()
@@ -312,10 +380,27 @@ impl ItemTableDelegate {
         self.resort();
     }
 
+    fn set_table_width(&mut self, width: f32) {
+        self.table_width = width;
+        self.columns = Self::build_columns(
+            self.sort_col,
+            self.sort_desc,
+            &self.visible_cols,
+            self.currency,
+            self.table_width,
+        );
+    }
+
     fn resort(&mut self) {
         sort_rows(&mut self.rows, &self.tabs, self.sort_col, self.sort_desc);
         self.cumulative = cumulative_totals(&self.rows);
-        self.columns = Self::build_columns(self.sort_col, self.sort_desc, &self.visible_cols, self.currency);
+        self.columns = Self::build_columns(
+            self.sort_col,
+            self.sort_desc,
+            &self.visible_cols,
+            self.currency,
+            self.table_width,
+        );
     }
 
     fn row_keys(&self) -> Vec<String> {
@@ -570,6 +655,7 @@ pub struct DashboardView {
     comparison_mode: bool,
     excluded_tabs: HashSet<u32>,
     hidden_cols: HashSet<usize>,
+    last_table_width: f32,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -622,6 +708,7 @@ impl DashboardView {
             comparison_mode: false,
             excluded_tabs: HashSet::new(),
             hidden_cols: DEFAULT_HIDDEN_COLS.into_iter().collect(),
+            last_table_width: 0.0,
             _subscriptions: vec![sub_state, sub_input],
         };
         this.sync_table(cx);
@@ -723,6 +810,7 @@ impl DashboardView {
 
         h_flex()
             .gap_4()
+            .flex_wrap()
             .child(
                 widget_card(cx)
                     .child(
@@ -883,7 +971,12 @@ impl DashboardView {
             )
     }
 
-    fn render_charts(&self, snap: &DashboardSnapshot, cx: &mut Context<Self>) -> gpui_kit::Div {
+    fn render_charts(
+        &self,
+        snap: &DashboardSnapshot,
+        avail_w: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
         let toggle_nw_state = self.app_state.clone();
         let toggle_tab_state = self.app_state.clone();
         let nw_open = snap.nw_chart_open;
@@ -966,16 +1059,14 @@ impl DashboardView {
             _ => empty_chart("No per-tab snapshot data yet.", cx),
         };
 
-        h_flex()
-            .gap_4()
-            .items_start()
-            .child(
-                v_flex()
-                    .w(relative(7.0 / 12.0))
-                    .rounded_sm()
-                    .bg(theme::paper())
-                    .border_1()
-                    .border_color(theme::border_subtle())
+        let stacked = avail_w < 900.0;
+        let nw_card = v_flex()
+            .when(stacked, |el| el.w_full())
+            .when(!stacked, |el| el.w(relative(7.0 / 12.0)))
+            .rounded_sm()
+            .bg(theme::paper())
+            .border_1()
+            .border_color(theme::border_subtle())
                     .child(
                         h_flex()
                             .id("toggle-nw-chart-hdr")
@@ -1034,15 +1125,15 @@ impl DashboardView {
                     )
                     .when(nw_open, |card| {
                         card.child(div().px_3().pb_3().child(nw_chart_body))
-                    }),
-            )
-            .child(
-                v_flex()
-                    .w(relative(5.0 / 12.0))
-                    .rounded_sm()
-                    .bg(theme::paper())
-                    .border_1()
-                    .border_color(theme::border_subtle())
+                    });
+
+        let tab_card = v_flex()
+            .when(stacked, |el| el.w_full())
+            .when(!stacked, |el| el.w(relative(5.0 / 12.0)))
+            .rounded_sm()
+            .bg(theme::paper())
+            .border_1()
+            .border_color(theme::border_subtle())
                     .child(
                         h_flex()
                             .id("toggle-tab-chart-hdr")
@@ -1101,8 +1192,17 @@ impl DashboardView {
                     )
                     .when(tab_open, |card| {
                         card.child(div().px_3().pb_3().child(tab_chart_body))
-                    }),
-            )
+                    });
+
+        if stacked {
+            v_flex().gap_4().child(nw_card).child(tab_card)
+        } else {
+            h_flex()
+                .gap_4()
+                .items_start()
+                .child(nw_card)
+                .child(tab_card)
+        }
     }
 
     fn render_items(&self, snap: &DashboardSnapshot, cx: &mut Context<Self>) -> gpui_kit::Div {
@@ -1293,7 +1393,8 @@ impl DashboardView {
                             h_flex()
                                 .px_4()
                                 .pb_3()
-                                .gap_3()
+                                .gap_2()
+                                .flex_wrap()
                                 .items_center()
                                 .justify_between()
                                 .child(
@@ -1439,7 +1540,18 @@ impl DashboardView {
 }
 
 impl Render for DashboardView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let nav_open = self.app_state.read(cx).ui.slices.settings.nav_drawer_open;
+        let app_rail_w = if nav_open { 240.0 } else { 57.0 };
+        let avail_w = (f32::from(window.viewport_size().width) - app_rail_w - 48.0).max(560.0);
+        if (avail_w - self.last_table_width).abs() > 8.0 {
+            self.last_table_width = avail_w;
+            self.table_state.update(cx, |table, cx| {
+                table.delegate_mut().set_table_width(avail_w);
+                table.refresh(cx);
+            });
+        }
+
         let snap = self.snapshot(cx);
         if self.selected_tab_idx >= snap.tab_series.len() {
             self.selected_tab_idx = 0;
@@ -1452,7 +1564,7 @@ impl Render for DashboardView {
             .p_4()
             .gap_4()
             .child(self.render_widgets(&snap, cx))
-            .child(self.render_charts(&snap, cx))
+            .child(self.render_charts(&snap, avail_w, cx))
             .child(self.render_items(&snap, cx))
     }
 }
@@ -1460,6 +1572,7 @@ impl Render for DashboardView {
 fn widget_card(_cx: &App) -> gpui_kit::Div {
     v_flex()
         .flex_1()
+        .min_w(px(250.))
         .h(px(100.))
         .p_4()
         .rounded_sm()
@@ -2028,5 +2141,18 @@ mod tests {
         );
         assert_eq!(format_price_parts(150.0, None), (None, "150".to_owned()));
         assert!(trend_sparkline_data(0.0, 0.0, &[0.0, 10.0], None, None).is_none());
+    }
+
+    #[test]
+    fn compute_column_widths_scales_wide_and_respects_minimums() {
+        let cols = [0, 1, 2, 5, 8, 9, 10, 11, 12];
+        let wide = compute_column_widths(&cols, 1600.0);
+        let wide_sum: f32 = wide.iter().map(|(_, w)| *w).sum();
+        assert!((wide_sum - 1600.0).abs() < 0.01);
+
+        let narrow = compute_column_widths(&cols, 600.0);
+        for (idx, w) in narrow {
+            assert!(w >= col_spec(idx).1);
+        }
     }
 }

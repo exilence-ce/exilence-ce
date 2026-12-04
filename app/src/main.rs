@@ -1,5 +1,8 @@
 //! Exilence CE NG native GPUI desktop application.
 
+// No console window next to the app in Windows release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod deep_link;
 mod desktop;
 mod http_client;
@@ -145,7 +148,7 @@ fn main() {
 
     app.run(move |cx| {
             gpui_kit::init(cx);
-            theme::apply_exilence_dark(cx);
+            theme::init_from_prefs(&ui_data_dir, cx);
 
             let tray_icon = match tray::create(host_tx) {
                 Ok(icon) => Some(icon),

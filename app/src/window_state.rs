@@ -3,6 +3,7 @@
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 use gpui_kit::{
     Bounds, Pixels, Window, WindowBounds, WindowDecorations, WindowOptions, bounds, point, px, size,
@@ -14,6 +15,18 @@ const DEFAULT_WIDTH: f32 = 1280.0;
 const DEFAULT_HEIGHT: f32 = 800.0;
 const MIN_WIDTH: f32 = 640.0;
 const MIN_HEIGHT: f32 = 480.0;
+const APP_ID: &str = "exilence-ce-ng";
+const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../src-tauri/icons/128x128.png");
+
+fn window_icon() -> Option<Arc<image::RgbaImage>> {
+    static ICON: OnceLock<Option<Arc<image::RgbaImage>>> = OnceLock::new();
+    ICON.get_or_init(|| {
+        image::load_from_memory(WINDOW_ICON_PNG)
+            .ok()
+            .map(|img| Arc::new(img.into_rgba8()))
+    })
+    .clone()
+}
 
 /// Saved main window bounds and maximized flag.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -74,9 +87,11 @@ impl WindowState {
         };
         WindowOptions {
             window_bounds: Some(window_bounds),
-            window_min_size: Some(gpui_kit::size(px(1150.0), px(800.0))),
+            window_min_size: Some(gpui_kit::size(px(840.0), px(560.0))),
             window_background: crate::theme::window_backdrop(),
             window_decorations: Some(WindowDecorations::Client),
+            app_id: Some(APP_ID.to_owned()),
+            icon: window_icon(),
             ..gpui_kit::component::TitleBar::window_options()
         }
     }
@@ -126,10 +141,10 @@ mod tests {
     fn missing_or_corrupt_file_returns_default() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(load(dir.path()), WindowState::default());
-        assert_eq!(
-            WindowState::default().to_window_options().window_decorations,
-            Some(WindowDecorations::Client)
-        );
+        let opts = WindowState::default().to_window_options();
+        assert_eq!(opts.window_decorations, Some(WindowDecorations::Client));
+        assert_eq!(opts.app_id.as_deref(), Some(APP_ID));
+        assert!(opts.icon.as_ref().is_some_and(|i| i.width() == 128 && i.height() == 128));
 
         fs::write(dir.path().join(FILE_NAME), b"{not valid json").unwrap();
         assert_eq!(load(dir.path()), WindowState::default());

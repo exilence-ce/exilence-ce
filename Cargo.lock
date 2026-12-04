@@ -2522,6 +2522,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "tauri-winres",
  "tempfile",
  "tokio",
  "tray-icon",

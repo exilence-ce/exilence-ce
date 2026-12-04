@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use exilence_core::prices;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -99,12 +100,14 @@ pub struct PriceTableDelegate {
     col_order: Vec<usize>,
     columns: Vec<Column>,
     sort: Option<(PriceSortCol, bool)>,
+    table_width: f32,
 }
 
 impl Default for PriceTableDelegate {
     fn default() -> Self {
         let col_order = vec![0, 1, 2, 3, 4];
-        let columns = Self::build_columns(None, &col_order);
+        let table_width = 820.0;
+        let columns = Self::build_columns(None, &col_order, table_width);
         Self {
             rows: Vec::new(),
             divine_rate: None,
@@ -112,41 +115,52 @@ impl Default for PriceTableDelegate {
             col_order,
             columns,
             sort: None,
+            table_width,
         }
     }
 }
 
 impl PriceTableDelegate {
-    fn build_columns(sort: Option<(PriceSortCol, bool)>, col_order: &[usize]) -> Vec<Column> {
+    fn build_columns(
+        sort: Option<(PriceSortCol, bool)>,
+        col_order: &[usize],
+        table_width: f32,
+    ) -> Vec<Column> {
         let sort_for = |target: PriceSortCol| match sort {
             Some((col, true)) if col == target => ColumnSort::Descending,
             Some((col, false)) if col == target => ColumnSort::Ascending,
             _ => ColumnSort::Default,
         };
+        let icon_w = 64.0_f32;
+        let rem = (table_width - icon_w).max(640.0);
+        let name_w = (rem * 0.38).round();
+        let ninja_w = (rem * 0.17).round();
+        let custom_w = (rem * 0.17).round();
+        let trend_w = rem - name_w - ninja_w - custom_w;
         col_order
             .iter()
             .filter_map(|&idx| match idx {
-                0 => Some(Column::new("icon", "Icon").width(px(80.))),
+                0 => Some(Column::new("icon", "Icon").width(px(icon_w))),
                 1 => Some(
                     Column::new("name", "Name")
-                        .width(px(280.))
+                        .width(px(name_w))
                         .sort(sort_for(PriceSortCol::Name)),
                 ),
                 2 => Some(
                     Column::new("ninja", "poe.ninja (c)")
-                        .width(px(120.))
+                        .width(px(ninja_w))
                         .text_right()
                         .sort(sort_for(PriceSortCol::Price)),
                 ),
                 3 => Some(
                     Column::new("custom", "Custom (c)")
-                        .width(px(120.))
+                        .width(px(custom_w))
                         .text_right()
                         .sort(sort_for(PriceSortCol::Custom)),
                 ),
                 4 => Some(
                     Column::new("trend", "7d Trend")
-                        .width(px(220.))
+                        .width(px(trend_w))
                         .text_right()
                         .sort(sort_for(PriceSortCol::Trend)),
                 ),
@@ -155,18 +169,28 @@ impl PriceTableDelegate {
             .collect()
     }
 
-    fn set_data(&mut self, rows: Vec<PriceTableRow>, divine_rate: Option<f64>, divine_icon: Option<String>) {
+    fn set_data(
+        &mut self,
+        rows: Vec<PriceTableRow>,
+        divine_rate: Option<f64>,
+        divine_icon: Option<String>,
+    ) {
         self.rows = rows;
         self.divine_rate = divine_rate;
         self.divine_icon = divine_icon;
         self.resort();
     }
 
+    fn set_table_width(&mut self, width: f32) {
+        self.table_width = width;
+        self.columns = Self::build_columns(self.sort, &self.col_order, self.table_width);
+    }
+
     fn resort(&mut self) {
         if let Some((col, desc)) = self.sort {
             sort_price_rows(&mut self.rows, col, desc);
         }
-        self.columns = Self::build_columns(self.sort, &self.col_order);
+        self.columns = Self::build_columns(self.sort, &self.col_order, self.table_width);
     }
 }
 
@@ -219,7 +243,7 @@ impl TableDelegate for PriceTableDelegate {
         if col_ix < self.col_order.len() && to_ix < self.col_order.len() && col_ix != to_ix {
             let col = self.col_order.remove(col_ix);
             self.col_order.insert(to_ix, col);
-            self.columns = Self::build_columns(self.sort, &self.col_order);
+            self.columns = Self::build_columns(self.sort, &self.col_order, self.table_width);
             cx.notify();
         }
     }
@@ -303,6 +327,7 @@ impl TableDelegate for PriceTableDelegate {
                         (pts, color, data)
                     },
                 );
+            let spark_w = ((self.table_width - 64.0).max(640.0) * 0.28 - 84.0).clamp(96.0, 180.0);
             return h_flex()
                 .size_full()
                 .items_center()
@@ -313,7 +338,7 @@ impl TableDelegate for PriceTableDelegate {
                     ("price-spark-tip", row_ix),
                     0x1_0000_0000_u64 | (row_ix as u64),
                     pts,
-                    96.0,
+                    spark_w,
                     22.0,
                     data,
                 ))
@@ -374,6 +399,7 @@ pub struct PricesView {
     pending_custom_text: Option<String>,
     loading: bool,
     saving: bool,
+    last_table_width: f32,
     error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -432,6 +458,7 @@ impl PricesView {
             pending_custom_text: None,
             loading: false,
             saving: false,
+            last_table_width: 0.0,
             error: None,
             _subscriptions: vec![sub_state, sub_search, sub_table],
         };
@@ -600,15 +627,30 @@ impl Render for PricesView {
             });
         }
 
-        let price_leagues = self.app_state.read(cx).ui.slices.profiles.price_leagues.clone();
+        let (price_leagues, nav_open) = {
+            let guard = self.app_state.read(cx);
+            (
+                guard.ui.slices.profiles.price_leagues.clone(),
+                guard.ui.slices.settings.nav_drawer_open,
+            )
+        };
+        let app_rail_w = if nav_open { 240.0 } else { 57.0 };
+        let avail_w = (f32::from(window.viewport_size().width) - app_rail_w - 220.0 - 64.0).max(700.0);
+        if (avail_w - self.last_table_width).abs() > 8.0 {
+            self.last_table_width = avail_w;
+            self.table_state.update(cx, |table, cx| {
+                table.delegate_mut().set_table_width(avail_w);
+                table.refresh(cx);
+            });
+        }
         let row_count = self.table_state.read(cx).delegate().rows.len();
 
-        let mut league_pills = h_flex().gap_1().flex_wrap();
+        let mut league_pills = h_flex().gap_2().flex_wrap();
         for (idx, league) in price_leagues.iter().enumerate() {
             let active = self.selected_league == *league;
             let name = league.clone();
             let btn = Button::new(("price-league", idx))
-                .xsmall()
+                .small()
                 .label(league.clone())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.selected_league = name.clone();
@@ -621,12 +663,13 @@ impl Render for PricesView {
         v_flex()
             .size_full()
             .gap_3()
-            .p_4()
             .child(
                 h_flex()
                     .justify_between()
                     .items_center()
-                    .child(div().text_lg().font_semibold().child("Prices"))
+                    .gap_3()
+                    .flex_wrap()
+                    .child(league_pills)
                     .child(
                         h_flex()
                             .gap_3()
@@ -641,6 +684,7 @@ impl Render for PricesView {
                                 Button::new("prices-refresh")
                                     .outline()
                                     .small()
+                                    .icon(IconName::RefreshCw)
                                     .label("Refresh")
                                     .disabled(self.loading || self.selected_league.is_empty())
                                     .loading(self.loading)
@@ -650,13 +694,12 @@ impl Render for PricesView {
                             ),
                     ),
             )
-            .child(league_pills)
             .child(
                 h_flex()
                     .gap_3()
                     .items_center()
                     .child(
-                        div().w(px(280.)).child(
+                        div().w(px(320.)).child(
                             Input::new(&self.search_input)
                                 .cleanable(true)
                                 .border_color(theme::widget_divider())
@@ -764,10 +807,14 @@ mod tests {
 
     #[test]
     fn price_table_delegate_starts_with_icon_column() {
-        let delegate = PriceTableDelegate::default();
+        let mut delegate = PriceTableDelegate::default();
         assert_eq!(delegate.columns.len(), 5);
         assert_eq!(delegate.columns[0].key.as_ref(), "icon");
         assert_eq!(delegate.columns[1].key.as_ref(), "name");
+
+        delegate.set_table_width(1100.0);
+        let total: f32 = delegate.columns.iter().map(|c| f32::from(c.width)).sum();
+        assert!((total - 1100.0).abs() < 0.01);
     }
 
     #[test]

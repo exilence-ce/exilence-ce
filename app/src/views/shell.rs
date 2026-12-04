@@ -763,6 +763,8 @@ impl ShellView {
                         };
                         list = list.child(
                             v_flex()
+                                .w_full()
+                                .min_w_0()
                                 .gap_1()
                                 .p_2()
                                 .rounded_sm()
@@ -770,9 +772,14 @@ impl ShellView {
                                 .border_color(theme::border_subtle())
                                 .child(
                                     h_flex()
+                                        .w_full()
+                                        .gap_2()
+                                        .items_start()
                                         .justify_between()
                                         .child(
                                             div()
+                                                .flex_1()
+                                                .min_w_0()
                                                 .text_xs()
                                                 .font_semibold()
                                                 .text_color(title_color)
@@ -780,6 +787,7 @@ impl ShellView {
                                         )
                                         .child(
                                             div()
+                                                .flex_shrink_0()
                                                 .text_xs()
                                                 .text_color(theme::text_secondary())
                                                 .child(at.clone()),
@@ -788,6 +796,8 @@ impl ShellView {
                                 .when_some(desc.clone(), |card, text| {
                                     card.child(
                                         div()
+                                            .w_full()
+                                            .min_w_0()
                                             .text_xs()
                                             .text_color(theme::text_secondary())
                                             .child(text),
@@ -900,7 +910,12 @@ impl ShellView {
             .child(account_menu)
     }
 
-    fn render_toolbar(&self, snap: &ShellSnapshot, cx: &mut Context<Self>) -> gpui_kit::Div {
+    fn render_toolbar(
+        &self,
+        snap: &ShellSnapshot,
+        viewport_w: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
         let in_group = snap.group_name.is_some();
 
         h_flex()
@@ -912,36 +927,41 @@ impl ShellView {
                 h_flex()
                     .flex_1()
                     .min_w_0()
+                    .overflow_hidden()
                     .px_3()
                     .gap_3()
                     .items_center()
-                    .when_some(snap.divine_rate.filter(|&v| v > 0.0), |row, div_c| {
-                        row.child(rate_pill(
-                            "div-rate-pill",
-                            "Div",
-                            format_divine_price(div_c),
-                            snap.divine_icon.clone(),
-                            currency_tooltip(
-                                Some("Divine Orb".to_owned()),
-                                div_c,
-                                None,
+                    .when(viewport_w >= 920.0, |row| {
+                        row.when_some(snap.divine_rate.filter(|&v| v > 0.0), |row, div_c| {
+                            row.child(rate_pill(
+                                "div-rate-pill",
+                                "Div",
+                                format_divine_price(div_c),
                                 snap.divine_icon.clone(),
-                            ),
-                        ))
+                                currency_tooltip(
+                                    Some("Divine Orb".to_owned()),
+                                    div_c,
+                                    None,
+                                    snap.divine_icon.clone(),
+                                ),
+                            ))
+                        })
                     })
-                    .when_some(snap.mirror_rate.filter(|&v| v > 0.0), |row, mir_c| {
-                        row.child(rate_pill(
-                            "mirror-rate-pill",
-                            "Mirror",
-                            format_mirror_price(mir_c, snap.divine_rate),
-                            snap.mirror_icon.clone(),
-                            currency_tooltip(
-                                Some("Mirror of Kalandra".to_owned()),
-                                mir_c,
-                                snap.divine_rate,
-                                snap.divine_icon.clone(),
-                            ),
-                        ))
+                    .when(viewport_w >= 1060.0, |row| {
+                        row.when_some(snap.mirror_rate.filter(|&v| v > 0.0), |row, mir_c| {
+                            row.child(rate_pill(
+                                "mirror-rate-pill",
+                                "Mirror",
+                                format_mirror_price(mir_c, snap.divine_rate),
+                                snap.mirror_icon.clone(),
+                                currency_tooltip(
+                                    Some("Mirror of Kalandra".to_owned()),
+                                    mir_c,
+                                    snap.divine_rate,
+                                    snap.divine_icon.clone(),
+                                ),
+                            ))
+                        })
                     })
                     .when_some(snap.progress_label.clone(), |row, text| {
                         row.child(div().text_xs().text_color(theme::text_secondary()).child(text))
@@ -1083,7 +1103,8 @@ impl Render for ShellView {
 
         let snap = self.snapshot(cx);
         let sidebar = self.render_sidebar(snap.route, snap.nav_open).rounded_bl(radii.bottom_left);
-        let toolbar = self.render_toolbar(&snap, cx);
+        let viewport_w = f32::from(window.viewport_size().width);
+        let toolbar = self.render_toolbar(&snap, viewport_w, cx);
         let route_view = match snap.route {
             Route::NetWorth => {
                 div().flex_1().min_h_0().child(self.dashboard.clone()).into_any_element()
@@ -1421,7 +1442,7 @@ fn rate_pill(
         .gap_1p5()
         .px_2()
         .py_0p5()
-        .rounded_sm()
+        .rounded(px(4.))
         .bg(rgba(0x0e0e0ecc))
         .border_1()
         .border_color(rgba(0xffffff2e))

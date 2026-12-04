@@ -1,5 +1,8 @@
 //! Color palettes and PoE rarity colors for Exilence Dark and Modern Dark themes.
 
+use std::fs;
+use std::io;
+use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use gpui_kit::component::{Theme, ThemeMode};
@@ -7,9 +10,10 @@ use gpui_kit::{
     App, Background, Hsla, Window, WindowBackgroundAppearance, linear_color_stop,
     linear_gradient, px, rgb, rgba,
 };
+use serde::{Deserialize, Serialize};
 
 /// Selectable dark theme preset.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AppTheme {
     #[default]
     ExilenceDark,
@@ -24,6 +28,99 @@ pub const DEFAULT_GLASS_OPACITY_PCT: u8 = 40;
 
 static ACTIVE_THEME: AtomicU8 = AtomicU8::new(0);
 static MODERN_DARK_OPACITY: AtomicU8 = AtomicU8::new(DEFAULT_GLASS_OPACITY_PCT);
+static MODERN_DARK_ACCENT: AtomicU8 = AtomicU8::new(0);
+
+/// Selectable accent colors for `ModernDark`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AccentColor {
+    #[default]
+    Pink,
+    Blue,
+    Purple,
+    Red,
+    Amber,
+    Emerald,
+    Neutral,
+}
+
+impl AccentColor {
+    pub const ALL: [Self; 7] = [
+        Self::Pink,
+        Self::Blue,
+        Self::Purple,
+        Self::Red,
+        Self::Amber,
+        Self::Emerald,
+        Self::Neutral,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pink => "Pink",
+            Self::Blue => "Blue",
+            Self::Purple => "Purple",
+            Self::Red => "Red",
+            Self::Amber => "Amber",
+            Self::Emerald => "Emerald",
+            Self::Neutral => "Neutral",
+        }
+    }
+
+    pub fn swatch(self) -> Hsla {
+        rgb(self.palette().2).into()
+    }
+
+    fn palette(self) -> (u32, u32, u32, u32, u32) {
+        match self {
+            Self::Pink => (
+                PRIMARY_MAIN_HEX,
+                PRIMARY_DARK_HEX,
+                PRIMARY_LIGHT_HEX,
+                PRIMARY_LIGHTER_HEX,
+                0xe91e6338,
+            ),
+            Self::Blue => (
+                MC_PRIMARY_MAIN_HEX,
+                MC_PRIMARY_DARK_HEX,
+                MC_PRIMARY_LIGHT_HEX,
+                MC_PRIMARY_LIGHTER_HEX,
+                0x4da3f538,
+            ),
+            Self::Purple => (0x7c4dff, 0x5c35cc, 0x9b72ff, 0xb799ff, 0x9b72ff38),
+            Self::Red => (0xd32f2f, 0x9a1f1f, 0xef5350, 0xf67c79, 0xef535038),
+            Self::Amber => (0xd97706, 0x9c5304, 0xf59e0b, 0xfbbf24, 0xf59e0b38),
+            Self::Emerald => (0x059669, 0x046c4e, 0x10b981, 0x34d399, 0x10b98138),
+            Self::Neutral => (0x52525b, 0x3f3f46, 0xa1a1aa, 0xe4e4e7, 0xa1a1aa30),
+        }
+    }
+}
+
+/// Returns the active `ModernDark` accent color (default `Pink`).
+pub fn accent() -> AccentColor {
+    match MODERN_DARK_ACCENT.load(Ordering::Relaxed) {
+        1 => AccentColor::Blue,
+        2 => AccentColor::Purple,
+        3 => AccentColor::Red,
+        4 => AccentColor::Amber,
+        5 => AccentColor::Emerald,
+        6 => AccentColor::Neutral,
+        _ => AccentColor::Pink,
+    }
+}
+
+/// Sets the active `ModernDark` accent color.
+pub fn set_accent(color: AccentColor) {
+    let code = match color {
+        AccentColor::Pink => 0,
+        AccentColor::Blue => 1,
+        AccentColor::Purple => 2,
+        AccentColor::Red => 3,
+        AccentColor::Amber => 4,
+        AccentColor::Emerald => 5,
+        AccentColor::Neutral => 6,
+    };
+    MODERN_DARK_ACCENT.store(code, Ordering::Relaxed);
+}
 
 /// Returns the Modern Dark glass opacity percentage (`10..=100`, default `40`).
 pub fn glass_opacity_pct() -> u8 {
@@ -95,9 +192,9 @@ pub const TOOLBAR_DIVIDER_HEX: u32 = 0x4e4e4e;
 pub const CURRENCY_GOLD_HEX: u32 = 0xad904b;
 pub const POSITIVE_HEX: u32 = 0x43a047;
 pub const NEGATIVE_HEX: u32 = 0xd32f2f;
-pub const TEXT_SECONDARY_HEX: u32 = 0xc2c2c2;
+pub const TEXT_SECONDARY_HEX: u32 = 0x8e8e8e;
 
-// Modern Dark (MonoCode GPUI) palette tokens (hardbeat920/monocode).
+// Modern Dark palette tokens.
 pub const MC_TITLE_BAR_HEX: u32 = 0x0b0b0c;
 pub const MC_BACKGROUND_HEX: u32 = 0x141414;
 pub const MC_PAPER_HEX: u32 = 0x1b1b1d;
@@ -110,8 +207,8 @@ pub const MC_PRIMARY_LIGHTER_HEX: u32 = 0x74b8f8;
 pub const MC_TOOLBAR_START_HEX: u32 = 0x1a1d24;
 pub const MC_TOOLBAR_END_HEX: u32 = 0x141416;
 pub const MC_TOOLBAR_DIVIDER_HEX: u32 = 0x2e3138;
-pub const MC_FOREGROUND_HEX: u32 = 0xebebeb;
-pub const MC_TEXT_SECONDARY_HEX: u32 = 0x969696;
+pub const MC_FOREGROUND_HEX: u32 = 0xdadada;
+pub const MC_TEXT_SECONDARY_HEX: u32 = 0x858585;
 
 pub fn title_bar() -> Hsla {
     match current() {
@@ -159,7 +256,7 @@ pub fn popover_bg() -> Hsla {
     }
 }
 
-/// Opaque surface for floating modals, drawers, and toasts (matching MonoCode `floating_fill`).
+/// Opaque surface for floating modals, drawers, and toasts.
 pub fn modal_bg() -> Hsla {
     match current() {
         AppTheme::ExilenceDark => rgb(PAPER_HEX).into(),
@@ -199,21 +296,21 @@ pub fn widget_bg() -> Hsla {
 pub fn primary_main() -> Hsla {
     match current() {
         AppTheme::ExilenceDark => rgb(PRIMARY_MAIN_HEX).into(),
-        AppTheme::ModernDark => rgb(MC_PRIMARY_MAIN_HEX).into(),
+        AppTheme::ModernDark => rgb(accent().palette().0).into(),
     }
 }
 
 pub fn primary_light() -> Hsla {
     match current() {
         AppTheme::ExilenceDark => rgb(PRIMARY_LIGHT_HEX).into(),
-        AppTheme::ModernDark => rgb(MC_PRIMARY_LIGHT_HEX).into(),
+        AppTheme::ModernDark => rgb(accent().palette().2).into(),
     }
 }
 
 pub fn primary_lighter() -> Hsla {
     match current() {
         AppTheme::ExilenceDark => rgb(PRIMARY_LIGHTER_HEX).into(),
-        AppTheme::ModernDark => rgb(MC_PRIMARY_LIGHTER_HEX).into(),
+        AppTheme::ModernDark => rgb(accent().palette().3).into(),
     }
 }
 
@@ -260,7 +357,7 @@ pub fn widget_divider() -> Hsla {
 pub fn nav_active_bg() -> Hsla {
     match current() {
         AppTheme::ExilenceDark => rgba(0xe91e634d).into(),
-        AppTheme::ModernDark => rgba(0x4da3f538).into(),
+        AppTheme::ModernDark => rgba(accent().palette().4).into(),
     }
 }
 
@@ -310,37 +407,46 @@ pub fn apply(preset: AppTheme, window: Option<&mut Window>, cx: &mut App) {
         win.set_background_appearance(window_backdrop());
     }
     let (primary_dark, fg_hex) = match preset {
-        AppTheme::ExilenceDark => (PRIMARY_DARK_HEX, 0xffffff),
-        AppTheme::ModernDark => (MC_PRIMARY_DARK_HEX, MC_FOREGROUND_HEX),
+        AppTheme::ExilenceDark => (PRIMARY_DARK_HEX, 0xdedede),
+        AppTheme::ModernDark => (accent().palette().1, MC_FOREGROUND_HEX),
     };
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| {
+        theme.radius = px(4.0);
         theme.window_radius = px(8.0);
         let c = &mut theme.colors;
         c.window_border = border_subtle();
         c.background = pane_bg();
         c.group_box = paper();
+        c.group_box_foreground = rgb(fg_hex).into();
+        c.sidebar = shell_bg();
+        c.sidebar_foreground = rgb(fg_hex).into();
+        c.sidebar_border = border_subtle();
+        c.sidebar_accent = nav_active_bg();
+        c.sidebar_accent_foreground = rgb(fg_hex).into();
         c.popover = popover_bg();
-        c.border = rgba(0xffffff38).into();
+        c.border = rgba(0xffffff21).into();
         c.input = match preset {
-            AppTheme::ExilenceDark => rgba(0xffffff73).into(),
-            AppTheme::ModernDark => rgba(0xebebeb73).into(),
+            AppTheme::ExilenceDark => rgba(0xffffff38).into(),
+            AppTheme::ModernDark => rgba(0xebebeb38).into(),
         };
         c.foreground = rgb(fg_hex).into();
         c.muted_foreground = text_secondary();
         c.primary = primary_main();
         c.primary_hover = primary_light();
         c.primary_active = rgb(primary_dark).into();
-        c.primary_foreground = rgb(0xffffff).into();
+        c.primary_foreground = rgb(fg_hex).into();
         c.button_primary = primary_main();
         c.button_primary_hover = primary_light();
         c.button_primary_active = rgb(primary_dark).into();
-        c.button_primary_foreground = rgb(0xffffff).into();
+        c.button_primary_foreground = rgb(fg_hex).into();
         c.secondary = rgba(0xffffff14).into();
         c.secondary_hover = rgba(0xffffff1f).into();
         c.accent = nav_active_bg();
         c.success = positive();
         c.danger = negative();
+        c.switch = rgba(0xffffff1a).into();
+        c.switch_thumb = primary_lighter();
         c.chart_1 = primary_light();
         c.chart_2 = currency_gold();
         c.table = widget_bg();
@@ -353,9 +459,68 @@ pub fn apply(preset: AppTheme, window: Option<&mut Window>, cx: &mut App) {
     });
 }
 
-/// Applies the Exilence CE dark theme palette globally.
-pub fn apply_exilence_dark(cx: &mut App) {
-    apply(AppTheme::ExilenceDark, None, cx);
+const PREFS_FILE: &str = "ui-prefs.json";
+
+/// Persisted GPUI appearance preferences stored alongside `window-state.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiPrefs {
+    pub theme: AppTheme,
+    pub accent: AccentColor,
+    pub glass_opacity_pct: u8,
+    pub smooth_scrolling: bool,
+}
+
+impl Default for UiPrefs {
+    fn default() -> Self {
+        Self {
+            theme: AppTheme::ExilenceDark,
+            accent: AccentColor::Pink,
+            glass_opacity_pct: DEFAULT_GLASS_OPACITY_PCT,
+            smooth_scrolling: true,
+        }
+    }
+}
+
+/// Loads `ui-prefs.json` from `data_dir`, falling back to defaults if missing or invalid.
+pub fn load_prefs(data_dir: &Path) -> UiPrefs {
+    let Ok(bytes) = fs::read(data_dir.join(PREFS_FILE)) else {
+        return UiPrefs::default();
+    };
+    let mut prefs = serde_json::from_slice::<UiPrefs>(&bytes).unwrap_or_default();
+    prefs.glass_opacity_pct = prefs.glass_opacity_pct.clamp(10, 100);
+    prefs
+}
+
+/// Saves `prefs` to `data_dir/ui-prefs.json`.
+pub fn save_prefs(data_dir: &Path, prefs: &UiPrefs) -> io::Result<()> {
+    fs::create_dir_all(data_dir)?;
+    let mut sanitized = prefs.clone();
+    sanitized.glass_opacity_pct = sanitized.glass_opacity_pct.clamp(10, 100);
+    let json = serde_json::to_vec_pretty(&sanitized).map_err(io::Error::other)?;
+    fs::write(data_dir.join(PREFS_FILE), json)
+}
+
+/// Saves the current in-memory appearance settings to `data_dir/ui-prefs.json`.
+pub fn save_current_prefs(data_dir: &Path) {
+    let prefs = UiPrefs {
+        theme: current(),
+        accent: accent(),
+        glass_opacity_pct: glass_opacity_pct(),
+        smooth_scrolling: crate::smooth_scroll::is_enabled(),
+    };
+    if let Err(err) = save_prefs(data_dir, &prefs) {
+        log::warn!("cannot save UI preferences: {err}");
+    }
+}
+
+/// Loads saved appearance preferences and applies them at startup.
+pub fn init_from_prefs(data_dir: &Path, cx: &mut App) {
+    let prefs = load_prefs(data_dir);
+    set_accent(prefs.accent);
+    set_glass_opacity_pct(prefs.glass_opacity_pct);
+    crate::smooth_scroll::set_enabled(prefs.smooth_scrolling);
+    apply(prefs.theme, None, cx);
 }
 
 #[cfg(test)]
@@ -387,7 +552,11 @@ mod tests {
         assert_eq!(modal_bg().a, 1.0);
         assert_eq!(modal_field_bg().a, 1.0);
         assert_eq!(input_bg(), None);
+        assert_eq!(accent(), AccentColor::Pink);
+        assert_eq!(primary_light(), rgb(PRIMARY_LIGHT_HEX).into());
+        set_accent(AccentColor::Blue);
         assert_eq!(primary_light(), rgb(MC_PRIMARY_LIGHT_HEX).into());
+        set_accent(AccentColor::Pink);
         assert_eq!(
             window_backdrop(),
             if GLASS_PLATFORM {
@@ -411,5 +580,23 @@ mod tests {
         set_glass_opacity_pct(0);
         assert_eq!(glass_opacity_pct(), 10);
         set_glass_opacity_pct(DEFAULT_GLASS_OPACITY_PCT);
+    }
+
+    #[test]
+    fn ui_prefs_round_trip_and_fallback_work() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(load_prefs(dir.path()), UiPrefs::default());
+
+        let prefs = UiPrefs {
+            theme: AppTheme::ModernDark,
+            accent: AccentColor::Purple,
+            glass_opacity_pct: 65,
+            smooth_scrolling: false,
+        };
+        save_prefs(dir.path(), &prefs).unwrap();
+        assert_eq!(load_prefs(dir.path()), prefs);
+
+        fs::write(dir.path().join(PREFS_FILE), b"{bad json").unwrap();
+        assert_eq!(load_prefs(dir.path()), UiPrefs::default());
     }
 }
