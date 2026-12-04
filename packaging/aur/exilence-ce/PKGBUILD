@@ -11,11 +11,12 @@ arch=('x86_64')
 url='https://github.com/exilence-ce/exilence-ce'
 license=('AGPL-3.0-only')
 depends=(
-  'cairo' 'dbus' 'gdk-pixbuf2' 'glib2' 'glibc' 'gtk3' 'libgcc' 'libsoup3' 'webkit2gtk-4.1'
-  # Loaded at runtime: the tray icon, links in the browser, the icon theme.
-  'libayatana-appindicator' 'xdg-utils' 'hicolor-icon-theme'
+  'dbus' 'fontconfig' 'freetype2' 'glibc' 'libgcc' 'libxcb' 'libxkbcommon'
+  'libxkbcommon-x11' 'wayland'
+  # Loaded at runtime: links in the browser, the icon theme.
+  'xdg-utils' 'hicolor-icon-theme'
 )
-makedepends=('cargo' 'rust-wasm' 'trunk')
+makedepends=('cargo')
 conflicts=("$pkgname-bin")
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
@@ -30,13 +31,10 @@ prepare() {
 build() {
   cd "$pkgname-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  (cd ui && trunk build --release)
-  # As `tauri build` does: the UI embedded, the updater off (distro-package).
-  cargo build --frozen --release -p exilence-ce-ng \
-    --features tauri/custom-protocol,exilence-ce-ng/distro-package
+  cargo build --frozen --release -p exilence-gpui --features distro-package
 }
 
 package() {
   cd "$pkgname-$pkgver"
-  packaging/linux/stage.sh target/release/exilence-ce-ng "$pkgdir"
+  packaging/linux/stage.sh target/release/exilence-gpui "$pkgdir"
 }

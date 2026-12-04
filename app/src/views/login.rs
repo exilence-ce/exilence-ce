@@ -21,7 +21,7 @@ use ipc::slices::{LoginState, Platform};
 use crate::state::AppState;
 use crate::theme;
 
-const APP_ICON_PNG: &[u8] = include_bytes!("../../../src-tauri/icons/128x128.png");
+const APP_ICON_PNG: &[u8] = include_bytes!("../../icons/128x128.png");
 
 const PLATFORMS: [(Platform, MessageKey, IconName); 3] = [
     (Platform::Pc, MessageKey::PlatformPc, IconName::Monitor),

@@ -13,7 +13,7 @@ const DONATE_ID: &str = "donate";
 const DISCORD_HELP_ID: &str = "discord_help";
 const QUIT_ID: &str = "quit";
 
-const ICON_PNG: &[u8] = include_bytes!("../../src-tauri/icons/32x32.png");
+const ICON_PNG: &[u8] = include_bytes!("../icons/32x32.png");
 
 fn decode_icon() -> Result<Icon, String> {
     let img = image::load_from_memory(ICON_PNG)

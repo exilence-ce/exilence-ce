@@ -14,19 +14,17 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Install WebKitGTK and GPUI Linux dependencies
+      - name: Install GPUI Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxkbcommon-x11-dev
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfontconfig1-dev libfreetype-dev libwayland-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked
-      # The webview runs `ui` (and `ipc` through it) as WASM.
-      - run: cargo clippy -p ui -p ipc --target wasm32-unknown-unknown --locked
       - run: cargo test --workspace --locked
       # os-tests.yml runs tools/stress.sh only on Windows and macOS: run it
       # here once, under this job's env, so a broken script shows on every PR.
@@ -37,32 +35,6 @@ jobs:
         run: |
           git fetch --quiet --depth=1 --tags origin
           tools/check-changelog.sh
-
-  # A bundled build serves the embedded assets under the CSP, which a devUrl
-  # run never does: its window must come up (tools/ui-smoke.sh).
-  ui-smoke:
-    name: UI smoke (bundled build)
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install WebKitGTK, the tray library and a virtual display
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev xvfb dbus
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ui-smoke
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: trunk
-      - run: trunk build --release
-        working-directory: ui
-      - run: cargo build -p exilence-ce-ng --features tauri/custom-protocol --locked
-      - run: dbus-run-session -- xvfb-run -a tools/ui-smoke.sh target/debug/exilence-ce-ng
 
   # Windows and macOS code (paths, tray, deep links) must compile on every PR;
   # their tests run only in os-tests.yml. Windows cross-checks on Ubuntu with a

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["wire", "domain", "ninja", "ipc", "core", "src-tauri", "ui", "app", "tools/release", "tools/ninja-drift"]
+members = ["wire", "domain", "ninja", "ipc", "core", "app", "tools/release", "tools/ninja-drift"]
 
 [workspace.package]
 # The app's version: the next release's. A `v*` tag must name it, and

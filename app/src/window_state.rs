@@ -16,7 +16,7 @@ const DEFAULT_HEIGHT: f32 = 800.0;
 const MIN_WIDTH: f32 = 640.0;
 const MIN_HEIGHT: f32 = 480.0;
 const APP_ID: &str = "exilence-ce-ng";
-const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../src-tauri/icons/128x128.png");
+const WINDOW_ICON_PNG: &[u8] = include_bytes!("../icons/128x128.png");
 
 fn window_icon() -> Option<Arc<image::RgbaImage>> {
     static ICON: OnceLock<Option<Arc<image::RgbaImage>>> = OnceLock::new();
