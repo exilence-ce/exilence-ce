@@ -152,11 +152,17 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfontconfig1-dev \
             libfreetype-dev libwayland-dev rpm file
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        run: choco install -y nsis
       # Per runner values stay in their step: on Windows a job-level `TARGETS`
       # hides the action's own `targets` (env names ignore case there).
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.os }}
       - name: Build and package
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ !inputs.dry_run && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
@@ -178,12 +184,14 @@ jobs:
           case "$RUNNER_OS" in
             Windows)
               cargo build --release -p exilence-gpui --locked
+              makensis_bin=$(command -v makensis || echo "/c/Program Files (x86)/NSIS/makensis.exe")
+              win_root=$(cygpath -w "$(pwd)")
               out="dist/Exilence-CE-NG_${VERSION}_x64-setup.exe"
-              makensis \
+              "$makensis_bin" \
                 -DVERSION="$pkg_version" \
-                -DBINARY="$(pwd)/target/release/exilence-gpui.exe" \
-                -DICON="$(pwd)/app/icons/icon.ico" \
-                -DOUTFILE="$(pwd)/$out" \
+                -DBINARY="${win_root}\\target\\release\\exilence-gpui.exe" \
+                -DICON="${win_root}\\app\\icons\\icon.ico" \
+                -DOUTFILE="${win_root}\\dist\\Exilence-CE-NG_${VERSION}_x64-setup.exe" \
                 packaging/windows/installer.nsi
               sign_asset "$out"
               ;;
