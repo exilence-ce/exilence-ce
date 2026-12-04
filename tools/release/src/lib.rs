@@ -27,9 +27,20 @@ pub struct Asset {
     pub browser_download_url: String,
 }
 
+/// Target OS for an artifact or installer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Os {
+    Windows,
+    MacOs,
+    Linux,
+}
+
+const ALL_OS: [Os; 3] = [Os::Windows, Os::MacOs, Os::Linux];
+
 /// An updater artifact of every release: how its asset name ends and the
 /// update file platforms it serves.
 pub struct Artifact {
+    pub os: Os,
     pub suffix: &'static str,
     pub platforms: &'static [&'static str],
     /// Only stable releases carry it.
@@ -40,12 +51,14 @@ pub struct Artifact {
 /// signature as `<name>.sig`.
 pub const ARTIFACTS: &[Artifact] = &[
     Artifact {
+        os: Os::Windows,
         suffix: "_x64-setup.exe",
         platforms: &["windows-x86_64"],
         stable_only: false,
     },
     // One universal app for both architectures.
     Artifact {
+        os: Os::MacOs,
         suffix: "_universal.app.tar.gz",
         platforms: &["darwin-aarch64", "darwin-x86_64"],
         stable_only: false,
@@ -53,11 +66,13 @@ pub const ARTIFACTS: &[Artifact] = &[
     // An installed copy looks up `linux-x86_64-<bundle type>` first, then
     // `linux-x86_64`, so each Linux package names its own entry.
     Artifact {
+        os: Os::Linux,
         suffix: "_amd64.AppImage",
         platforms: &["linux-x86_64", "linux-x86_64-appimage"],
         stable_only: false,
     },
     Artifact {
+        os: Os::Linux,
         suffix: "_amd64.deb",
         platforms: &["linux-x86_64-deb"],
         stable_only: false,
@@ -65,15 +80,18 @@ pub const ARTIFACTS: &[Artifact] = &[
     // An RPM version cannot hold a prerelease (`2.0.0-beta.1`), so betas
     // ship no `.rpm`, and an `.rpm` install reads only `latest.json`.
     Artifact {
+        os: Os::Linux,
         suffix: "_x86_64.rpm",
         platforms: &["linux-x86_64-rpm"],
         stable_only: true,
     },
 ];
 
-/// Installers that are not updater artifacts. A release without them is
-/// still partial. The tarball is what the AUR packages install.
+/// Installers that are not updater artifacts. A release without them for a
+/// given OS is partial for that OS. The tarball is what the AUR packages install.
 pub const INSTALLERS: &[&str] = &["_universal.dmg", DISTRO_TARBALL];
+
+const OS_INSTALLERS: &[(Os, &str)] = &[(Os::MacOs, "_universal.dmg"), (Os::Linux, DISTRO_TARBALL)];
 
 /// How the distro packages' tarball ends: the binary built with
 /// `distro-package` in the layout of `packaging/linux/stage.sh`.
@@ -169,10 +187,41 @@ impl Release {
             .filter(move |a| !(prerelease && a.stable_only))
     }
 
-    /// Every installer and signed updater artifact is fully uploaded.
+    /// Every present OS has all its installers and signed updater artifacts
+    /// fully uploaded, and at least one OS is complete.
     pub fn is_complete(&self) -> bool {
-        self.artifacts().all(|a| self.signed(a).is_some())
-            && INSTALLERS.iter().all(|s| self.uploaded(s).is_some())
+        if self.assets.iter().any(|a| a.state != "uploaded") {
+            return false;
+        }
+        let mut any_complete = false;
+        for os in ALL_OS {
+            let os_present = self.assets.iter().any(|asset| {
+                ARTIFACTS.iter().filter(|a| a.os == os).any(|a| {
+                    asset.name.ends_with(a.suffix)
+                        || asset
+                            .name
+                            .ends_with(&format!("{}{SIGNATURE_SUFFIX}", a.suffix))
+                }) || OS_INSTALLERS
+                    .iter()
+                    .filter(|(o, _)| *o == os)
+                    .any(|(_, s)| asset.name.ends_with(s))
+            });
+            let os_complete = self
+                .artifacts()
+                .filter(|a| a.os == os)
+                .all(|a| self.signed(a).is_some())
+                && OS_INSTALLERS
+                    .iter()
+                    .filter(|(o, _)| *o == os)
+                    .all(|(_, s)| self.uploaded(s).is_some());
+            if os_present && !os_complete {
+                return false;
+            }
+            if os_complete {
+                any_complete = true;
+            }
+        }
+        any_complete
     }
 }
 
@@ -244,9 +293,9 @@ pub fn update_file(
     }
     let mut platforms = BTreeMap::new();
     for artifact in release.artifacts() {
-        let asset = release
-            .signed(artifact)
-            .ok_or_else(|| format!("{tag} lacks a signed asset"))?;
+        let Some(asset) = release.signed(artifact) else {
+            continue;
+        };
         let signature = signature(&format!("{}{SIGNATURE_SUFFIX}", asset.name))?
             .trim()
             .to_owned();
@@ -481,5 +530,25 @@ mod tests {
         assert!(check_tag("v2.0.0", "2.0.0-beta.1").is_err());
         assert!(check_tag("2.0.0", "2.0.0").is_err());
         assert!(check_tag("vnext", "2.0.0").is_err());
+    }
+
+    #[test]
+    fn allows_publishing_when_macos_is_absent() {
+        let mut r = release("v2.0.0-beta.5");
+        r.assets.retain(|a| {
+            !a.name.ends_with("_universal.app.tar.gz")
+                && !a.name.ends_with("_universal.app.tar.gz.sig")
+                && !a.name.ends_with("_universal.dmg")
+        });
+        assert!(r.is_complete());
+        let releases = [r.clone()];
+        assert_eq!(tags(&select(&releases)), (None, Some("v2.0.0-beta.5")));
+        let file = update_file(&r, |_| Ok("sig".to_owned())).unwrap();
+        assert!(file.platforms.contains_key("windows-x86_64"));
+        assert!(file.platforms.contains_key("linux-x86_64"));
+        assert!(file.platforms.contains_key("linux-x86_64-appimage"));
+        assert!(file.platforms.contains_key("linux-x86_64-deb"));
+        assert!(!file.platforms.contains_key("darwin-aarch64"));
+        assert!(!file.platforms.contains_key("darwin-x86_64"));
     }
 }
