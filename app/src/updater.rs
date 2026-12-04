@@ -326,6 +326,7 @@ impl Updater {
         }
 
         diagnostics::mark_clean_exit(&core.pool).await;
+        log::info!("installing update v{}", ready.version);
 
         if let Err(err) = apply_platform_install(&ready) {
             *self.ready.lock().unwrap_or_else(PoisonError::into_inner) = Some(ready);

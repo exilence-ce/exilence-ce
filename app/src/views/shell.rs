@@ -380,6 +380,7 @@ impl ShellView {
                         h_flex()
                             .gap_2()
                             .items_center()
+                            .occlude()
                             .map(|row| {
                                 let update_state =
                                     self.app_state.read(cx).ui.slices.update.state.clone();
