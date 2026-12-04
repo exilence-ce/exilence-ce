@@ -14,7 +14,7 @@ filter=()
 copies=${2:-16}
 rounds=${3:-20}
 
-bin=$(cargo test -p exilence-ce-ng --test core --locked --no-run --color never 2>&1 |
+bin=$(cargo test -p exilence-core --test core --locked --no-run --color never 2>&1 |
   sed -n 's/.*Executable .*(\(.*\))$/\1/p' | tail -n 1)
 bin=${bin//\\//}
 if [[ -z $bin ]]; then

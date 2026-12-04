@@ -35,6 +35,13 @@ pub enum Error {
     Parse(#[source] reqwest::Error),
 }
 
+impl Error {
+    /// Whether poe.ninja rejected the request with `429 Too Many Requests`.
+    pub fn is_rate_limited(&self) -> bool {
+        matches!(self, Self::Status(StatusCode::TOO_MANY_REQUESTS))
+    }
+}
+
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
         if error.is_decode() {

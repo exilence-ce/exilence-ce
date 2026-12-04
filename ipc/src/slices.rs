@@ -121,6 +121,15 @@ pub struct Prices {
     pub exalted_rate: Option<f64>,
     /// Chaos per Divine Orb, the custom price if set.
     pub divine_rate: Option<f64>,
+    /// Chaos per Mirror of Kalandra, the custom price if set.
+    #[serde(default)]
+    pub mirror_rate: Option<f64>,
+    /// PoE CDN icon URL for Divine Orb.
+    #[serde(default)]
+    pub divine_icon: Option<String>,
+    /// PoE CDN icon URL for Mirror of Kalandra.
+    #[serde(default)]
+    pub mirror_icon: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

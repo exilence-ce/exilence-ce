@@ -141,6 +141,7 @@ notification-snapshot-succeeded = Snapshot created successfully
 notification-snapshot-failed = Failed creating snapshot
 
 error-rate-limited = Rate limited. Try again in { $seconds } s.
+error-ninja-rate-limited = Rate limited by poe.ninja (429 Too Many Requests). Wait a moment and try again.
 error-busy = Wait until the running Snapshot has finished.
 error-not-ready = A snapshot can be taken once the session, stash tabs and prices have loaded.
 error-no-stash-tabs-selected = No stash tabs are selected for the profile

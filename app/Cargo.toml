@@ -1,0 +1,44 @@
+[package]
+name = "exilence-gpui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+distro-package = ["exilence-core/distro-package"]
+
+[dependencies]
+anyhow = "1"
+arboard = "3"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dirs = "7"
+exilence-core = { path = "../core" }
+futures = "0.3"
+gpui-kit = "0.12.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+ipc = { path = "../ipc" }
+log = { version = "0.4", features = ["std"] }
+minisign-verify = "0.3"
+ninja = { path = "../ninja" }
+open = "5"
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider"] }
+rfd = "0.17"
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tray-icon = { version = "0.25", default-features = false, features = ["ksni"] }
+
+[target."cfg(windows)".dependencies]
+winreg = "0.56"
+
+[build-dependencies]
+tauri-winres = "0.3"
+
+[dev-dependencies]
+tempfile = "3"

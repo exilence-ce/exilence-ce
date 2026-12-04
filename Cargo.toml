@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["wire", "domain", "ninja", "ipc", "src-tauri", "ui", "tools/release", "tools/ninja-drift"]
+members = ["wire", "domain", "ninja", "ipc", "core", "app", "tools/release", "tools/ninja-drift"]
 
 [workspace.package]
 # The app's version: the next release's. A `v*` tag must name it, and
@@ -17,3 +17,6 @@ expect_used = "warn"
 # profile covers `cargo test` too.
 [profile.dev]
 debug = 0
+
+[patch.crates-io]
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }

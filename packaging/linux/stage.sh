@@ -15,6 +15,6 @@ install -Dm755 "$binary" "$dest/usr/bin/exilence-ce-ng"
 install -Dm644 "$root/packaging/linux/exilence-ce-ng.desktop" \
   "$dest/usr/share/applications/exilence-ce-ng.desktop"
 for size in 32x32:32x32 128x128:128x128 256x256:128x128@2x; do
-  install -Dm644 "$root/src-tauri/icons/${size#*:}.png" \
+  install -Dm644 "$root/app/icons/${size#*:}.png" \
     "$dest/usr/share/icons/hicolor/${size%%:*}/apps/exilence-ce-ng.png"
 done

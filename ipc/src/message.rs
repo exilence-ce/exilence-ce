@@ -230,6 +230,8 @@ message_keys! {
     ErrorGggTokenExpired => "error-ggg-token-expired",
     /// [`crate::IpcError::RateLimited`]; `seconds`.
     ErrorRateLimited => "error-rate-limited",
+    /// [`crate::IpcError::NinjaRateLimited`].
+    ErrorNinjaRateLimited => "error-ninja-rate-limited",
     /// [`crate::IpcError::Busy`].
     ErrorBusy => "error-busy",
     /// [`crate::IpcError::Offline`].
