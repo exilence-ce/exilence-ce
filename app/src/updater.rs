@@ -347,6 +347,7 @@ fn apply_platform_install(ready: &Ready) -> Result<(), String> {
     std::fs::write(&path, &ready.bytes)
         .map_err(|e| format!("cannot write installer to {}: {e}", path.display()))?;
     std::process::Command::new(&path)
+        .arg("/S")
         .spawn()
         .map_err(|e| format!("cannot launch installer {}: {e}", path.display()))?;
     Ok(())

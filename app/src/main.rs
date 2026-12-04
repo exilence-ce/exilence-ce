@@ -32,14 +32,14 @@ use crate::desktop::{GpuiDesktop, HostCommand};
 use crate::state::AppState;
 use crate::views::shell::ShellView;
 
-const APP_DIR_NAME: &str = "exilence-ce-ng";
+const APP_DIR_NAME: &str = "com.exilence.exilence-ce-ng";
 
 struct TrayHolder(#[allow(dead_code)] Option<tray_icon::TrayIcon>);
 impl Global for TrayHolder {}
 
 fn resolve_data_dir() -> PathBuf {
-    dirs::data_local_dir()
-        .or_else(dirs::data_dir)
+    dirs::data_dir()
+        .or_else(dirs::data_local_dir)
         .unwrap_or_else(std::env::temp_dir)
         .join(APP_DIR_NAME)
 }
@@ -251,4 +251,14 @@ async fn open_core(
         updater::channel_choice(),
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_dir_matches_tauri_identifier() {
+        assert!(resolve_data_dir().ends_with("com.exilence.exilence-ce-ng"));
+    }
 }

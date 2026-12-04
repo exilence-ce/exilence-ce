@@ -145,94 +145,161 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - name: Install WebKitGTK and the tray library
+      - name: Install GPUI Linux dependencies and packaging tools
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev file
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfontconfig1-dev \
+            libfreetype-dev libwayland-dev rpm file
       # Per runner values stay in their step: on Windows a job-level `TARGETS`
       # hides the action's own `targets` (env names ignore case there).
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.os == 'macos-latest' && 'wasm32-unknown-unknown,aarch64-apple-darwin,x86_64-apple-darwin' || 'wasm32-unknown-unknown' }}
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: trunk
-      # Signs the update artifacts (not in a dry run); macOS is ad-hoc signed
-      # (tauri.conf.json).
-      - name: Build
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: Build and package
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ !inputs.dry_run && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ !inputs.dry_run && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
-          ARGS: ${{ matrix.os == 'windows-latest' && '--bundles nsis' || matrix.os == 'macos-latest' && '--target universal-apple-darwin --bundles app,dmg' || '--bundles appimage,deb,rpm' }}
-          CONFIG: '{"bundle":{"createUpdaterArtifacts":${{ !inputs.dry_run }}}}'
-          # linuxdeploy runs without FUSE.
-          APPIMAGE_EXTRACT_AND_RUN: 1
-        run: |
-          read -ra args <<< "$ARGS"
-          # An RPM version cannot hold a prerelease: betas ship no `.rpm`
-          # (tools/release, ADR 0006).
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          if [ "$RUNNER_OS" = Linux ] && [[ $version == *-* ]]; then
-            args=(--bundles appimage,deb)
-          fi
-          npx --yes @tauri-apps/cli@2.12.4 build "${args[@]}" \
-            --config "$CONFIG"
-      # The distro packages' binary (packaging/): the package manager updates
-      # it. Built after the bundles, which keep their own copy.
-      - name: Build the distro binary
-        if: runner.os == 'Linux'
-        run: npx --yes @tauri-apps/cli@2.12.4 build --no-bundle --features distro-package
-      # Names end as tools/release expects (ARTIFACTS, INSTALLERS); each
-      # update artifact goes up with its signature.
-      - name: Stage
-        env:
           VERSION: ${{ needs.check.outputs.version || 'dry-run' }}
           SIGNED: ${{ !inputs.dry_run }}
+          APPIMAGE_EXTRACT_AND_RUN: 1
         run: |
-          shopt -s nullglob
-          one() {
-            if [ "$#" -ne 1 ]; then
-              echo "::error::expected one file, found $#: $*" >&2
-              return 1
-            fi
-            printf '%s\n' "$1"
-          }
-          stage() {
-            cp "$1" "dist/Exilence-CE-NG_$VERSION$2"
-            if [ "${3-}" = signed ] && [ "$SIGNED" = true ]; then
-              cp "$1.sig" "dist/Exilence-CE-NG_$VERSION$2.sig"
+          pkg_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          mkdir -p dist
+
+          sign_asset() {
+            local file="$1"
+            if [ "$SIGNED" = true ]; then
+              npx --yes @tauri-apps/cli@2.12.4 signer sign --app-version "$VERSION" "$file"
             fi
           }
-          mkdir dist
+
           case "$RUNNER_OS" in
             Windows)
-              exe=$(one target/release/bundle/nsis/*-setup.exe)
-              stage "$exe" _x64-setup.exe signed
+              cargo build --release -p exilence-gpui --locked
+              out="dist/Exilence-CE-NG_${VERSION}_x64-setup.exe"
+              makensis \
+                -DVERSION="$pkg_version" \
+                -DBINARY="$(pwd)/target/release/exilence-gpui.exe" \
+                -DICON="$(pwd)/app/icons/icon.ico" \
+                -DOUTFILE="$(pwd)/$out" \
+                packaging/windows/installer.nsi
+              sign_asset "$out"
               ;;
             macOS)
-              bundle=target/universal-apple-darwin/release/bundle
-              dmg=$(one "$bundle"/dmg/*.dmg)
-              stage "$dmg" _universal.dmg
-              # The update archive exists only with updater artifacts, which
-              # a dry run does not create.
+              cargo build --release -p exilence-gpui --locked --target aarch64-apple-darwin
+              cargo build --release -p exilence-gpui --locked --target x86_64-apple-darwin
+              app_dir="bundle/Exilence CE NG.app"
+              mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
+              lipo -create \
+                target/aarch64-apple-darwin/release/exilence-gpui \
+                target/x86_64-apple-darwin/release/exilence-gpui \
+                -output "$app_dir/Contents/MacOS/exilence-ce-ng"
+              cp app/icons/icon.icns "$app_dir/Contents/Resources/icon.icns"
+              cat > "$app_dir/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDisplayName</key><string>Exilence CE NG</string>
+            <key>CFBundleExecutable</key><string>exilence-ce-ng</string>
+            <key>CFBundleIconFile</key><string>icon.icns</string>
+            <key>CFBundleIdentifier</key><string>com.exilence.exilence-ce-ng</string>
+            <key>CFBundleName</key><string>Exilence CE NG</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${pkg_version}</string>
+            <key>CFBundleVersion</key><string>${pkg_version}</string>
+            <key>CFBundleURLTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleURLName</key><string>com.exilence.exilence-ce-ng</string>
+                <key>CFBundleURLSchemes</key><array><string>exilence-ce-ng</string></array>
+              </dict>
+            </array>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+              codesign --force --deep --sign - "$app_dir"
+              hdiutil create -volname "Exilence CE NG" -srcfolder "$app_dir" -ov -format UDZO \
+                "dist/Exilence-CE-NG_${VERSION}_universal.dmg"
               if [ "$SIGNED" = true ]; then
-                app=$(one "$bundle"/macos/*.app.tar.gz)
-                stage "$app" _universal.app.tar.gz signed
+                tar -czf "dist/Exilence-CE-NG_${VERSION}_universal.app.tar.gz" -C bundle "Exilence CE NG.app"
+                sign_asset "dist/Exilence-CE-NG_${VERSION}_universal.app.tar.gz"
               fi
               ;;
             Linux)
-              image=$(one target/release/bundle/appimage/*.AppImage)
-              stage "$image" _amd64.AppImage signed
-              deb=$(one target/release/bundle/deb/*.deb)
-              stage "$deb" _amd64.deb signed
-              # Stable releases only (see Build).
-              for rpm in target/release/bundle/rpm/*.rpm; do
-                stage "$rpm" _x86_64.rpm signed
-              done
-              # What the AUR packages install (packaging/aur/).
-              packaging/linux/stage.sh target/release/exilence-ce-ng tarball
+              cargo build --release -p exilence-gpui --locked
+
+              # .deb
+              deb_root="pkg/deb"
+              packaging/linux/stage.sh target/release/exilence-gpui "$deb_root"
+              mkdir -p "$deb_root/DEBIAN"
+              cat > "$deb_root/DEBIAN/control" <<CONTROL
+          Package: exilence-ce-ng
+          Version: ${pkg_version}
+          Section: games
+          Priority: optional
+          Architecture: amd64
+          Maintainer: Exilence CE <exilencece@gmail.com>
+          Description: Net worth tracker for Path of Exile
+          CONTROL
+              deb_out="dist/Exilence-CE-NG_${VERSION}_amd64.deb"
+              dpkg-deb --build --root-owner-group "$deb_root" "$deb_out"
+              sign_asset "$deb_out"
+
+              # .AppImage
+              appdir="pkg/AppDir"
+              packaging/linux/stage.sh target/release/exilence-gpui "$appdir"
+              cat > "$appdir/AppRun" <<'APPRUN'
+          #!/bin/sh
+          HERE=$(dirname "$(readlink -f "$0")")
+          exec "$HERE/usr/bin/exilence-ce-ng" "$@"
+          APPRUN
+              chmod +x "$appdir/AppRun"
+              cp packaging/linux/exilence-ce-ng.desktop "$appdir/exilence-ce-ng.desktop"
+              cp app/icons/128x128@2x.png "$appdir/exilence-ce-ng.png"
+              curl -fsSL -o appimagetool.AppImage \
+                https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+              chmod +x appimagetool.AppImage
+              appimage_out="dist/Exilence-CE-NG_${VERSION}_amd64.AppImage"
+              ARCH=x86_64 ./appimagetool.AppImage "$appdir" "$appimage_out"
+              sign_asset "$appimage_out"
+
+              # .rpm (stable releases only: RPM versions cannot hold a prerelease).
+              if [[ $VERSION != *-* ]]; then
+                rpm_top="$(pwd)/pkg/rpm"
+                mkdir -p "$rpm_top"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+                packaging/linux/stage.sh target/release/exilence-gpui "$rpm_top/BUILDROOT/exilence-ce-ng-${pkg_version}-1.x86_64"
+                cat > "$rpm_top/SPECS/exilence-ce-ng.spec" <<SPEC
+          Name: exilence-ce-ng
+          Version: ${pkg_version}
+          Release: 1
+          Summary: Net worth tracker for Path of Exile
+          License: AGPL-3.0-only
+          BuildArch: x86_64
+
+          %description
+          Net worth tracker for Path of Exile.
+
+          %files
+          /usr/bin/exilence-ce-ng
+          /usr/share/applications/exilence-ce-ng.desktop
+          /usr/share/icons/hicolor/32x32/apps/exilence-ce-ng.png
+          /usr/share/icons/hicolor/128x128/apps/exilence-ce-ng.png
+          /usr/share/icons/hicolor/256x256/apps/exilence-ce-ng.png
+          SPEC
+                rpmbuild --define "_topdir $rpm_top" -bb "$rpm_top/SPECS/exilence-ce-ng.spec"
+                rpm_file=$(find "$rpm_top/RPMS" -name '*.rpm' | head -n 1)
+                rpm_out="dist/Exilence-CE-NG_${VERSION}_x86_64.rpm"
+                cp "$rpm_file" "$rpm_out"
+                sign_asset "$rpm_out"
+              fi
+
+              # Distro tarball (AUR).
+              cargo build --release -p exilence-gpui --locked --features distro-package
+              packaging/linux/stage.sh target/release/exilence-gpui tarball
               cp LICENSE tarball/
               tar -czf "dist/Exilence-CE-NG_${VERSION}_x86_64-linux.tar.gz" -C tarball .
               ;;
