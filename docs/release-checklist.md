@@ -160,7 +160,7 @@ One row per item of the Manual column of the per-feature table.
 | F15.1 | **Title bar**: title, version, update banner slot, ko-fi, support button, minimize, maximize/restore, close; main window size and position remembered (minimum 1150×800). | ☐ | ☐ | ☐ |
 | F15.2 | **Tray incl. sublabel (D13)**: tray menu Show, Check for Updates…, Donate, Discord / Help, Quit; left-click shows the window (where the OS supports it). The disabled item below Check for Updates… ("No updates available", "Update X available", "Downloading update…", "Update X ready to install") follows the real update state. | ☐ | ☐ | ☐ |
 | F15.3 | **Second instance**: starting the app again focuses the running window and opens no second one. | ☐ | ☐ | ☐ |
-| F15.4 | **Close action**: with "Minimize Exilence CE NG to the system tray" close hides to the tray; with "Exit Exilence CE NG completely" close quits. | ☐ | ☐ | ☐ |
+| F15.4 | **Close action**: with "Minimize Exilence CE NG to the system tray" close hides to the tray; with "Exit Exilence CE NG completely" close quits. Closing to exit, or the tray's Quit, while a Snapshot runs cancels it: the log shows `Snapshot cancelled for another operation`, then `quitting: the operation slot is held until exit`. | ☐ | ☐ | ☐ |
 | F15.5 | **Linux matrix**: the window renders without user action in every required [Linux matrix](#linux-matrix) environment (when the matrix runs). | — | — | ☐ |
 
 ### F16. Updates

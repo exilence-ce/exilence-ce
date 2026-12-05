@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use exilence_core::scheduler::Deadline;
-use exilence_core::{AppCore, DISTRO_PACKAGE, auth, diagnostics, github, snapshot};
+use exilence_core::{AppCore, DISTRO_PACKAGE, auth, diagnostics, github, slot};
 use ipc::slices::{ReleaseChannel, Update, UpdateState};
 use minisign_verify::{PublicKey, Signature};
 use semver::Version;
@@ -385,8 +385,7 @@ impl Updater {
         core: &Arc<AppCore>,
         host_tx: &mpsc::UnboundedSender<HostCommand>,
     ) -> Result<(), String> {
-        snapshot::cancel(core);
-        let _held = core.slot.hold().await;
+        let _held = slot::cancel_and_hold(core).await;
 
         let ready = self
             .ready

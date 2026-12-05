@@ -118,6 +118,15 @@ pub async fn cancel_and_hold(core: &AppCore) -> Held<'_> {
     Held::new(core, guard)
 }
 
+/// Before the app quits (F15, F16): cancels a running Snapshot, waits for any
+/// other holder to finish, and keeps the slot until the process exits, so no
+/// Snapshot or Profile change starts while it quits.
+pub async fn hold_until_exit(core: &AppCore) {
+    let held = cancel_and_hold(core).await;
+    log::info!("quitting: the operation slot is held until exit");
+    std::mem::forget(held);
+}
+
 fn set_running(core: &AppCore, running: bool) {
     core.store
         .update::<Status>(|s| s.operation_running = running);
