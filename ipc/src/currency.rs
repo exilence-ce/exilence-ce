@@ -22,9 +22,17 @@ impl NumberFormat {
     };
 
     /// `value` rounded to exactly `decimals` decimals, with a leading `-`
-    /// when negative. Never `-0`.
+    /// when negative. Never `-0`. A value exactly halfway rounds away from
+    /// zero, as legacy's `toFixed` and `Intl.NumberFormat` do.
     pub fn format(&self, value: f64, decimals: usize) -> String {
-        let fixed = format!("{:.*}", decimals, value.abs());
+        let abs = value.abs();
+        // Rust rounds an exact tie to even; the next double up rounds up.
+        let abs = if is_tie(abs, decimals) {
+            abs.next_up()
+        } else {
+            abs
+        };
+        let fixed = format!("{:.*}", decimals, abs);
         let (integer, fraction) = fixed.split_once('.').unwrap_or((&fixed, ""));
         let negative = value < 0.0 && fixed.bytes().any(|b| matches!(b, b'1'..=b'9'));
         let mut text = String::with_capacity(fixed.len() + integer.len() / 3 + 1);
@@ -43,6 +51,22 @@ impl NumberFormat {
         }
         text
     }
+}
+
+/// Whether `value` lies exactly halfway between two numbers with `decimals`
+/// decimals, i.e. `value × 2 × 10^decimals` is an odd integer.
+fn is_tie(value: f64, decimals: usize) -> bool {
+    let bits = value.to_bits();
+    let biased = ((bits >> 52) & 0x7ff) as i64;
+    if biased == 0 || biased == 0x7ff {
+        return false;
+    }
+    // value = mantissa × 2^exponent, so value × 2 × 10^d is
+    // (mantissa / 2^tz) × 5^d × 2^(tz + exponent + 1 + d): odd exactly when
+    // that power of 2 is 2^0.
+    let mantissa = (bits & ((1 << 52) - 1)) | (1 << 52);
+    let exponent = biased - 1075;
+    i64::from(mantissa.trailing_zeros()) + exponent + 1 + decimals as i64 == 0
 }
 
 /// Chaos per unit of `currency`: 1 for chaos, else the active price
@@ -169,6 +193,21 @@ mod tests {
             group: None,
         };
         assert_eq!(ungrouped.format(1234.5, 2), "1234,50");
+    }
+
+    #[test]
+    fn f9_exact_halves_round_away_from_zero_like_legacy() {
+        let en = NumberFormat::ENGLISH;
+        // Exactly halfway: legacy's toFixed rounds up, Rust's to even.
+        assert_eq!(en.format(0.125, 2), "0.13");
+        assert_eq!(en.format(0.375, 2), "0.38");
+        assert_eq!(en.format(-0.125, 2), "-0.13");
+        assert_eq!(en.format(2.5, 0), "3");
+        assert_eq!(en.format(0.25, 1), "0.3");
+        // Not exactly halfway: the double below the half stays down.
+        assert_eq!(en.format(0.285, 2), "0.28");
+        assert_eq!(en.format(1.005, 2), "1.00");
+        assert_eq!(en.format(0.0, 2), "0.00");
     }
 
     #[test]

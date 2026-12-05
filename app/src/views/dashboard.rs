@@ -169,14 +169,41 @@ fn hidden_columns(settings: &Settings) -> &[ItemColumn] {
         .map_or(&[], |p| p.hidden_columns.as_slice())
 }
 
+/// What the item table shows (F11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TableMode {
+    /// The latest Snapshot's items.
+    Latest,
+    /// The differences between the two compared Snapshots, the Group's too.
+    Comparison,
+    /// The selected Group players' merged items, which have no tabs.
+    Group,
+}
+
+impl TableMode {
+    fn new(comparison: bool, group: bool) -> Self {
+        if comparison {
+            Self::Comparison
+        } else if group {
+            Self::Group
+        } else {
+            Self::Latest
+        }
+    }
+}
+
 /// The columns the item table shows, in display order: all but the active
-/// preset's hidden ones. Comparison also leaves out Tabs and Cumulative.
-pub fn visible_columns(settings: &Settings, comparison: bool) -> Vec<ItemColumn> {
+/// preset's hidden ones. A Group leaves out Tabs, Comparison also Cumulative.
+pub fn visible_columns(settings: &Settings, mode: TableMode) -> Vec<ItemColumn> {
     let hidden = hidden_columns(settings);
     ItemColumn::ALL
         .into_iter()
         .filter(|c| !hidden.contains(c))
-        .filter(|c| !comparison || !matches!(c, ItemColumn::Tabs | ItemColumn::Cumulative))
+        .filter(|c| match mode {
+            TableMode::Latest => true,
+            TableMode::Group => *c != ItemColumn::Tabs,
+            TableMode::Comparison => !matches!(c, ItemColumn::Tabs | ItemColumn::Cumulative),
+        })
         .collect()
 }
 
@@ -390,9 +417,9 @@ struct TableLayout {
 }
 
 impl TableLayout {
-    fn new(settings: &Settings, comparison: bool) -> Self {
+    fn new(settings: &Settings, mode: TableMode) -> Self {
         Self {
-            visible: visible_columns(settings, comparison),
+            visible: visible_columns(settings, mode),
             sort: settings.item_table_sort,
             widths: settings.item_table_column_widths.clone(),
             page_size: settings.item_table_page_size,
@@ -824,7 +851,7 @@ impl DashboardView {
             (
                 state.locale.key(MessageKey::ItemTableSearch),
                 TableTexts::new(&state.locale, state.ui.slices.settings.currency),
-                TableLayout::new(&state.ui.slices.settings, false),
+                TableLayout::new(&state.ui.slices.settings, TableMode::Latest),
             )
         };
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(search_placeholder));
@@ -862,17 +889,23 @@ impl DashboardView {
         this
     }
 
+    /// What the item table shows now.
+    fn table_mode(&self, state: &AppState) -> TableMode {
+        TableMode::new(self.comparison_mode, state.ui.slices.items.group_combined)
+    }
+
     fn sync_table(&mut self, cx: &mut Context<Self>) {
         let filter_text = self.search_input.read(cx).value().to_string();
         let (rows, tabs, currency, texts, prices, layout) = {
             let state = self.app_state.read(cx);
-            let source = if self.comparison_mode {
+            let mode = self.table_mode(state);
+            let source = if mode == TableMode::Comparison {
                 &state.ui.slices.items.comparison_rows
             } else {
                 &state.ui.slices.items.rows
             };
             let mut filtered = filter_rows(source, &state.ui.slices.items.tabs, &filter_text);
-            if !self.comparison_mode && !self.excluded_tabs.is_empty() {
+            if mode == TableMode::Latest && !self.excluded_tabs.is_empty() {
                 filtered.retain(|row| {
                     row.tabs.is_empty()
                         || row
@@ -887,7 +920,7 @@ impl DashboardView {
                 state.ui.slices.settings.currency,
                 TableTexts::new(&state.locale, state.ui.slices.settings.currency),
                 state.ui.slices.prices.clone(),
-                TableLayout::new(&state.ui.slices.settings, self.comparison_mode),
+                TableLayout::new(&state.ui.slices.settings, mode),
             )
         };
         self.table_state.update(cx, |table, cx| {
@@ -1499,6 +1532,11 @@ impl DashboardView {
             .key(MessageKey::ItemTableShowTabFilter)
             .to_uppercase();
         let export_label = locale.key(MessageKey::ItemTableExport).to_uppercase();
+        let mode = self.table_mode(state);
+        // Comparison has no column choice or export; only the latest
+        // Snapshot's items have tabs to filter by.
+        let columns_disabled = mode == TableMode::Comparison;
+        let filter_disabled = mode != TableMode::Latest;
         let no_tabs_text = SharedString::from(locale.key(MessageKey::ItemTableNoTabs));
         let empty_text = locale.key(MessageKey::ItemTableEmpty);
         let header_title = locale
@@ -1510,7 +1548,7 @@ impl DashboardView {
             .to_uppercase();
         let toggle_items_state = self.app_state.clone();
         let export_state = self.app_state.clone();
-        let export_disabled = row_keys.is_empty();
+        let export_disabled = row_keys.is_empty() || mode == TableMode::Comparison;
         let items_open = snap.items_open;
         let comparison = self.comparison_mode;
         let excluded_tabs = self.excluded_tabs.clone();
@@ -1532,120 +1570,127 @@ impl DashboardView {
         let columns_state = self.app_state.clone();
         let column_texts = texts.clone();
 
-        let columns_popover = Popover::new("edit-columns-pop")
-            .anchor(Anchor::TopRight)
-            .trigger(
-                Button::new("edit-columns-btn")
-                    .primary()
-                    .small()
-                    .icon(IconName::Columns3)
-                    .label(edit_columns_label),
-            )
-            .content(move |_, _, _| {
-                let mut preset_buttons = h_flex().flex_wrap().gap_1();
-                for (ix, (name, label)) in presets.iter().enumerate() {
-                    let state = columns_state.clone();
-                    let chosen = name.clone();
-                    let btn = Button::new(("col-preset", ix))
-                        .xsmall()
-                        .label(label.clone())
-                        .on_click(move |_, _, cx| {
-                            state.read(cx).update_settings(SettingsPatch {
-                                item_table_active_preset: Some(chosen.clone()),
-                                ..SettingsPatch::default()
+        let columns_trigger = Button::new("edit-columns-btn")
+            .small()
+            .icon(IconName::Columns3)
+            .label(edit_columns_label);
+        let columns_control = if columns_disabled {
+            columns_trigger.outline().disabled(true).into_any_element()
+        } else {
+            Popover::new("edit-columns-pop")
+                .anchor(Anchor::TopRight)
+                .trigger(columns_trigger.primary())
+                .content(move |_, _, _| {
+                    let mut preset_buttons = h_flex().flex_wrap().gap_1();
+                    for (ix, (name, label)) in presets.iter().enumerate() {
+                        let state = columns_state.clone();
+                        let chosen = name.clone();
+                        let btn = Button::new(("col-preset", ix))
+                            .xsmall()
+                            .label(label.clone())
+                            .on_click(move |_, _, cx| {
+                                state.read(cx).update_settings(SettingsPatch {
+                                    item_table_active_preset: Some(chosen.clone()),
+                                    ..SettingsPatch::default()
+                                });
                             });
+                        preset_buttons = preset_buttons.child(if *name == active_preset {
+                            btn.primary()
+                        } else {
+                            btn.ghost()
                         });
-                    preset_buttons = preset_buttons.child(if *name == active_preset {
-                        btn.primary()
-                    } else {
-                        btn.ghost()
-                    });
-                }
-                let mut list = v_flex().gap_2();
-                for col in ItemColumn::ALL {
-                    let shown = !hidden.contains(&col);
-                    let state = columns_state.clone();
-                    list = list.child(
-                        Checkbox::new(("col-vis", col as usize))
-                            .label(column_texts.header(col))
-                            .checked(shown)
-                            .disabled(shown && shown_count == 1)
-                            .on_change(move |_, _, cx| {
-                                let state = state.read(cx);
-                                if let Some(presets) = toggle_column(&state.ui.slices.settings, col)
-                                {
-                                    state.update_settings(SettingsPatch {
-                                        item_table_presets: Some(presets),
-                                        ..SettingsPatch::default()
-                                    });
-                                }
-                            }),
-                    );
-                }
-                v_flex()
-                    .w(ui_px(320.))
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme::text_secondary())
-                            .child(preset_title.clone()),
-                    )
-                    .child(preset_buttons)
-                    .child(
-                        div()
-                            .pt_2()
-                            .text_xs()
-                            .text_color(theme::text_secondary())
-                            .child(columns_title.clone()),
-                    )
-                    .child(list)
-            });
-
-        let filter_popover = Popover::new("create-filter-pop")
-            .anchor(Anchor::TopRight)
-            .trigger(
-                Button::new("create-filter-btn")
-                    .primary()
-                    .small()
-                    .icon(IconName::ListFilter)
-                    .label(create_filter_label),
-            )
-            .content(move |_, _, _| {
-                let mut list = v_flex().min_w(ui_px(200.)).gap_2();
-                if tabs.is_empty() {
-                    list = list.child(
-                        div()
-                            .text_xs()
-                            .text_color(theme::text_secondary())
-                            .child(no_tabs_text.clone()),
-                    );
-                } else {
-                    for (tab_ix, tab) in tabs.iter().enumerate() {
-                        let tab_idx_u32 = tab_ix as u32;
-                        let included = !excluded_tabs.contains(&tab_idx_u32);
-                        let view = view_filter.clone();
+                    }
+                    let mut list = v_flex().gap_2();
+                    for col in ItemColumn::ALL {
+                        let shown = !hidden.contains(&col);
+                        let state = columns_state.clone();
                         list = list.child(
-                            Checkbox::new(("tab-filter", tab_ix))
-                                .label(tab.name.clone())
-                                .checked(included)
+                            Checkbox::new(("col-vis", col as usize))
+                                .label(column_texts.header(col))
+                                .checked(shown)
+                                .disabled(shown && shown_count == 1)
                                 .on_change(move |_, _, cx| {
-                                    view.update(cx, |this, cx| {
-                                        if !this.excluded_tabs.remove(&tab_idx_u32) {
-                                            this.excluded_tabs.insert(tab_idx_u32);
-                                        }
-                                        this.show_first_page(cx);
-                                    });
+                                    let state = state.read(cx);
+                                    if let Some(presets) =
+                                        toggle_column(&state.ui.slices.settings, col)
+                                    {
+                                        state.update_settings(SettingsPatch {
+                                            item_table_presets: Some(presets),
+                                            ..SettingsPatch::default()
+                                        });
+                                    }
                                 }),
                         );
                     }
-                }
-                div()
-                    .id("tab-filter-scroll")
-                    .max_h(ui_px(260.))
-                    .overflow_y_scroll()
-                    .child(list)
-            });
+                    v_flex()
+                        .w(ui_px(320.))
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme::text_secondary())
+                                .child(preset_title.clone()),
+                        )
+                        .child(preset_buttons)
+                        .child(
+                            div()
+                                .pt_2()
+                                .text_xs()
+                                .text_color(theme::text_secondary())
+                                .child(columns_title.clone()),
+                        )
+                        .child(list)
+                })
+                .into_any_element()
+        };
+
+        let filter_trigger = Button::new("create-filter-btn")
+            .small()
+            .icon(IconName::ListFilter)
+            .label(create_filter_label);
+        let filter_control = if filter_disabled {
+            filter_trigger.outline().disabled(true).into_any_element()
+        } else {
+            Popover::new("create-filter-pop")
+                .anchor(Anchor::TopRight)
+                .trigger(filter_trigger.primary())
+                .content(move |_, _, _| {
+                    let mut list = v_flex().min_w(ui_px(200.)).gap_2();
+                    if tabs.is_empty() {
+                        list = list.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme::text_secondary())
+                                .child(no_tabs_text.clone()),
+                        );
+                    } else {
+                        for (tab_ix, tab) in tabs.iter().enumerate() {
+                            let tab_idx_u32 = tab_ix as u32;
+                            let included = !excluded_tabs.contains(&tab_idx_u32);
+                            let view = view_filter.clone();
+                            list = list.child(
+                                Checkbox::new(("tab-filter", tab_ix))
+                                    .label(tab.name.clone())
+                                    .checked(included)
+                                    .on_change(move |_, _, cx| {
+                                        view.update(cx, |this, cx| {
+                                            if !this.excluded_tabs.remove(&tab_idx_u32) {
+                                                this.excluded_tabs.insert(tab_idx_u32);
+                                            }
+                                            this.show_first_page(cx);
+                                        });
+                                    }),
+                            );
+                        }
+                    }
+                    div()
+                        .id("tab-filter-scroll")
+                        .max_h(ui_px(260.))
+                        .overflow_y_scroll()
+                        .child(list)
+                })
+                .into_any_element()
+        };
 
         v_flex()
             .when(items_open, |card| card.flex_1().min_h_0())
@@ -1793,14 +1838,14 @@ impl DashboardView {
                                     h_flex()
                                         .gap_2()
                                         .items_center()
-                                        .child(columns_popover)
-                                        .child(filter_popover)
+                                        .child(columns_control)
+                                        .child(filter_control)
                                         .child({
                                             let btn = Button::new("export-csv")
                                                 .small()
                                                 .icon(IconName::Download)
                                                 .label(export_label)
-                                                .disabled(row_keys.is_empty())
+                                                .disabled(export_disabled)
                                                 .on_click(move |_, _, cx| {
                                                     let core =
                                                         Arc::clone(&export_state.read(cx).core);
@@ -2654,7 +2699,7 @@ mod tests {
 
     #[test]
     fn compute_column_widths_scales_wide_and_respects_minimums() {
-        let cols = visible_columns(&Settings::default(), false);
+        let cols = visible_columns(&Settings::default(), TableMode::Latest);
         let wide = compute_column_widths(&cols, &BTreeMap::new(), 1600.0);
         let wide_sum: f32 = wide.iter().map(|(_, w)| *w).sum();
         assert!((wide_sum - 1600.0).abs() < 0.01);
@@ -2667,7 +2712,7 @@ mod tests {
 
     #[test]
     fn f11_a_resized_column_keeps_its_width_and_the_rest_fill_the_table() {
-        let cols = visible_columns(&Settings::default(), false);
+        let cols = visible_columns(&Settings::default(), TableMode::Latest);
         let resized = BTreeMap::from([(ItemColumn::Name, 400)]);
         let widths = compute_column_widths(&cols, &resized, 1600.0);
         assert_eq!(
@@ -2683,7 +2728,7 @@ mod tests {
         use ItemColumn::*;
         let mut settings = Settings::default();
         assert_eq!(
-            visible_columns(&settings, false),
+            visible_columns(&settings, TableMode::Latest),
             [
                 Icon, Name, Tabs, Links, Quantity, Trend, Price, Total, Cumulative
             ]
@@ -2691,14 +2736,36 @@ mod tests {
 
         settings.item_table_active_preset = "catalysts".to_owned();
         assert_eq!(
-            visible_columns(&settings, false),
+            visible_columns(&settings, TableMode::Latest),
             [
                 Icon, Name, Tabs, Corrupted, Links, Quality, Level, Trend, Total, Cumulative
             ]
         );
         assert_eq!(
-            visible_columns(&settings, true),
+            visible_columns(&settings, TableMode::Comparison),
             [Icon, Name, Corrupted, Links, Quality, Level, Trend, Total]
+        );
+    }
+
+    #[test]
+    fn f11_a_group_table_leaves_out_tabs_whatever_the_preset() {
+        let mut settings = Settings::default();
+        for preset in settings.item_table_presets.clone() {
+            settings.item_table_active_preset = preset.name;
+            let latest = visible_columns(&settings, TableMode::Latest);
+            let group = visible_columns(&settings, TableMode::Group);
+            assert!(!group.contains(&ItemColumn::Tabs));
+            let expected: Vec<_> = latest
+                .into_iter()
+                .filter(|c| *c != ItemColumn::Tabs)
+                .collect();
+            assert_eq!(group, expected);
+        }
+        // An unknown preset hides nothing; the Group still leaves out Tabs.
+        settings.item_table_active_preset = "none".to_owned();
+        assert_eq!(
+            visible_columns(&settings, TableMode::Group).len(),
+            ItemColumn::ALL.len() - 1
         );
     }
 
