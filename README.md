@@ -45,7 +45,7 @@ The AppImage, `.deb` and `.rpm` run on Linux x64 with glibc 2.39 or newer: Ubunt
 
 ### Net worth overlay on Wayland and tiling window managers
 
-On a Wayland session Exilence CE NG runs natively, where the Net worth overlay cannot keep itself on top of the game. Started without `WAYLAND_DISPLAY` it runs through XWayland instead: `env -u WAYLAND_DISPLAY ./Exilence-CE-NG.AppImage`. The overlay's window title is always `Exilence CE NG Overlay`. Tiling window managers need rules matched on it:
+On a Wayland session Exilence CE NG runs through XWayland, where the Net worth overlay can keep itself on top of the game. To run it natively on Wayland instead, start it with `EXILENCE_WAYLAND=1` (for example `EXILENCE_WAYLAND=1 ./Exilence-CE-NG.AppImage`); there the overlay cannot keep itself on top. Sessions without XWayland always run natively. The overlay's window title is always `Exilence CE NG Overlay`. Tiling window managers need rules matched on it:
 
 Hyprland (0.53 or newer, `hyprland.conf`; adjust `move` to where the overlay should sit):
 
