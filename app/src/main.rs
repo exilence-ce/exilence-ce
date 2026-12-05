@@ -36,6 +36,28 @@ use crate::views::shell::ShellView;
 
 const APP_DIR_NAME: &str = "com.exilence.exilence-ce-ng";
 
+/// Set to `1`, it runs the app natively on Wayland instead of through XWayland.
+#[cfg(target_os = "linux")]
+const NATIVE_WAYLAND_VAR: &str = "EXILENCE_WAYLAND";
+
+/// The display servers the app may connect to on Linux, given the values of
+/// [`NATIVE_WAYLAND_VAR`] and `DISPLAY`: under a Wayland session it runs
+/// through XWayland, where the overlay can keep itself on top, unless the user
+/// opted in to native Wayland or there is no X server.
+#[cfg(target_os = "linux")]
+fn linux_windowing(
+    native_wayland: Option<&std::ffi::OsStr>,
+    x11_display: Option<&std::ffi::OsStr>,
+) -> gpui_kit::WindowingModes {
+    let opted_in = native_wayland.is_some_and(|value| value == "1");
+    let has_x11 = x11_display.is_some_and(|display| !display.is_empty());
+    if opted_in || !has_x11 {
+        gpui_kit::WindowingModes::all()
+    } else {
+        gpui_kit::WindowingModes::all() - gpui_kit::WindowingModes::WAYLAND
+    }
+}
+
 struct TrayHolder(Option<tray::Tray>);
 impl Global for TrayHolder {}
 
@@ -81,13 +103,15 @@ fn open_main_window(
     cx: &mut App,
 ) -> gpui_kit::Result<AnyWindowHandle> {
     let title = app_state.read(cx).locale.key(MessageKey::AppTitle);
-    let options = window_state::load(data_dir).to_window_options(title.into());
+    let options = window_state::MAIN_WINDOW
+        .load(data_dir)
+        .to_window_options(title.into());
     let save_dir = data_dir.to_path_buf();
     let state_for_close = app_state.clone();
     let (handle, _) = gpui_kit::open_window(options, cx, move |window, cx| {
         window.on_window_should_close(cx, move |window: &mut Window, cx| {
-            let bounds = window_state::capture(window);
-            if let Err(error) = window_state::save(&save_dir, &bounds) {
+            let bounds = window_state::MAIN_WINDOW.capture(window);
+            if let Err(error) = window_state::MAIN_WINDOW.save(&save_dir, &bounds) {
                 log::warn!("cannot save window state: {error}");
             }
             let state = state_for_close.read(cx);
@@ -188,7 +212,14 @@ fn main() {
     let ui_updater = Arc::clone(&updater);
     let ui_host_tx = host_tx.clone();
 
-    let mut app = gpui_kit::application()
+    #[cfg(target_os = "linux")]
+    let app = gpui_kit::platform::linux(linux_windowing(
+        std::env::var_os(NATIVE_WAYLAND_VAR).as_deref(),
+        std::env::var_os("DISPLAY").as_deref(),
+    ));
+    #[cfg(not(target_os = "linux"))]
+    let app = gpui_kit::application();
+    let mut app = app
         .with_quit_mode(QuitMode::Explicit)
         .with_assets(gpui_kit::assets::AllAssets);
     match http_client::ReqwestHttpClient::new(runtime.handle().clone()) {
@@ -329,5 +360,28 @@ mod tests {
     #[test]
     fn data_dir_matches_tauri_identifier() {
         assert!(resolve_data_dir().ends_with("com.exilence.exilence-ce-ng"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn f15_wayland_sessions_run_through_xwayland_unless_opted_in() {
+        use std::ffi::OsStr;
+
+        use gpui_kit::WindowingModes;
+
+        let x11 = Some(OsStr::new(":0"));
+        let xwayland = WindowingModes::X11 | WindowingModes::HEADLESS;
+        assert_eq!(linux_windowing(None, x11), xwayland);
+        assert_eq!(linux_windowing(Some(OsStr::new("0")), x11), xwayland);
+        assert_eq!(
+            linux_windowing(Some(OsStr::new("1")), x11),
+            WindowingModes::all()
+        );
+        // Without an X server, Wayland is the only display server left.
+        assert_eq!(linux_windowing(None, None), WindowingModes::all());
+        assert_eq!(
+            linux_windowing(None, Some(OsStr::new(""))),
+            WindowingModes::all()
+        );
     }
 }
