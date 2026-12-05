@@ -27,7 +27,7 @@ use exilence_core::{
 };
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Global, QuitMode, Window};
 use ipc::MessageKey;
-use ipc::slices::{ExitAction, LoginState, Session};
+use ipc::slices::{ExitAction, LoginState, Session, UpdateState};
 use tokio::sync::mpsc;
 
 use crate::desktop::{GpuiDesktop, HostCommand};
@@ -36,8 +36,21 @@ use crate::views::shell::ShellView;
 
 const APP_DIR_NAME: &str = "com.exilence.exilence-ce-ng";
 
-struct TrayHolder(#[allow(dead_code)] Option<tray_icon::TrayIcon>);
+struct TrayHolder(Option<tray::Tray>);
 impl Global for TrayHolder {}
+
+/// Shows the `update` slice's state in the tray when it changed since `shown`.
+fn show_update_state(app_state: &Entity<AppState>, shown: &mut UpdateState, cx: &App) {
+    let state = app_state.read(cx);
+    let update = &state.ui.slices.update.state;
+    if update == shown {
+        return;
+    }
+    if let Some(tray) = &cx.global::<TrayHolder>().0 {
+        tray.show_update_state(update, &state.locale);
+    }
+    *shown = update.clone();
+}
 
 fn resolve_data_dir() -> PathBuf {
     dirs::data_dir()
@@ -205,6 +218,12 @@ fn main() {
             ui_host_tx.clone(),
             cx,
         );
+        let mut shown_update = UpdateState::None;
+        show_update_state(&app_state, &mut shown_update, cx);
+        cx.observe(&app_state, move |state, cx| {
+            show_update_state(&state, &mut shown_update, cx);
+        })
+        .detach();
 
         let main_window: Rc<RefCell<Option<AnyWindowHandle>>> = Rc::new(RefCell::new(None));
         match open_main_window(app_state.clone(), &ui_data_dir, has_tray, cx) {

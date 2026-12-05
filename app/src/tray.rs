@@ -1,7 +1,8 @@
 //! System tray icon and menu for `exilence-gpui`.
 
 use exilence_core::links;
-use ipc::{Locale, MessageKey, links as allowed_links};
+use ipc::slices::UpdateState;
+use ipc::{Locale, Message, MessageKey, links as allowed_links};
 use tokio::sync::mpsc;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -67,8 +68,43 @@ fn enable_windows_dark_menus() {
     log::info!("dark tray menus: {outcome}");
 }
 
+/// The tray icon, and the menu item showing the update state when this build
+/// checks for updates.
+pub struct Tray {
+    _icon: TrayIcon,
+    update_state: Option<MenuItem>,
+}
+
+impl Tray {
+    /// Shows `state` in the update-state item.
+    pub fn show_update_state(&self, state: &UpdateState, locale: &Locale) {
+        if let Some(item) = &self.update_state {
+            item.set_text(locale.text(&update_state_text(state)));
+        }
+    }
+}
+
+/// The text of the disabled item below "Check for Updates…": what the
+/// updater has (D13).
+pub fn update_state_text(state: &UpdateState) -> Message {
+    match state {
+        UpdateState::None => Message::new(MessageKey::TrayUpdateNone),
+        UpdateState::Available { version } => {
+            Message::new(MessageKey::TrayUpdateAvailable).arg("version", version.as_str())
+        }
+        UpdateState::Downloading { version, percent } => {
+            Message::new(MessageKey::TrayUpdateDownloading)
+                .arg("version", version.as_str())
+                .arg("percent", u32::from(*percent))
+        }
+        UpdateState::Ready { version } => {
+            Message::new(MessageKey::TrayUpdateReady).arg("version", version.as_str())
+        }
+    }
+}
+
 /// Builds the system tray icon and wires menu/click events to `host_tx`.
-pub fn create(host_tx: mpsc::UnboundedSender<HostCommand>) -> Result<TrayIcon, String> {
+pub fn create(host_tx: mpsc::UnboundedSender<HostCommand>) -> Result<Tray, String> {
     #[cfg(target_os = "windows")]
     enable_windows_dark_menus();
 
@@ -78,6 +114,11 @@ pub fn create(host_tx: mpsc::UnboundedSender<HostCommand>) -> Result<TrayIcon, S
         CHECK_UPDATES_ID,
         locale.key(MessageKey::TrayCheckForUpdates),
         true,
+        None,
+    );
+    let update_state = MenuItem::new(
+        locale.text(&update_state_text(&UpdateState::None)),
+        false,
         None,
     );
     let donate = MenuItem::with_id(DONATE_ID, locale.key(MessageKey::TrayDonate), true, None);
@@ -95,6 +136,7 @@ pub fn create(host_tx: mpsc::UnboundedSender<HostCommand>) -> Result<TrayIcon, S
         Menu::with_items(&[
             &show,
             &check_updates,
+            &update_state,
             &sep1,
             &donate,
             &discord,
@@ -149,7 +191,10 @@ pub fn create(host_tx: mpsc::UnboundedSender<HostCommand>) -> Result<TrayIcon, S
         .build()
         .map_err(|error| format!("cannot create tray icon: {error}"))?;
     log::info!("tray icon created");
-    Ok(tray)
+    Ok(Tray {
+        _icon: tray,
+        update_state: crate::updater::ENABLED.then_some(update_state),
+    })
 }
 
 #[cfg(test)]
@@ -162,5 +207,31 @@ mod tests {
         let (width, height) = img.dimensions();
         assert!(width > 0 && height > 0);
         assert!(decode_icon().is_ok());
+    }
+
+    #[test]
+    fn d13_tray_update_state_follows_the_updater() {
+        let locale = Locale::english();
+        let text = |state: UpdateState| locale.text(&update_state_text(&state));
+        assert_eq!(text(UpdateState::None), "No updates available");
+        assert_eq!(
+            text(UpdateState::Available {
+                version: "2.0.1".to_owned()
+            }),
+            "Update 2.0.1 available"
+        );
+        assert_eq!(
+            text(UpdateState::Downloading {
+                version: "2.0.1".to_owned(),
+                percent: 40
+            }),
+            "Downloading update 2.0.1: 40 %"
+        );
+        assert_eq!(
+            text(UpdateState::Ready {
+                version: "2.0.1".to_owned()
+            }),
+            "Update 2.0.1 ready to install"
+        );
     }
 }
