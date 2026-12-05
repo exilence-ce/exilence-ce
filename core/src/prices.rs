@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use domain::pricing::{self, CustomPrice, PriceEntry, PriceKey};
 use ipc::command::{self, PriceTableRow};
-use ipc::slices::{PriceAvailability, PriceTrend, Prices, Profiles, Status};
+use ipc::slices::{PriceAvailability, PriceTrend, Prices, Profiles, Status, TrendPoint};
 use ipc::{Field, IpcError, MessageKey};
 use ninja::Overviews;
 use sqlx::SqlitePool;
@@ -356,7 +356,7 @@ pub async fn price_table(
             key: ipc_key(&entry.key),
             price: entry.calculated,
             custom_price: custom.get(&entry.key).copied(),
-            trend: trend(entry),
+            trend: trend(entry, entry.calculated),
             ninja_url: entry
                 .details_page
                 .as_deref()
@@ -365,16 +365,27 @@ pub async fn price_table(
         .collect())
 }
 
-/// The "Price last 7 days" of `entry`, if poe.ninja has one (D3).
-pub fn trend(entry: &PriceEntry) -> Option<PriceTrend> {
-    entry
-        .sparkline
-        .as_ref()
-        .filter(|s| !s.data.is_empty())
-        .map(|s| PriceTrend {
-            points: s.data.clone(),
-            change: s.total_change,
-        })
+/// The "Price last 7 days" of `entry`, if poe.ninja has one (D3), with each
+/// day's price in chaos (F11): `price` on the newest day with data, the
+/// other days moved from it by their change against the first day.
+pub fn trend(entry: &PriceEntry, price: f64) -> Option<PriceTrend> {
+    let sparkline = entry.sparkline.as_ref().filter(|s| !s.data.is_empty())?;
+    let newest = sparkline.data.iter().rev().find_map(|p| *p).unwrap_or(0.0);
+    let factor = 1.0 + newest / 100.0;
+    let first_day = if factor > 0.01 { price / factor } else { price };
+    Some(PriceTrend {
+        points: sparkline
+            .data
+            .iter()
+            .map(|p| {
+                p.map(|percent| TrendPoint {
+                    percent,
+                    chaos: (first_day * (1.0 + percent / 100.0)).max(0.0),
+                })
+            })
+            .collect(),
+        change: sparkline.total_change,
+    })
 }
 
 /// `set_custom_price(price_league, key, value)`: stores `value` as the
@@ -468,5 +479,45 @@ fn ipc_key(key: &PriceKey) -> command::PriceKey {
         corrupted: key.corrupted,
         elder: key.elder,
         shaper: key.shaper,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use domain::pricing::Sparkline;
+
+    use super::*;
+
+    fn entry(data: Vec<Option<f64>>, total_change: f64) -> PriceEntry {
+        PriceEntry {
+            sparkline: Some(Sparkline { data, total_change }),
+            ..PriceEntry::default()
+        }
+    }
+
+    /// Each day's chaos price of `entry`'s trend at today's `price`.
+    fn chaos(entry: &PriceEntry, price: f64) -> Vec<Option<f64>> {
+        let trend = trend(entry, price).unwrap();
+        trend.points.iter().map(|p| p.map(|p| p.chaos)).collect()
+    }
+
+    #[test]
+    fn f11_a_trend_prices_each_day_from_todays_price_and_its_change() {
+        // +50 % since the first day, 150 chaos today: 100 chaos then.
+        let rising = entry(vec![Some(0.0), None, Some(25.0), Some(50.0)], 50.0);
+        assert_eq!(
+            chaos(&rising, 150.0),
+            [Some(100.0), None, Some(125.0), Some(150.0)]
+        );
+        let rising = trend(&rising, 150.0).unwrap();
+        assert_eq!(rising.points[2].map(|p| p.percent), Some(25.0));
+        assert_eq!(rising.change, 50.0);
+
+        // Today has no data: the newest day with data holds today's price.
+        let falling = entry(vec![Some(0.0), Some(-50.0), None], -50.0);
+        assert_eq!(chaos(&falling, 10.0), [Some(20.0), Some(10.0), None]);
+
+        assert_eq!(trend(&entry(Vec::new(), 0.0), 10.0), None);
+        assert_eq!(trend(&PriceEntry::default(), 10.0), None);
     }
 }

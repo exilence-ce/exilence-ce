@@ -236,11 +236,19 @@ pub struct ItemRowTab {
 /// poe.ninja's price trend over the last 7 days (D3).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PriceTrend {
-    /// Change in percent against the first day, one point per day, oldest
-    /// first; `None` for a day without data.
-    pub points: Vec<Option<f64>>,
+    /// One point per day, oldest first; `None` for a day without data.
+    pub points: Vec<Option<TrendPoint>>,
     /// Change in percent over the 7 days.
     pub change: f64,
+}
+
+/// One day of a [`PriceTrend`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TrendPoint {
+    /// Change in percent against the first day.
+    pub percent: f64,
+    /// The day's price in chaos (F11).
+    pub chaos: f64,
 }
 
 /// `charts`: chart series for the chosen time span (F10).

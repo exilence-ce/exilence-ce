@@ -29,7 +29,7 @@ use ipc::slices::{
 
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
-use crate::views::dashboard::{CHAOS_ORB_ICON, DIVINE_ORB_ICON};
+use crate::views::dashboard::sparkline::{CHAOS_ORB_ICON, DIVINE_ORB_ICON};
 use crate::views::prices::PricesView;
 
 /// The narrowest window, at 100 % UI scale, whose Settings rows fit the exit
