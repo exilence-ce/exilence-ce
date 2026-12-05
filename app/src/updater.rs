@@ -58,9 +58,84 @@ pub struct Updater {
     ready: Mutex<Option<Ready>>,
 }
 
-/// Whether this copy can choose its release channel.
-pub const fn channel_choice() -> bool {
-    !DISTRO_PACKAGE
+/// Whether this copy can choose its release channel (ADR 0006): not a distro
+/// package, which its package manager updates, nor an `.rpm`, which only
+/// stable releases carry because an RPM version cannot hold a prerelease.
+pub fn channel_choice() -> bool {
+    #[cfg(target_os = "linux")]
+    let rpm = linux_package() == Some(LinuxPackage::Rpm);
+    #[cfg(not(target_os = "linux"))]
+    let rpm = false;
+    offers_channel_choice(DISTRO_PACKAGE, rpm)
+}
+
+const fn offers_channel_choice(distro_package: bool, rpm: bool) -> bool {
+    !distro_package && !rpm
+}
+
+/// How this copy was installed on Linux; its update entry and its installer
+/// follow from it (ADR 0006).
+#[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinuxPackage {
+    AppImage,
+    Deb,
+    Rpm,
+}
+
+/// Where a `.deb` or `.rpm` records its kind (`deb` or `rpm`), relative to the
+/// binary's directory. The release workflow writes it into each package.
+#[cfg(target_os = "linux")]
+const PACKAGE_MARKER: &str = "../lib/exilence-ce-ng/package";
+
+/// An AppImage sets `APPIMAGE`; a `.deb` or `.rpm` carries its marker.
+/// Anything else (a distro package, a hand-built binary) has no update entry.
+#[cfg(any(target_os = "linux", test))]
+fn linux_package_from(appimage: bool, marker: Option<&str>) -> Option<LinuxPackage> {
+    if appimage {
+        return Some(LinuxPackage::AppImage);
+    }
+    match marker.map(str::trim) {
+        Some("deb") => Some(LinuxPackage::Deb),
+        Some("rpm") => Some(LinuxPackage::Rpm),
+        _ => None,
+    }
+}
+
+/// The update file entries a Linux copy reads, its own first. A `.deb` or
+/// `.rpm` never takes the AppImage (`linux-x86_64`).
+#[cfg(any(target_os = "linux", test))]
+const fn linux_platform_keys(package: Option<LinuxPackage>) -> &'static [&'static str] {
+    match package {
+        Some(LinuxPackage::AppImage) => &["linux-x86_64-appimage", "linux-x86_64"],
+        Some(LinuxPackage::Deb) => &["linux-x86_64-deb"],
+        Some(LinuxPackage::Rpm) => &["linux-x86_64-rpm"],
+        None => &[],
+    }
+}
+
+#[cfg(target_os = "linux")]
+static LINUX_PACKAGE: std::sync::LazyLock<Option<LinuxPackage>> = std::sync::LazyLock::new(|| {
+    let marker = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join(PACKAGE_MARKER)))
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    let package = linux_package_from(std::env::var_os("APPIMAGE").is_some(), marker.as_deref());
+    log::info!(
+        "installed as {}",
+        match package {
+            Some(LinuxPackage::AppImage) => "an AppImage",
+            Some(LinuxPackage::Deb) => "a .deb",
+            Some(LinuxPackage::Rpm) => "an .rpm",
+            None => "no package the updater knows: no updates",
+        }
+    );
+    package
+});
+
+#[cfg(target_os = "linux")]
+fn linux_package() -> Option<LinuxPackage> {
+    *LINUX_PACKAGE
 }
 
 /// Static update manifest file name for `channel`.
@@ -155,7 +230,7 @@ fn platform_keys() -> &'static [&'static str] {
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
-        &["linux-x86_64-appimage", "linux-x86_64"]
+        linux_platform_keys(linux_package())
     }
     #[cfg(not(any(
         all(target_os = "windows", target_arch = "x86_64"),
@@ -328,7 +403,15 @@ impl Updater {
         diagnostics::mark_clean_exit(&core.pool).await;
         log::info!("installing update v{}", ready.version);
 
-        if let Err(err) = apply_platform_install(&ready) {
+        // A package install waits for the admin password: off the async workers.
+        let (ready, installed) = tokio::task::spawn_blocking(move || {
+            let installed = apply_platform_install(&ready);
+            (ready, installed)
+        })
+        .await
+        .map_err(|e| format!("update install task failed: {e}"))?;
+        if let Err(err) = installed {
+            log::warn!("update v{} not installed: {err}", ready.version);
             *self.ready.lock().unwrap_or_else(PoisonError::into_inner) = Some(ready);
             if let Err(mark_err) = diagnostics::mark_running(&core.pool).await {
                 log::warn!("cannot restore running session marker: {mark_err}");
@@ -336,6 +419,7 @@ impl Updater {
             return Err(err);
         }
 
+        log::info!("update v{} installed, quitting", ready.version);
         let _ = host_tx.send(HostCommand::Quit);
         Ok(())
     }
@@ -407,13 +491,23 @@ fn apply_platform_install(ready: &Ready) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 fn apply_platform_install(ready: &Ready) -> Result<(), String> {
+    match linux_package() {
+        Some(LinuxPackage::AppImage) => install_appimage(ready),
+        Some(LinuxPackage::Deb) => install_package(ready, ".deb", &["dpkg", "-i"]),
+        Some(LinuxPackage::Rpm) => install_package(ready, ".rpm", &["rpm", "-U"]),
+        None => Err("this copy has no update entry".to_owned()),
+    }
+}
+
+/// Replaces the running AppImage in place and starts it once this process
+/// has exited.
+#[cfg(target_os = "linux")]
+fn install_appimage(ready: &Ready) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
 
     let appimage_path = std::env::var_os("APPIMAGE")
         .map(std::path::PathBuf::from)
-        .ok_or_else(|| {
-            "automatic update is only supported when running as an AppImage".to_owned()
-        })?;
+        .ok_or_else(|| "APPIMAGE is not set".to_owned())?;
     let parent = appimage_path
         .parent()
         .ok_or_else(|| "AppImage path has no parent directory".to_owned())?;
@@ -424,9 +518,63 @@ fn apply_platform_install(ready: &Ready) -> Result<(), String> {
         .map_err(|e| format!("cannot mark updated AppImage executable: {e}"))?;
     std::fs::rename(&tmp_path, &appimage_path)
         .map_err(|e| format!("cannot replace AppImage: {e}"))?;
-    std::process::Command::new(&appimage_path)
+    log::info!("replaced {}", appimage_path.display());
+    relaunch_after_exit(&appimage_path)
+}
+
+/// Installs a `.deb` or `.rpm` with its package manager, which asks for the
+/// admin password through polkit (`pkexec`), then starts the new version once
+/// this process has exited.
+#[cfg(target_os = "linux")]
+fn install_package(ready: &Ready, suffix: &str, command: &[&str]) -> Result<(), String> {
+    use std::io::Write as _;
+
+    // Before installing: once the binary is replaced, `/proc/self/exe` ends
+    // in " (deleted)".
+    let exe =
+        std::env::current_exe().map_err(|e| format!("cannot locate current executable: {e}"))?;
+    // Owner-only, random name: nobody swaps the verified package before root
+    // installs it.
+    let mut package = tempfile::Builder::new()
+        .prefix(&format!("exilence-ce-ng-update-{}-", ready.version))
+        .suffix(suffix)
+        .tempfile()
+        .map_err(|e| format!("cannot create the update package file: {e}"))?;
+    package
+        .write_all(&ready.bytes)
+        .and_then(|()| package.flush())
+        .map_err(|e| format!("cannot write the update package: {e}"))?;
+    let status = std::process::Command::new("pkexec")
+        .args(command)
+        .arg(package.path())
+        .status()
+        .map_err(|e| format!("cannot run pkexec: {e}"))?;
+    log::info!(
+        "pkexec {} {}: {status}",
+        command.join(" "),
+        package.path().display()
+    );
+    if !status.success() {
+        return Err(format!("{} exited with {status}", command.join(" ")));
+    }
+    relaunch_after_exit(&exe)
+}
+
+/// Starts `program` once this process has exited. Started earlier, it would
+/// find this instance still running and hand over to it (single instance).
+#[cfg(target_os = "linux")]
+fn relaunch_after_exit(program: &std::path::Path) -> Result<(), String> {
+    std::process::Command::new("sh")
+        .args([
+            "-c",
+            r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$2""#,
+            "sh",
+        ])
+        .arg(std::process::id().to_string())
+        .arg(program)
         .spawn()
-        .map_err(|e| format!("cannot relaunch AppImage: {e}"))?;
+        .map_err(|e| format!("cannot schedule the restart: {e}"))?;
+    log::info!("restarting {} once this process exits", program.display());
     Ok(())
 }
 
@@ -460,6 +608,37 @@ mod tests {
             endpoint(ReleaseChannel::Latest),
             "https://github.com/exilence-ce/exilence-ce/releases/download/updater/latest.json"
         );
+    }
+
+    #[test]
+    fn f16_each_linux_package_reads_its_own_update_entry() {
+        assert_eq!(
+            linux_platform_keys(linux_package_from(true, None)),
+            ["linux-x86_64-appimage", "linux-x86_64"]
+        );
+        // An AppImage is an AppImage, whatever lies beside a binary.
+        assert_eq!(
+            linux_package_from(true, Some("deb")),
+            Some(LinuxPackage::AppImage)
+        );
+        assert_eq!(
+            linux_platform_keys(linux_package_from(false, Some("deb\n"))),
+            ["linux-x86_64-deb"]
+        );
+        assert_eq!(
+            linux_platform_keys(linux_package_from(false, Some("rpm"))),
+            ["linux-x86_64-rpm"]
+        );
+        // No marker and no AppImage: no entry, so never the AppImage.
+        assert!(linux_platform_keys(linux_package_from(false, None)).is_empty());
+        assert!(linux_platform_keys(linux_package_from(false, Some("snap"))).is_empty());
+    }
+
+    #[test]
+    fn f16_an_rpm_or_distro_package_offers_no_release_channel() {
+        assert!(offers_channel_choice(false, false));
+        assert!(!offers_channel_choice(false, true));
+        assert!(!offers_channel_choice(true, false));
     }
 
     #[test]
