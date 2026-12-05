@@ -1,7 +1,7 @@
 //! Unified Net Worth view: 3 summary widgets, 7:5 collapsible charts, and collapsible item table.
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -13,7 +13,9 @@ use gpui_kit::component::chart::LineChart;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableState};
+use gpui_kit::component::table::{
+    Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState,
+};
 use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _, Size, StyledExt as _, h_flex, v_flex,
 };
@@ -27,7 +29,10 @@ use gpui_kit::{
 use ipc::command::SettingsPatch;
 use ipc::currency::{self, NumberFormat};
 use ipc::links as allowed_links;
-use ipc::slices::{Currency, ItemRow, ItemTab, Prices, TimeSpan};
+use ipc::slices::{
+    ColumnPreset, Currency, ITEM_TABLE_PAGE_SIZES, ItemColumn, ItemRow, ItemTab, ItemTableSort,
+    Prices, Settings, TimeSpan,
+};
 use ipc::{Locale, Message, MessageKey};
 use regex::{Regex, RegexBuilder};
 
@@ -58,22 +63,6 @@ const RARITIES: [&str; 10] = [
     "unknown",
     "legacy",
 ];
-
-/// Sortable columns of the item table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SortCol {
-    Name,
-    Tabs,
-    IlvlTier,
-    Corrupted,
-    Links,
-    Quality,
-    Level,
-    Quantity,
-    Trend,
-    Price,
-    Total,
-}
 
 /// Filter matching item name (substring or regex), tab names, or rarity keyword.
 pub struct ItemFilter {
@@ -127,36 +116,102 @@ pub fn filter_rows(rows: &[ItemRow], tabs: &[ItemTab], filter_text: &str) -> Vec
         .collect()
 }
 
-/// Sorts `rows` in-place by `col` and `descending`.
-pub fn sort_rows(rows: &mut [ItemRow], tabs: &[ItemTab], col: SortCol, descending: bool) {
+/// Sorts `rows` in-place by `sort`; equal rows keep their key order. Icon and
+/// Cumulative, which cannot be sorted by, sort as Total value.
+pub fn sort_rows(rows: &mut [ItemRow], tabs: &[ItemTab], sort: ItemTableSort) {
     rows.sort_by(|a, b| {
-        let ord = match col {
-            SortCol::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-            SortCol::Tabs => a
+        let ord = match sort.column {
+            ItemColumn::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            ItemColumn::Tabs => a
                 .tab_names(tabs)
                 .to_lowercase()
                 .cmp(&b.tab_names(tabs).to_lowercase()),
-            SortCol::IlvlTier => a.tier.max(a.ilvl).cmp(&b.tier.max(b.ilvl)),
-            SortCol::Corrupted => a.corrupted.cmp(&b.corrupted),
-            SortCol::Links => a.links.cmp(&b.links),
-            SortCol::Quality => a.quality.cmp(&b.quality),
-            SortCol::Level => a.level.cmp(&b.level),
-            SortCol::Quantity => a.quantity.cmp(&b.quantity),
-            SortCol::Trend => a
+            ItemColumn::IlvlTier => a.tier.max(a.ilvl).cmp(&b.tier.max(b.ilvl)),
+            ItemColumn::Corrupted => a.corrupted.cmp(&b.corrupted),
+            ItemColumn::Links => a.links.cmp(&b.links),
+            ItemColumn::Quality => a.quality.cmp(&b.quality),
+            ItemColumn::Level => a.level.cmp(&b.level),
+            ItemColumn::Quantity => a.quantity.cmp(&b.quantity),
+            ItemColumn::Trend => a
                 .trend
                 .as_ref()
                 .map_or(f64::NEG_INFINITY, |t| t.change)
                 .total_cmp(&b.trend.as_ref().map_or(f64::NEG_INFINITY, |t| t.change)),
-            SortCol::Price => a.price.total_cmp(&b.price),
-            SortCol::Total => a.total.total_cmp(&b.total),
+            ItemColumn::Price => a.price.total_cmp(&b.price),
+            ItemColumn::Icon | ItemColumn::Total | ItemColumn::Cumulative => {
+                a.total.total_cmp(&b.total)
+            }
         };
-        let ord = if descending { ord.reverse() } else { ord };
+        let ord = if sort.descending { ord.reverse() } else { ord };
         if ord == Ordering::Equal {
             a.key.cmp(&b.key)
         } else {
             ord
         }
     });
+}
+
+/// The sort after clicking `column`'s header: the sorted column flips
+/// direction, another column starts ascending. There is no unsorted state.
+pub fn next_sort(current: ItemTableSort, column: ItemColumn) -> ItemTableSort {
+    ItemTableSort {
+        column,
+        descending: current.column == column && !current.descending,
+    }
+}
+
+/// The columns the active preset hides; none when no preset has its name.
+fn hidden_columns(settings: &Settings) -> &[ItemColumn] {
+    settings
+        .item_table_presets
+        .iter()
+        .find(|p| p.name == settings.item_table_active_preset)
+        .map_or(&[], |p| p.hidden_columns.as_slice())
+}
+
+/// The columns the item table shows, in display order: all but the active
+/// preset's hidden ones. Comparison also leaves out Tabs and Cumulative.
+pub fn visible_columns(settings: &Settings, comparison: bool) -> Vec<ItemColumn> {
+    let hidden = hidden_columns(settings);
+    ItemColumn::ALL
+        .into_iter()
+        .filter(|c| !hidden.contains(c))
+        .filter(|c| !comparison || !matches!(c, ItemColumn::Tabs | ItemColumn::Cumulative))
+        .collect()
+}
+
+/// The presets with `column` shown or hidden in the active one; `None` when
+/// that would hide the last visible column, or no preset is active.
+pub fn toggle_column(settings: &Settings, column: ItemColumn) -> Option<Vec<ColumnPreset>> {
+    let mut presets = settings.item_table_presets.clone();
+    let preset = presets
+        .iter_mut()
+        .find(|p| p.name == settings.item_table_active_preset)?;
+    if let Some(ix) = preset.hidden_columns.iter().position(|c| *c == column) {
+        preset.hidden_columns.remove(ix);
+    } else if ItemColumn::ALL
+        .iter()
+        .filter(|c| !preset.hidden_columns.contains(c))
+        .count()
+        > 1
+    {
+        preset.hidden_columns.push(column);
+    } else {
+        return None;
+    }
+    Some(presets)
+}
+
+/// The number of pages `rows` rows fill at `page_size` per page; at least 1.
+pub fn page_count(rows: usize, page_size: u32) -> usize {
+    rows.div_ceil(page_size as usize).max(1)
+}
+
+/// The rows on page `page`, counted from 0.
+pub fn page_rows(rows: usize, page: usize, page_size: u32) -> Range<usize> {
+    let size = page_size as usize;
+    let start = page.saturating_mul(size).min(rows);
+    start..(start + size).min(rows)
 }
 
 /// Running cumulative chaos total for each sorted row.
@@ -169,24 +224,36 @@ pub fn cumulative_totals(rows: &[ItemRow]) -> Vec<f64> {
         .collect()
 }
 
-const COL_LABELS: [MessageKey; 13] = [
-    MessageKey::ItemTableIcon,
-    MessageKey::ItemTableName,
-    MessageKey::ItemTableTabs,
-    MessageKey::ItemTableIlvlTier,
-    MessageKey::ItemTableCorrupted,
-    MessageKey::ItemTableLinks,
-    MessageKey::ItemTableQuality,
-    MessageKey::ItemTableLevel,
-    MessageKey::ItemTableQuantity,
-    MessageKey::ItemTableTrend,
-    MessageKey::ItemTablePriceUnit,
-    MessageKey::ItemTableTotalUnit,
-    MessageKey::ItemTableCumulativeUnit,
-];
+const fn header_key(col: ItemColumn) -> MessageKey {
+    match col {
+        ItemColumn::Icon => MessageKey::ItemTableIcon,
+        ItemColumn::Name => MessageKey::ItemTableName,
+        ItemColumn::IlvlTier => MessageKey::ItemTableIlvlTier,
+        ItemColumn::Tabs => MessageKey::ItemTableTabs,
+        ItemColumn::Corrupted => MessageKey::ItemTableCorrupted,
+        ItemColumn::Links => MessageKey::ItemTableLinks,
+        ItemColumn::Quality => MessageKey::ItemTableQuality,
+        ItemColumn::Level => MessageKey::ItemTableLevel,
+        ItemColumn::Quantity => MessageKey::ItemTableQuantity,
+        ItemColumn::Trend => MessageKey::ItemTableTrend,
+        ItemColumn::Price => MessageKey::ItemTablePriceUnit,
+        ItemColumn::Total => MessageKey::ItemTableTotalUnit,
+        ItemColumn::Cumulative => MessageKey::ItemTableCumulativeUnit,
+    }
+}
+
+/// The preset's name in the locale: its `item-table-preset-*` message, or
+/// the name itself for a preset the locale does not know.
+fn preset_label(locale: &Locale, name: &str) -> String {
+    let id = format!("item-table-preset-{}", name.replace('_', "-"));
+    MessageKey::ALL
+        .iter()
+        .find(|key| key.id() == id)
+        .map_or_else(|| name.to_owned(), |key| locale.key(*key))
+}
 
 /// Item table text resolved from the locale: column headers indexed by
-/// column, and the cell words.
+/// `ItemColumn as usize`, and the cell words.
 #[derive(Clone)]
 struct TableTexts {
     headers: Vec<SharedString>,
@@ -200,11 +267,11 @@ impl TableTexts {
     fn new(locale: &Arc<Locale>, curr: Currency) -> Self {
         let unit = locale.key(currency::short(curr));
         Self {
-            headers: COL_LABELS
+            headers: ItemColumn::ALL
                 .into_iter()
-                .map(|key| {
+                .map(|col| {
                     locale
-                        .text(&Message::new(key).arg("unit", unit.as_str()))
+                        .text(&Message::new(header_key(col)).arg("unit", unit.as_str()))
                         .into()
                 })
                 .collect(),
@@ -213,205 +280,198 @@ impl TableTexts {
             locale: Arc::clone(locale),
         }
     }
-}
 
-const DEFAULT_HIDDEN_COLS: [usize; 4] = [3, 4, 6, 7];
-
-fn col_spec(idx: usize) -> (f32, f32) {
-    match idx {
-        0 => (80.0, 56.0),
-        1 => (220.0, 140.0),
-        2 => (140.0, 90.0),
-        3 => (80.0, 64.0),
-        4 => (88.0, 72.0),
-        5 => (96.0, 72.0),
-        6 => (70.0, 56.0),
-        7 => (70.0, 56.0),
-        8 => (110.0, 80.0),
-        9 => (260.0, 180.0),
-        10 => (135.0, 96.0),
-        11 => (145.0, 104.0),
-        12 => (145.0, 104.0),
-        _ => (100.0, 64.0),
+    fn header(&self, col: ItemColumn) -> SharedString {
+        self.headers[col as usize].clone()
     }
 }
 
-fn compute_column_widths(visible_cols: &[usize], table_width: f32) -> Vec<(usize, f32)> {
-    if visible_cols.is_empty() {
-        return Vec::new();
+/// Width and minimum width, in pixels at 100 % UI scale, of a column the
+/// user has not resized.
+const fn col_spec(col: ItemColumn) -> (f32, f32) {
+    match col {
+        ItemColumn::Icon => (80.0, 56.0),
+        ItemColumn::Name => (220.0, 140.0),
+        ItemColumn::Tabs => (140.0, 90.0),
+        ItemColumn::IlvlTier => (80.0, 64.0),
+        ItemColumn::Corrupted => (88.0, 72.0),
+        ItemColumn::Links => (96.0, 72.0),
+        ItemColumn::Quality | ItemColumn::Level => (70.0, 56.0),
+        ItemColumn::Quantity => (110.0, 80.0),
+        ItemColumn::Trend => (260.0, 180.0),
+        ItemColumn::Price => (135.0, 96.0),
+        ItemColumn::Total | ItemColumn::Cumulative => (145.0, 104.0),
     }
-    let specs: Vec<(usize, f32, f32)> = visible_cols
+}
+
+const fn right_aligned(col: ItemColumn) -> bool {
+    matches!(
+        col,
+        ItemColumn::IlvlTier
+            | ItemColumn::Quality
+            | ItemColumn::Level
+            | ItemColumn::Quantity
+            | ItemColumn::Trend
+            | ItemColumn::Price
+            | ItemColumn::Total
+            | ItemColumn::Cumulative
+    )
+}
+
+/// Column widths for a table `table_width` wide: a resized column keeps its
+/// remembered width, the others share the rest in proportion to their
+/// default widths, down to their minimums.
+fn compute_column_widths(
+    visible: &[ItemColumn],
+    resized: &BTreeMap<ItemColumn, u32>,
+    table_width: f32,
+) -> Vec<(ItemColumn, f32)> {
+    let fixed = |col: &ItemColumn| resized.get(col).map(|&w| (w as f32).max(col_spec(*col).1));
+    let flexible: Vec<ItemColumn> = visible
         .iter()
-        .map(|&idx| {
-            let (base, min) = col_spec(idx);
-            (idx, base, min)
-        })
+        .filter(|c| !resized.contains_key(c))
+        .copied()
         .collect();
-    let total_base: f32 = specs.iter().map(|(_, b, _)| *b).sum();
-    let total_min: f32 = specs.iter().map(|(_, _, m)| *m).sum();
-    let target = table_width.max(total_min);
+    let flexible_width = table_width - visible.iter().filter_map(fixed).sum::<f32>();
+    let flexible = fill_widths(&flexible, flexible_width);
+    visible
+        .iter()
+        .map(|col| {
+            let width = fixed(col).unwrap_or_else(|| {
+                flexible
+                    .iter()
+                    .find(|(c, _)| c == col)
+                    .map_or(col_spec(*col).0, |(_, w)| *w)
+            });
+            (*col, width)
+        })
+        .collect()
+}
 
-    let mut widths: Vec<(usize, f32)> = if total_base <= 0.0 {
-        specs.iter().map(|(idx, _, m)| (*idx, *m)).collect()
-    } else if target >= total_base {
+/// Widths of `cols` filling `width`, scaled from their default widths and
+/// never below their minimums.
+fn fill_widths(cols: &[ItemColumn], width: f32) -> Vec<(ItemColumn, f32)> {
+    let total_base: f32 = cols.iter().map(|c| col_spec(*c).0).sum();
+    let total_min: f32 = cols.iter().map(|c| col_spec(*c).1).sum();
+    let target = width.max(total_min);
+
+    let mut widths: Vec<(ItemColumn, f32)> = if target >= total_base {
         let scale = target / total_base;
-        specs
-            .iter()
-            .map(|(idx, b, m)| (*idx, (b * scale).round().max(*m)))
+        cols.iter()
+            .map(|c| {
+                let (base, min) = col_spec(*c);
+                (*c, (base * scale).round().max(min))
+            })
             .collect()
     } else {
         let shrink_room = (total_base - total_min).max(1.0);
         let ratio = ((target - total_min) / shrink_room).clamp(0.0, 1.0);
-        specs
-            .iter()
-            .map(|(idx, b, m)| (*idx, (m + (b - m) * ratio).round().max(*m)))
+        cols.iter()
+            .map(|c| {
+                let (base, min) = col_spec(*c);
+                (*c, (min + (base - min) * ratio).round().max(min))
+            })
             .collect()
     };
 
     let sum: f32 = widths.iter().map(|(_, w)| *w).sum();
     if let Some(last) = widths.last_mut() {
-        let last_min = col_spec(last.0).1;
-        last.1 = (last.1 + (target - sum)).max(last_min);
+        last.1 = (last.1 + (target - sum)).max(col_spec(last.0).1);
     }
     widths
 }
 
-/// Virtualized table delegate driving `gpui-kit`'s `DataTable`.
+/// The item table's layout from the `Settings` slice.
+struct TableLayout {
+    visible: Vec<ItemColumn>,
+    sort: ItemTableSort,
+    widths: BTreeMap<ItemColumn, u32>,
+    page_size: u32,
+}
+
+impl TableLayout {
+    fn new(settings: &Settings, comparison: bool) -> Self {
+        Self {
+            visible: visible_columns(settings, comparison),
+            sort: settings.item_table_sort,
+            widths: settings.item_table_column_widths.clone(),
+            page_size: settings.item_table_page_size,
+        }
+    }
+}
+
+/// Table delegate driving `gpui-kit`'s `DataTable` over one page of rows.
 pub struct ItemTableDelegate {
+    app_state: Entity<AppState>,
+    /// Every filtered row, sorted.
     rows: Vec<ItemRow>,
     tabs: Vec<ItemTab>,
     cumulative: Vec<f64>,
     currency: Currency,
     texts: TableTexts,
     prices: Prices,
-    sort_col: SortCol,
-    sort_desc: bool,
-    visible_cols: Vec<usize>,
+    layout: TableLayout,
+    /// Counted from 0.
+    page: usize,
     columns: Vec<Column>,
     table_width: f32,
 }
 
 impl ItemTableDelegate {
-    fn new(texts: TableTexts) -> Self {
-        let visible_cols = vec![0, 1, 2, 5, 8, 9, 10, 11, 12];
-        let table_width = 1200.0;
-        let columns = Self::build_columns(
-            SortCol::Total,
-            true,
-            &visible_cols,
-            &texts.headers,
-            table_width,
-        );
-        Self {
+    fn new(app_state: Entity<AppState>, texts: TableTexts, layout: TableLayout) -> Self {
+        let mut this = Self {
+            app_state,
             rows: Vec::new(),
             tabs: Vec::new(),
             cumulative: Vec::new(),
             currency: Currency::Chaos,
             texts,
             prices: Prices::default(),
-            sort_col: SortCol::Total,
-            sort_desc: true,
-            visible_cols,
-            columns,
-            table_width,
-        }
-    }
-}
-
-impl ItemTableDelegate {
-    fn build_columns(
-        sort_col: SortCol,
-        sort_desc: bool,
-        visible_cols: &[usize],
-        headers: &[SharedString],
-        table_width: f32,
-    ) -> Vec<Column> {
-        let sort_for = |target: SortCol| {
-            if sort_col == target {
-                if sort_desc {
-                    ColumnSort::Descending
-                } else {
-                    ColumnSort::Ascending
-                }
-            } else {
-                ColumnSort::Default
-            }
+            layout,
+            page: 0,
+            columns: Vec::new(),
+            table_width: 1200.0,
         };
-        let label = |idx: usize| headers[idx].clone();
-        compute_column_widths(visible_cols, table_width)
-            .into_iter()
-            .filter_map(|(idx, width)| match idx {
-                0 => Some(Column::new("icon", label(0)).width(ui_px(width))),
-                1 => Some(
-                    Column::new("name", label(1))
+        this.build_columns();
+        this
+    }
+
+    fn build_columns(&mut self) {
+        let sort = self.layout.sort;
+        self.columns =
+            compute_column_widths(&self.layout.visible, &self.layout.widths, self.table_width)
+                .into_iter()
+                .map(|(col, width)| {
+                    let (id, sortable) = match col {
+                        ItemColumn::Icon => ("icon", false),
+                        ItemColumn::Name => ("name", true),
+                        ItemColumn::IlvlTier => ("ilvl", true),
+                        ItemColumn::Tabs => ("tabs", true),
+                        ItemColumn::Corrupted => ("corrupted", true),
+                        ItemColumn::Links => ("links", true),
+                        ItemColumn::Quality => ("quality", true),
+                        ItemColumn::Level => ("level", true),
+                        ItemColumn::Quantity => ("qty", true),
+                        ItemColumn::Trend => ("trend", true),
+                        ItemColumn::Price => ("price", true),
+                        ItemColumn::Total => ("total", true),
+                        ItemColumn::Cumulative => ("cumulative", false),
+                    };
+                    let column = Column::new(id, self.texts.header(col))
                         .width(ui_px(width))
-                        .sort(sort_for(SortCol::Name)),
-                ),
-                2 => Some(
-                    Column::new("tabs", label(2))
-                        .width(ui_px(width))
-                        .sort(sort_for(SortCol::Tabs)),
-                ),
-                3 => Some(
-                    Column::new("ilvl", label(3))
-                        .width(ui_px(width))
-                        .text_right()
-                        .sort(sort_for(SortCol::IlvlTier)),
-                ),
-                4 => Some(
-                    Column::new("corrupted", label(4))
-                        .width(ui_px(width))
-                        .sort(sort_for(SortCol::Corrupted)),
-                ),
-                5 => Some(
-                    Column::new("links", label(5))
-                        .width(ui_px(width))
-                        .sort(sort_for(SortCol::Links)),
-                ),
-                6 => Some(
-                    Column::new("quality", label(6))
-                        .width(ui_px(width))
-                        .text_right()
-                        .sort(sort_for(SortCol::Quality)),
-                ),
-                7 => Some(
-                    Column::new("level", label(7))
-                        .width(ui_px(width))
-                        .text_right()
-                        .sort(sort_for(SortCol::Level)),
-                ),
-                8 => Some(
-                    Column::new("qty", label(8))
-                        .width(ui_px(width))
-                        .text_right()
-                        .sort(sort_for(SortCol::Quantity)),
-                ),
-                9 => Some(
-                    Column::new("trend", label(9))
-                        .width(ui_px(width))
-                        .text_right()
-                        .sort(sort_for(SortCol::Trend)),
-                ),
-                10 => Some(
-                    Column::new("price", label(10))
-                        .width(ui_px(width))
-                        .text_right()
-                        .sort(sort_for(SortCol::Price)),
-                ),
-                11 => Some(
-                    Column::new("total", label(11))
-                        .width(ui_px(width))
-                        .text_right()
-                        .sort(sort_for(SortCol::Total)),
-                ),
-                12 => Some(
-                    Column::new("cumulative", label(12))
-                        .width(ui_px(width))
-                        .text_right(),
-                ),
-                _ => None,
-            })
-            .collect()
+                        .min_width(ui_px(col_spec(col).1))
+                        .when(right_aligned(col), Column::text_right);
+                    if !sortable {
+                        column
+                    } else if sort.column != col {
+                        column.sort(ColumnSort::Default)
+                    } else if sort.descending {
+                        column.sort(ColumnSort::Descending)
+                    } else {
+                        column.sort(ColumnSort::Ascending)
+                    }
+                })
+                .collect();
     }
 
     fn set_data(
@@ -421,38 +481,39 @@ impl ItemTableDelegate {
         currency: Currency,
         texts: TableTexts,
         prices: Prices,
-        visible_cols: Vec<usize>,
+        layout: TableLayout,
     ) {
         self.rows = rows;
         self.tabs = tabs;
         self.currency = currency;
         self.texts = texts;
         self.prices = prices;
-        self.visible_cols = visible_cols;
+        self.layout = layout;
+        self.page = self
+            .page
+            .min(page_count(self.rows.len(), self.layout.page_size) - 1);
         self.resort();
     }
 
     fn set_table_width(&mut self, width: f32) {
         self.table_width = width;
-        self.columns = Self::build_columns(
-            self.sort_col,
-            self.sort_desc,
-            &self.visible_cols,
-            &self.texts.headers,
-            self.table_width,
-        );
+        self.build_columns();
     }
 
     fn resort(&mut self) {
-        sort_rows(&mut self.rows, &self.tabs, self.sort_col, self.sort_desc);
+        sort_rows(&mut self.rows, &self.tabs, self.layout.sort);
         self.cumulative = cumulative_totals(&self.rows);
-        self.columns = Self::build_columns(
-            self.sort_col,
-            self.sort_desc,
-            &self.visible_cols,
-            &self.texts.headers,
-            self.table_width,
-        );
+        self.build_columns();
+    }
+
+    /// The rows on the current page, as indices into `rows`.
+    fn page_rows(&self) -> Range<usize> {
+        page_rows(self.rows.len(), self.page, self.layout.page_size)
+    }
+
+    /// The row shown at `row_ix` of the current page.
+    fn row(&self, row_ix: usize) -> Option<&ItemRow> {
+        self.rows.get(self.page_rows().start + row_ix)
     }
 
     fn row_keys(&self) -> Vec<String> {
@@ -477,7 +538,7 @@ impl TableDelegate for ItemTableDelegate {
     }
 
     fn rows_count(&self, _cx: &App) -> usize {
-        self.rows.len()
+        self.page_rows().len()
     }
 
     fn column(&self, col_ix: usize, _cx: &App) -> Column {
@@ -487,71 +548,83 @@ impl TableDelegate for ItemTableDelegate {
     fn perform_sort(
         &mut self,
         col_ix: usize,
-        sort: ColumnSort,
+        _sort: ColumnSort,
         _window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) {
-        let actual = self.visible_cols.get(col_ix).copied().unwrap_or(col_ix);
-        let (col, desc) = match sort {
-            ColumnSort::Default => (SortCol::Total, true),
-            ColumnSort::Ascending => (col_for_ix(actual).unwrap_or(SortCol::Total), false),
-            ColumnSort::Descending => (col_for_ix(actual).unwrap_or(SortCol::Total), true),
+        let Some(&column) = self.layout.visible.get(col_ix) else {
+            return;
         };
-        self.sort_col = col;
-        self.sort_desc = desc;
+        self.layout.sort = next_sort(self.layout.sort, column);
+        self.page = 0;
         self.resort();
-        cx.notify();
+        self.app_state.read(cx).update_settings(SettingsPatch {
+            item_table_sort: Some(self.layout.sort),
+            ..SettingsPatch::default()
+        });
+        // The table has already marked the header with its own next sort;
+        // show this one.
+        let table = cx.entity();
+        cx.defer(move |cx| {
+            table.update(cx, |table, cx| {
+                table.refresh(cx);
+                cx.notify();
+            });
+        });
     }
 
     fn cell_label(&self, row_ix: usize, col_ix: usize, _cx: &App) -> Option<SharedString> {
-        let row = self.rows.get(row_ix)?;
-        let actual = self.visible_cols.get(col_ix).copied().unwrap_or(col_ix);
-        let text = match actual {
-            0 => String::new(),
-            1 => row.name.clone(),
-            2 => row.tab_names(&self.tabs),
-            3 => {
+        let row = self.row(row_ix)?;
+        let text = match *self.layout.visible.get(col_ix)? {
+            ItemColumn::Icon => String::new(),
+            ItemColumn::Name => row.name.clone(),
+            ItemColumn::Tabs => row.tab_names(&self.tabs),
+            ItemColumn::IlvlTier => {
                 let v = row.tier.max(row.ilvl);
                 if v > 0 { v.to_string() } else { String::new() }
             }
-            4 => {
+            ItemColumn::Corrupted => {
                 if row.corrupted {
                     self.texts.yes.to_string()
                 } else {
                     String::new()
                 }
             }
-            5 => {
+            ItemColumn::Links => {
                 if row.links > 0 {
                     row.links.to_string()
                 } else {
                     self.texts.not_available.to_string()
                 }
             }
-            6 => {
+            ItemColumn::Quality => {
                 if row.quality > 0 {
                     format!("{}%", row.quality)
                 } else {
                     String::new()
                 }
             }
-            7 => {
+            ItemColumn::Level => {
                 if row.level > 0 {
                     row.level.to_string()
                 } else {
                     String::new()
                 }
             }
-            8 => row.quantity.to_string(),
-            9 => row
+            ItemColumn::Quantity => row.quantity.to_string(),
+            ItemColumn::Trend => row
                 .trend
                 .as_ref()
                 .map(|t| format!("{:.2} %", t.change))
                 .unwrap_or_default(),
-            10 => self.format_amount(row.price),
-            11 => self.format_amount(row.total),
-            12 => self.format_amount(self.cumulative.get(row_ix).copied().unwrap_or_default()),
-            _ => return None,
+            ItemColumn::Price => self.format_amount(row.price),
+            ItemColumn::Total => self.format_amount(row.total),
+            ItemColumn::Cumulative => self.format_amount(
+                self.cumulative
+                    .get(self.page_rows().start + row_ix)
+                    .copied()
+                    .unwrap_or_default(),
+            ),
         };
         Some(text.into())
     }
@@ -563,11 +636,12 @@ impl TableDelegate for ItemTableDelegate {
         _window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let actual = self.visible_cols.get(col_ix).copied().unwrap_or(col_ix);
-        if actual == 0 {
+        let Some(&column) = self.layout.visible.get(col_ix) else {
+            return div().into_any_element();
+        };
+        if column == ItemColumn::Icon {
             let (rarity, icon_url) = self
-                .rows
-                .get(row_ix)
+                .row(row_ix)
                 .map(|r| (theme::rarity_color(r.frame_type), r.icon.clone()))
                 .unwrap_or_else(|| (theme::rarity_color(0), String::new()));
             return h_flex()
@@ -594,10 +668,9 @@ impl TableDelegate for ItemTableDelegate {
         let text: SharedString = self
             .cell_label(row_ix, col_ix, cx)
             .unwrap_or_else(|| "".into());
-        if actual == 1 {
+        if column == ItemColumn::Name {
             let (rarity, ninja_url) = self
-                .rows
-                .get(row_ix)
+                .row(row_ix)
                 .map(|r| (theme::rarity_color(r.frame_type), r.ninja_url.clone()))
                 .unwrap_or_else(|| (theme::rarity_color(0), None));
             return h_flex()
@@ -628,10 +701,9 @@ impl TableDelegate for ItemTableDelegate {
                 })
                 .into_any_element();
         }
-        if actual == 9 {
+        if column == ItemColumn::Trend {
             let (pts, color, data) = self
-                .rows
-                .get(row_ix)
+                .row(row_ix)
                 .and_then(|r| r.trend.as_ref().map(|t| (r.price, t)))
                 .map_or_else(
                     || (Vec::new(), theme::text_secondary(), None),
@@ -672,28 +744,30 @@ impl TableDelegate for ItemTableDelegate {
                 .child(div().text_color(color).child(text))
                 .into_any_element();
         }
-        let right = matches!(actual, 3 | 6 | 7 | 8 | 10 | 11 | 12);
-        let tip_val = match actual {
-            10 => self.rows.get(row_ix).map(|r| r.price).filter(|&v| v > 0.0),
-            11 => self.rows.get(row_ix).map(|r| r.total).filter(|&v| v > 0.0),
+        let tip_val = match column {
+            ItemColumn::Price => self.row(row_ix).map(|r| r.price).filter(|&v| v > 0.0),
+            ItemColumn::Total => self.row(row_ix).map(|r| r.total).filter(|&v| v > 0.0),
             _ => None,
         };
         let cell = div()
             .size_full()
             .flex()
             .items_center()
-            .when(right, |el| el.justify_end())
+            .when(right_aligned(column), |el| el.justify_end())
             .overflow_hidden()
             .child(text);
         if let Some(chaos) = tip_val {
-            cell.id(("item-val-tip", row_ix * 2 + usize::from(actual == 11)))
-                .tooltip(currency_tooltip(
-                    None,
-                    chaos,
-                    self.prices.divine_rate,
-                    self.prices.divine_icon.clone(),
-                ))
-                .into_any_element()
+            cell.id((
+                "item-val-tip",
+                row_ix * 2 + usize::from(column == ItemColumn::Total),
+            ))
+            .tooltip(currency_tooltip(
+                None,
+                chaos,
+                self.prices.divine_rate,
+                self.prices.divine_icon.clone(),
+            ))
+            .into_any_element()
         } else {
             cell.into_any_element()
         }
@@ -708,23 +782,6 @@ impl TableDelegate for ItemTableDelegate {
     }
 }
 
-const fn col_for_ix(col_ix: usize) -> Option<SortCol> {
-    match col_ix {
-        1 => Some(SortCol::Name),
-        2 => Some(SortCol::Tabs),
-        3 => Some(SortCol::IlvlTier),
-        4 => Some(SortCol::Corrupted),
-        5 => Some(SortCol::Links),
-        6 => Some(SortCol::Quality),
-        7 => Some(SortCol::Level),
-        8 => Some(SortCol::Quantity),
-        9 => Some(SortCol::Trend),
-        10 => Some(SortCol::Price),
-        11 => Some(SortCol::Total),
-        _ => None,
-    }
-}
-
 /// The Net worth page.
 pub struct DashboardView {
     app_state: Entity<AppState>,
@@ -734,7 +791,6 @@ pub struct DashboardView {
     selected_tab_idx: usize,
     comparison_mode: bool,
     excluded_tabs: HashSet<u32>,
-    hidden_cols: HashSet<usize>,
     last_table_width: f32,
     last_ui_scale: u32,
     _subscriptions: Vec<Subscription>,
@@ -763,17 +819,17 @@ struct DashboardSnapshot {
 impl DashboardView {
     /// Creates a Net Worth view synced to `app_state`.
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (search_placeholder, texts) = {
+        let (search_placeholder, texts, layout) = {
             let state = app_state.read(cx);
             (
                 state.locale.key(MessageKey::ItemTableSearch),
                 TableTexts::new(&state.locale, state.ui.slices.settings.currency),
+                TableLayout::new(&state.ui.slices.settings, false),
             )
         };
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(search_placeholder));
-        let table_state = cx.new(|cx| {
-            TableState::new(ItemTableDelegate::new(texts), window, cx).col_selectable(false)
-        });
+        let delegate = ItemTableDelegate::new(app_state.clone(), texts, layout);
+        let table_state = cx.new(|cx| TableState::new(delegate, window, cx).col_selectable(false));
 
         let sub_state = cx.observe(&app_state, |this, _, cx| {
             this.sync_table(cx);
@@ -781,8 +837,12 @@ impl DashboardView {
         });
         let sub_input = cx.subscribe(&search_input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                this.sync_table(cx);
-                cx.notify();
+                this.show_first_page(cx);
+            }
+        });
+        let sub_table = cx.subscribe(&table_state, |this, _, event: &TableEvent, cx| {
+            if let TableEvent::ColumnWidthsChanged(widths) = event {
+                this.save_column_widths(widths, cx);
             }
         });
 
@@ -794,26 +854,17 @@ impl DashboardView {
             selected_tab_idx: 0,
             comparison_mode: false,
             excluded_tabs: HashSet::new(),
-            hidden_cols: DEFAULT_HIDDEN_COLS.into_iter().collect(),
             last_table_width: 0.0,
             last_ui_scale: theme::ui_scale_pct(),
-            _subscriptions: vec![sub_state, sub_input],
+            _subscriptions: vec![sub_state, sub_input, sub_table],
         };
         this.sync_table(cx);
         this
     }
 
-    fn visible_cols(&self) -> Vec<usize> {
-        (0..13)
-            .filter(|c| !self.hidden_cols.contains(c))
-            .filter(|c| !self.comparison_mode || (*c != 2 && *c != 12))
-            .collect()
-    }
-
     fn sync_table(&mut self, cx: &mut Context<Self>) {
         let filter_text = self.search_input.read(cx).value().to_string();
-        let visible_cols = self.visible_cols();
-        let (rows, tabs, currency, texts, prices) = {
+        let (rows, tabs, currency, texts, prices, layout) = {
             let state = self.app_state.read(cx);
             let source = if self.comparison_mode {
                 &state.ui.slices.items.comparison_rows
@@ -836,14 +887,66 @@ impl DashboardView {
                 state.ui.slices.settings.currency,
                 TableTexts::new(&state.locale, state.ui.slices.settings.currency),
                 state.ui.slices.prices.clone(),
+                TableLayout::new(&state.ui.slices.settings, self.comparison_mode),
             )
         };
         self.table_state.update(cx, |table, cx| {
             table
                 .delegate_mut()
-                .set_data(rows, tabs, currency, texts, prices, visible_cols);
+                .set_data(rows, tabs, currency, texts, prices, layout);
             table.refresh(cx);
         });
+    }
+
+    /// Shows page `page` of the item table, counted from 0.
+    fn show_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        self.table_state.update(cx, |table, cx| {
+            table.delegate_mut().page = page;
+            table.refresh(cx);
+            table.scroll_to_row(0, cx);
+        });
+        cx.notify();
+    }
+
+    /// Refilters the rows and shows their first page.
+    fn show_first_page(&mut self, cx: &mut Context<Self>) {
+        self.sync_table(cx);
+        self.show_page(0, cx);
+    }
+
+    /// Remembers the width of each column the user resized.
+    fn save_column_widths(&mut self, widths: &[Pixels], cx: &mut Context<Self>) {
+        let resized = self.table_state.update(cx, |table, cx| {
+            let delegate = table.delegate_mut();
+            let mut changed = false;
+            for ((col, column), width) in delegate
+                .layout
+                .visible
+                .iter()
+                .zip(&delegate.columns)
+                .zip(widths)
+            {
+                if column.width != *width {
+                    let width = theme::unscaled(*width).round() as u32;
+                    delegate.layout.widths.insert(*col, width);
+                    changed = true;
+                }
+            }
+            if !changed {
+                return None;
+            }
+            delegate.build_columns();
+            let resized = delegate.layout.widths.clone();
+            table.refresh(cx);
+            Some(resized)
+        });
+        if let Some(resized) = resized {
+            self.app_state.read(cx).update_settings(SettingsPatch {
+                item_table_column_widths: Some(resized),
+                ..SettingsPatch::default()
+            });
+            cx.notify();
+        }
     }
 
     fn snapshot(&self, cx: &App) -> DashboardSnapshot {
@@ -1363,7 +1466,7 @@ impl DashboardView {
     }
 
     fn render_items(&self, snap: &DashboardSnapshot, cx: &mut Context<Self>) -> gpui_kit::Div {
-        let (row_count, subtotal_chaos, row_keys, tabs, headers) = {
+        let (row_count, subtotal_chaos, row_keys, tabs, texts, visible) = {
             let table = self.table_state.read(cx);
             let del = table.delegate();
             (
@@ -1371,7 +1474,8 @@ impl DashboardView {
                 del.subtotal_chaos(),
                 del.row_keys(),
                 del.tabs.clone(),
-                del.texts.headers.clone(),
+                del.texts.clone(),
+                del.layout.visible.clone(),
             )
         };
         let state = self.app_state.read(cx);
@@ -1409,11 +1513,24 @@ impl DashboardView {
         let export_disabled = row_keys.is_empty();
         let items_open = snap.items_open;
         let comparison = self.comparison_mode;
-        let hidden_cols = self.hidden_cols.clone();
         let excluded_tabs = self.excluded_tabs.clone();
-        let view = cx.entity();
         let view_filter = cx.entity();
-        let column_labels = headers.clone();
+        let settings = &state.ui.slices.settings;
+        let active_preset = settings.item_table_active_preset.clone();
+        let presets: Vec<(String, String)> = settings
+            .item_table_presets
+            .iter()
+            .map(|p| (p.name.clone(), preset_label(locale, &p.name)))
+            .collect();
+        let hidden = hidden_columns(settings).to_vec();
+        let shown_count = ItemColumn::ALL
+            .iter()
+            .filter(|c| !hidden.contains(c))
+            .count();
+        let preset_title = locale.key(MessageKey::ItemTableColumnPreset);
+        let columns_title = locale.key(MessageKey::ItemTableVisibleColumns);
+        let columns_state = self.app_state.clone();
+        let column_texts = texts.clone();
 
         let columns_popover = Popover::new("edit-columns-pop")
             .anchor(Anchor::TopRight)
@@ -1425,26 +1542,64 @@ impl DashboardView {
                     .label(edit_columns_label),
             )
             .content(move |_, _, _| {
-                let mut list = v_flex().min_w(ui_px(180.)).gap_2();
-                for (col_ix, label) in column_labels.iter().cloned().enumerate() {
-                    let visible = !hidden_cols.contains(&col_ix);
-                    let view = view.clone();
+                let mut preset_buttons = h_flex().flex_wrap().gap_1();
+                for (ix, (name, label)) in presets.iter().enumerate() {
+                    let state = columns_state.clone();
+                    let chosen = name.clone();
+                    let btn = Button::new(("col-preset", ix))
+                        .xsmall()
+                        .label(label.clone())
+                        .on_click(move |_, _, cx| {
+                            state.read(cx).update_settings(SettingsPatch {
+                                item_table_active_preset: Some(chosen.clone()),
+                                ..SettingsPatch::default()
+                            });
+                        });
+                    preset_buttons = preset_buttons.child(if *name == active_preset {
+                        btn.primary()
+                    } else {
+                        btn.ghost()
+                    });
+                }
+                let mut list = v_flex().gap_2();
+                for col in ItemColumn::ALL {
+                    let shown = !hidden.contains(&col);
+                    let state = columns_state.clone();
                     list = list.child(
-                        Checkbox::new(("col-vis", col_ix))
-                            .label(label)
-                            .checked(visible)
+                        Checkbox::new(("col-vis", col as usize))
+                            .label(column_texts.header(col))
+                            .checked(shown)
+                            .disabled(shown && shown_count == 1)
                             .on_change(move |_, _, cx| {
-                                view.update(cx, |this, cx| {
-                                    if !this.hidden_cols.remove(&col_ix) {
-                                        this.hidden_cols.insert(col_ix);
-                                    }
-                                    this.sync_table(cx);
-                                    cx.notify();
-                                });
+                                let state = state.read(cx);
+                                if let Some(presets) = toggle_column(&state.ui.slices.settings, col)
+                                {
+                                    state.update_settings(SettingsPatch {
+                                        item_table_presets: Some(presets),
+                                        ..SettingsPatch::default()
+                                    });
+                                }
                             }),
                     );
                 }
-                list
+                v_flex()
+                    .w(ui_px(320.))
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme::text_secondary())
+                            .child(preset_title.clone()),
+                    )
+                    .child(preset_buttons)
+                    .child(
+                        div()
+                            .pt_2()
+                            .text_xs()
+                            .text_color(theme::text_secondary())
+                            .child(columns_title.clone()),
+                    )
+                    .child(list)
             });
 
         let filter_popover = Popover::new("create-filter-pop")
@@ -1479,8 +1634,7 @@ impl DashboardView {
                                         if !this.excluded_tabs.remove(&tab_idx_u32) {
                                             this.excluded_tabs.insert(tab_idx_u32);
                                         }
-                                        this.sync_table(cx);
-                                        cx.notify();
+                                        this.show_first_page(cx);
                                     });
                                 }),
                         );
@@ -1593,8 +1747,7 @@ impl DashboardView {
                                                         .icon(IconName::RefreshCw)
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.comparison_mode = false;
-                                                            this.sync_table(cx);
-                                                            cx.notify();
+                                                            this.show_first_page(cx);
                                                         }));
                                                     if !comparison {
                                                         btn.secondary()
@@ -1608,8 +1761,7 @@ impl DashboardView {
                                                         .icon(IconName::Columns2)
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.comparison_mode = true;
-                                                            this.sync_table(cx);
-                                                            cx.notify();
+                                                            this.show_first_page(cx);
                                                         }));
                                                     if comparison {
                                                         btn.secondary()
@@ -1676,7 +1828,6 @@ impl DashboardView {
                                 ),
                         )
                         .child(if row_count == 0 {
-                            let visible_cols = self.visible_cols();
                             let mut header_row = h_flex()
                                 .px_3()
                                 .py_2()
@@ -1685,11 +1836,12 @@ impl DashboardView {
                                 .text_xs()
                                 .font_semibold()
                                 .text_color(theme::text_secondary());
-                            for col_ix in visible_cols {
-                                let label = headers.get(col_ix).cloned().unwrap_or_default();
-                                let right = matches!(col_ix, 3 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12);
+                            for col in visible {
                                 header_row = header_row.child(
-                                    div().flex_1().when(right, |d| d.text_right()).child(label),
+                                    div()
+                                        .flex_1()
+                                        .when(right_aligned(col), |d| d.text_right())
+                                        .child(texts.header(col)),
                                 );
                             }
                             v_flex()
@@ -1705,28 +1857,131 @@ impl DashboardView {
                                 )
                                 .into_any_element()
                         } else {
-                            div()
-                                .relative()
+                            v_flex()
                                 .flex_1()
-                                .min_h(ui_px(240.))
-                                .w_full()
-                                .border_t_1()
-                                .border_color(theme::border_subtle())
-                                .child(smooth_scroll_layer(
-                                    self.smooth_scroll.clone(),
-                                    self.table_state.read(cx).vertical_scroll_handle.clone(),
-                                ))
-                                .text_sm()
+                                .min_h_0()
                                 .child(
-                                    DataTable::new(&self.table_state)
-                                        .with_size(Size::Size(ui_px(32.)))
-                                        .stripe(true)
-                                        .bordered(false),
+                                    div()
+                                        .relative()
+                                        .flex_1()
+                                        .min_h(ui_px(240.))
+                                        .w_full()
+                                        .border_t_1()
+                                        .border_color(theme::border_subtle())
+                                        .child(smooth_scroll_layer(
+                                            self.smooth_scroll.clone(),
+                                            self.table_state
+                                                .read(cx)
+                                                .vertical_scroll_handle
+                                                .clone(),
+                                        ))
+                                        .text_sm()
+                                        .child(
+                                            DataTable::new(&self.table_state)
+                                                .with_size(Size::Size(ui_px(32.)))
+                                                .stripe(true)
+                                                .bordered(false),
+                                        ),
                                 )
+                                .child(self.render_pager(cx))
                                 .into_any_element()
                         }),
                 )
             })
+    }
+
+    /// Rows per page, the rows shown and page navigation, below the table.
+    fn render_pager(&self, cx: &Context<Self>) -> gpui_kit::Div {
+        let (rows, page, page_size) = {
+            let del = self.table_state.read(cx).delegate();
+            (del.rows.len(), del.page, del.layout.page_size)
+        };
+        let last_page = page_count(rows, page_size) - 1;
+        let shown = page_rows(rows, page, page_size);
+        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        let locale = &self.app_state.read(cx).locale;
+        let range_text = locale.text(
+            &Message::new(MessageKey::ItemTablePage)
+                .arg("from", count(shown.start + 1))
+                .arg("to", count(shown.end))
+                .arg("count", count(rows)),
+        );
+        let nav = [
+            (
+                "page-first",
+                IconName::ChevronFirst,
+                MessageKey::ItemTableFirstPage,
+                0,
+                page == 0,
+            ),
+            (
+                "page-previous",
+                IconName::ChevronLeft,
+                MessageKey::ItemTablePreviousPage,
+                page.saturating_sub(1),
+                page == 0,
+            ),
+            (
+                "page-next",
+                IconName::ChevronRight,
+                MessageKey::ItemTableNextPage,
+                (page + 1).min(last_page),
+                page == last_page,
+            ),
+            (
+                "page-last",
+                IconName::ChevronLast,
+                MessageKey::ItemTableLastPage,
+                last_page,
+                page == last_page,
+            ),
+        ]
+        .map(|(id, icon, tooltip, target, disabled)| {
+            Button::new(id)
+                .ghost()
+                .xsmall()
+                .icon(icon)
+                .tooltip(locale.key(tooltip))
+                .disabled(disabled)
+                .on_click(cx.listener(move |this, _, _, cx| this.show_page(target, cx)))
+        });
+        let mut sizes = h_flex().gap_1().items_center();
+        for size in ITEM_TABLE_PAGE_SIZES {
+            let btn = Button::new(("page-size", size as usize))
+                .xsmall()
+                .label(size.to_string())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.app_state.read(cx).update_settings(SettingsPatch {
+                        item_table_page_size: Some(size),
+                        ..SettingsPatch::default()
+                    });
+                    this.show_page(0, cx);
+                }));
+            sizes = sizes.child(if size == page_size {
+                btn.primary()
+            } else {
+                btn.ghost()
+            });
+        }
+        h_flex()
+            .px_4()
+            .py_1()
+            .gap_4()
+            .justify_end()
+            .items_center()
+            .border_t_1()
+            .border_color(theme::border_subtle())
+            .text_xs()
+            .text_color(theme::text_secondary())
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(locale.key(MessageKey::ItemTableRowsPerPage))
+                    .child(sizes),
+            )
+            .child(range_text)
+            .child(h_flex().gap_1().children(nav))
     }
 }
 
@@ -2349,7 +2604,14 @@ mod tests {
         let mut filtered = filter_rows(&rows, &tabs, "^(Chaos|Divine)");
         assert_eq!(filtered.len(), 2);
 
-        sort_rows(&mut filtered, &tabs, SortCol::Total, true);
+        sort_rows(
+            &mut filtered,
+            &tabs,
+            ItemTableSort {
+                column: ItemColumn::Total,
+                descending: true,
+            },
+        );
         assert_eq!(filtered[0].name, "Divine Orb");
         assert_eq!(filtered[1].name, "Chaos Orb");
         assert_eq!(cumulative_totals(&filtered), vec![300.0, 350.0]);
@@ -2392,14 +2654,102 @@ mod tests {
 
     #[test]
     fn compute_column_widths_scales_wide_and_respects_minimums() {
-        let cols = [0, 1, 2, 5, 8, 9, 10, 11, 12];
-        let wide = compute_column_widths(&cols, 1600.0);
+        let cols = visible_columns(&Settings::default(), false);
+        let wide = compute_column_widths(&cols, &BTreeMap::new(), 1600.0);
         let wide_sum: f32 = wide.iter().map(|(_, w)| *w).sum();
         assert!((wide_sum - 1600.0).abs() < 0.01);
 
-        let narrow = compute_column_widths(&cols, 600.0);
-        for (idx, w) in narrow {
-            assert!(w >= col_spec(idx).1);
+        let narrow = compute_column_widths(&cols, &BTreeMap::new(), 600.0);
+        for (col, w) in narrow {
+            assert!(w >= col_spec(col).1);
+        }
+    }
+
+    #[test]
+    fn f11_a_resized_column_keeps_its_width_and_the_rest_fill_the_table() {
+        let cols = visible_columns(&Settings::default(), false);
+        let resized = BTreeMap::from([(ItemColumn::Name, 400)]);
+        let widths = compute_column_widths(&cols, &resized, 1600.0);
+        assert_eq!(
+            widths.iter().find(|(c, _)| *c == ItemColumn::Name),
+            Some(&(ItemColumn::Name, 400.0))
+        );
+        let sum: f32 = widths.iter().map(|(_, w)| *w).sum();
+        assert!((sum - 1600.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn f11_visible_columns_follow_the_active_preset() {
+        use ItemColumn::*;
+        let mut settings = Settings::default();
+        assert_eq!(
+            visible_columns(&settings, false),
+            [
+                Icon, Name, Tabs, Links, Quantity, Trend, Price, Total, Cumulative
+            ]
+        );
+
+        settings.item_table_active_preset = "catalysts".to_owned();
+        assert_eq!(
+            visible_columns(&settings, false),
+            [
+                Icon, Name, Tabs, Corrupted, Links, Quality, Level, Trend, Total, Cumulative
+            ]
+        );
+        assert_eq!(
+            visible_columns(&settings, true),
+            [Icon, Name, Corrupted, Links, Quality, Level, Trend, Total]
+        );
+    }
+
+    #[test]
+    fn f11_toggling_a_column_changes_the_active_preset_and_keeps_one_column() {
+        let mut settings = Settings {
+            item_table_active_preset: "breachstones".to_owned(),
+            ..Settings::default()
+        };
+        let presets = toggle_column(&settings, ItemColumn::Quality).unwrap();
+        assert_eq!(
+            presets[1].hidden_columns,
+            [ItemColumn::Corrupted, ItemColumn::IlvlTier]
+        );
+        assert_eq!(presets[0], settings.item_table_presets[0]);
+        settings.item_table_presets = presets;
+        let presets = toggle_column(&settings, ItemColumn::Quality).unwrap();
+        assert!(presets[1].hidden_columns.contains(&ItemColumn::Quality));
+
+        settings.item_table_presets[1].hidden_columns = ItemColumn::ALL[1..].to_vec();
+        assert_eq!(toggle_column(&settings, ItemColumn::Icon), None);
+        assert!(toggle_column(&settings, ItemColumn::Name).is_some());
+    }
+
+    #[test]
+    fn f11_header_clicks_toggle_the_sort_without_an_unsorted_state() {
+        let sort = next_sort(ItemTableSort::default(), ItemColumn::Name);
+        assert_eq!(sort.column, ItemColumn::Name);
+        assert!(!sort.descending);
+        let sort = next_sort(sort, ItemColumn::Name);
+        assert!(sort.descending);
+        let sort = next_sort(sort, ItemColumn::Name);
+        assert_eq!(sort.column, ItemColumn::Name);
+        assert!(!sort.descending);
+    }
+
+    #[test]
+    fn f11_pages_hold_page_size_rows() {
+        assert_eq!(page_count(0, 25), 1);
+        assert_eq!(page_count(51, 25), 3);
+        assert_eq!(page_rows(51, 0, 25), 0..25);
+        assert_eq!(page_rows(51, 2, 25), 50..51);
+        assert_eq!(page_rows(51, 3, 25), 51..51);
+        assert_eq!(page_rows(0, 0, 5), 0..0);
+    }
+
+    #[test]
+    fn f11_every_legacy_preset_has_a_name_in_the_locale() {
+        let locale = Locale::english();
+        for preset in ColumnPreset::legacy() {
+            assert_ne!(preset_label(&locale, &preset.name), preset.name);
         }
     }
 }
