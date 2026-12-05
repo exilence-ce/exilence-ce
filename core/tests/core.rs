@@ -237,6 +237,9 @@ struct Fakes {
     /// The legacy folders the legacy import scans (F21); none by default,
     /// so no test reads this machine's.
     legacy_folders: Vec<LegacyFolder>,
+    /// Whether the copy offers the release channel; an `.rpm` or distro
+    /// package does not (ADR 0006).
+    channel_choice: bool,
 }
 
 impl Default for Fakes {
@@ -249,6 +252,7 @@ impl Default for Fakes {
             clock: FakeClock::new(),
             jitter: FakeJitter::new(),
             legacy_folders: Vec::new(),
+            channel_choice: true,
         }
     }
 }
@@ -299,7 +303,7 @@ impl Harness {
             dir.path().to_path_buf(),
             log_dir().to_path_buf(),
             "gpui-test".to_owned(),
-            true,
+            fakes.channel_choice,
         ))
         .unwrap();
         Self {
@@ -925,6 +929,31 @@ fn f16_release_channel_change_takes_effect_after_a_restart() {
             channel: ReleaseChannel::Beta,
             state: UpdateState::None,
             channel_choice: true,
+        }
+    );
+}
+
+/// An `.rpm` offers no release channel (ADR 0006): whatever is stored, it
+/// checks Latest Stable.
+#[test]
+fn f16_a_copy_without_a_channel_choice_checks_latest_stable() {
+    let mut harness = Harness::new();
+    update_settings(
+        &harness,
+        SettingsPatch {
+            release_channel: Some(ReleaseChannel::Beta),
+            ..SettingsPatch::default()
+        },
+    );
+    harness.fakes.channel_choice = false;
+
+    let harness = harness.restart();
+    assert_eq!(
+        update_slice(&harness),
+        Update {
+            channel: ReleaseChannel::Latest,
+            state: UpdateState::None,
+            channel_choice: false,
         }
     );
 }
