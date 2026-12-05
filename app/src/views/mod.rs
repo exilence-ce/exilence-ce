@@ -11,3 +11,4 @@ pub mod profiles;
 pub mod settings;
 pub mod shell;
 pub mod snapshots;
+pub mod tour;

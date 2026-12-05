@@ -35,6 +35,7 @@ use crate::smooth_scroll::{SmoothScroll, smooth_scroll_layer};
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
 use crate::views::charts::{format_chart_value, series_points};
+use crate::views::tour::{self, TourStep};
 
 const SNAPSHOT_CAP: u32 = 1000;
 
@@ -938,31 +939,36 @@ impl DashboardView {
                                             .child(snap.total_text.clone()),
                                     )
                                     .child(
-                                        Button::new("currency-switch")
-                                            .ghost()
-                                            .xsmall()
-                                            .w(ui_px(22.))
-                                            .h(ui_px(22.))
-                                            .rounded_full()
-                                            .bg(theme::primary_light())
-                                            .text_color(gpui_kit::rgb(0x151515))
-                                            .icon(IconName::RefreshCw)
-                                            .on_click(move |_, _, cx| {
-                                                let next = currency::next(
-                                                    currency_state
-                                                        .read(cx)
-                                                        .ui
-                                                        .slices
-                                                        .settings
-                                                        .currency,
-                                                );
-                                                currency_state.read(cx).update_settings(
-                                                    SettingsPatch {
-                                                        currency: Some(next),
-                                                        ..SettingsPatch::default()
-                                                    },
-                                                );
-                                            }),
+                                        div()
+                                            .relative()
+                                            .child(tour::target(TourStep::CurrencySwitch))
+                                            .child(
+                                                Button::new("currency-switch")
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .w(ui_px(22.))
+                                                    .h(ui_px(22.))
+                                                    .rounded_full()
+                                                    .bg(theme::primary_light())
+                                                    .text_color(gpui_kit::rgb(0x151515))
+                                                    .icon(IconName::RefreshCw)
+                                                    .on_click(move |_, _, cx| {
+                                                        let next = currency::next(
+                                                            currency_state
+                                                                .read(cx)
+                                                                .ui
+                                                                .slices
+                                                                .settings
+                                                                .currency,
+                                                        );
+                                                        currency_state.read(cx).update_settings(
+                                                            SettingsPatch {
+                                                                currency: Some(next),
+                                                                ..SettingsPatch::default()
+                                                            },
+                                                        );
+                                                    }),
+                                            ),
                                     ),
                             ),
                     )
@@ -1019,25 +1025,32 @@ impl DashboardView {
                                     )
                                     .when(!snap.in_group, |row| {
                                         row.child(
-                                            Button::new("reset-income")
-                                                .ghost()
-                                                .xsmall()
-                                                .w(ui_px(20.))
-                                                .h(ui_px(20.))
-                                                .rounded_full()
-                                                .bg(theme::primary_light())
-                                                .text_color(gpui_kit::rgb(0x151515))
-                                                .icon(IconName::X)
-                                                .on_click(move |_, _, cx| {
-                                                    let core =
-                                                        Arc::clone(&reset_state.read(cx).core);
-                                                    core.spawn({
-                                                        let core = Arc::clone(&core);
-                                                        async move {
-                                                            net_worth::reset_income(&core).await;
-                                                        }
-                                                    });
-                                                }),
+                                            div()
+                                                .relative()
+                                                .child(tour::target(TourStep::ResetIncome))
+                                                .child(
+                                                    Button::new("reset-income")
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .w(ui_px(20.))
+                                                        .h(ui_px(20.))
+                                                        .rounded_full()
+                                                        .bg(theme::primary_light())
+                                                        .text_color(gpui_kit::rgb(0x151515))
+                                                        .icon(IconName::X)
+                                                        .on_click(move |_, _, cx| {
+                                                            let core = Arc::clone(
+                                                                &reset_state.read(cx).core,
+                                                            );
+                                                            core.spawn({
+                                                                let core = Arc::clone(&core);
+                                                                async move {
+                                                                    net_worth::reset_income(&core)
+                                                                        .await;
+                                                                }
+                                                            });
+                                                        }),
+                                                ),
                                         )
                                     }),
                             ),

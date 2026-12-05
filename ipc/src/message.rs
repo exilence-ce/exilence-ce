@@ -677,8 +677,6 @@ message_keys! {
     ToolbarRateLimited => "toolbar-rate-limited",
     /// The toolbar's chip while not connected to the server.
     ToolbarOffline => "toolbar-offline",
-    /// The Credits dialog's body.
-    ShellCreditsBody => "shell-credits-body",
     /// The Snapshot removal drawer's text when the Profile has no Snapshots.
     SnapshotsEmpty => "snapshots-empty",
     /// The Snapshot removal drawer's button clearing the selection.

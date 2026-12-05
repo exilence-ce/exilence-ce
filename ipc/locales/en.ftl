@@ -472,10 +472,6 @@ toolbar-divine-rate = Div
 toolbar-mirror-rate = Mirror
 toolbar-rate-limited = Rate limited
 toolbar-offline = Offline
-shell-credits-body = { app-title }
-
-    Original Exilence CE by Viktorgullmark and contributors.
-    Rewritten with Rust, exilence-core, and GPUI.
 snapshots-empty = No snapshots recorded for the active profile.
 snapshots-clear-selection = Clear
 snapshots-remove-count = Remove ({ $count })

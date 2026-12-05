@@ -542,30 +542,15 @@ async fn dispatch(
             serde_json::Value::Null
         }
         GetChangelog::NAME => {
-            let text = core
-                .github
-                .file(exilence_core::github::CHANGELOG)
-                .await
-                .map_err(internal)?;
+            let text = exilence_core::onboarding::changelog(core).await?;
             serde_json::to_value(text).map_err(internal)?
         }
         GetCredits::NAME => {
-            let text = core
-                .github
-                .file(exilence_core::github::CREDITS)
-                .await
-                .map_err(internal)?;
+            let text = exilence_core::onboarding::credits(core).await?;
             serde_json::to_value(text).map_err(internal)?
         }
         CompleteTour::NAME => {
-            let open_whats_new = !core.store.read(|s: &Settings| s.whats_new_shown);
-            let entries = settings::save_tour_completed(&core.pool)
-                .await
-                .map_err(internal)?;
-            let mut merged = Ok(());
-            core.store
-                .update::<Settings>(|s| merged = settings::merge(s, entries));
-            merged.map_err(internal)?;
+            let open_whats_new = exilence_core::onboarding::complete_tour(core).await?;
             serde_json::to_value(open_whats_new).map_err(internal)?
         }
         StartLogin::NAME => {
