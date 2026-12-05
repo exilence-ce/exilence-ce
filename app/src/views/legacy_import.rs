@@ -8,7 +8,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
-    Context, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render,
+    Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
 };
 use ipc::slices::LegacyImportOffer;
@@ -16,6 +16,7 @@ use ipc::{Message, MessageKey};
 
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
+use crate::views::widgets::modal_card;
 
 /// Returns preselected legacy account names from `offer`.
 pub fn preselected_accounts(offer: &LegacyImportOffer) -> HashSet<String> {
@@ -123,20 +124,11 @@ impl Render for LegacyImportView {
         let import_state = self.app_state.clone();
         let skip_state = self.app_state.clone();
 
-        v_flex()
+        modal_card()
             .w(ui_px(500.))
             .max_h(theme::dialog_height(620., window))
             .p_6()
             .gap_4()
-            .rounded_sm()
-            .border_1()
-            .border_color(theme::widget_divider())
-            .bg(theme::modal_bg())
-            .shadow_lg()
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation();
-            })
             .child(div().text_lg().font_semibold().child(title))
             .child(
                 v_flex()

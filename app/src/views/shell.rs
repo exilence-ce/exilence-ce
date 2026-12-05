@@ -38,6 +38,7 @@ use crate::views::profiles::ProfilesView;
 use crate::views::settings::SettingsView;
 use crate::views::snapshots::SnapshotsView;
 use crate::views::tour::{self, TourStep};
+use crate::views::widgets::{modal_backdrop, modal_card};
 
 /// The navigation drawer's width, open and closed, and the Group drawer's,
 /// at 100 % UI scale.
@@ -1424,15 +1425,7 @@ impl ShellView {
         };
         let close_label = locale.key(MessageKey::InfoDialogClose);
         Some(
-            div()
-                .id("info-modal-backdrop")
-                .occlude()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(theme::modal_backdrop())
+            modal_backdrop("info-modal-backdrop")
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
@@ -1441,20 +1434,11 @@ impl ShellView {
                     }),
                 )
                 .child(
-                    v_flex()
+                    modal_card()
                         .w(ui_px(560.))
                         .max_h(theme::dialog_height(600., window))
                         .p_5()
                         .gap_3()
-                        .rounded_sm()
-                        .bg(theme::modal_bg())
-                        .border_1()
-                        .border_color(theme::widget_divider())
-                        .shadow_lg()
-                        .occlude()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                            cx.stop_propagation();
-                        })
                         .child(
                             h_flex()
                                 .justify_between()
@@ -1743,30 +1727,13 @@ impl Render for ShellView {
             )
             .when(snap.has_legacy_offer, |root| {
                 root.child(
-                    div()
-                        .id("legacy-modal-backdrop")
-                        .occlude()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(theme::modal_backdrop())
-                        .child(self.legacy_import.clone()),
+                    modal_backdrop("legacy-modal-backdrop").child(self.legacy_import.clone()),
                 )
             })
             .when_some(info_modal, |root, modal| root.child(modal))
             .when(profile_modal_open, |root| {
                 root.child(
-                    div()
-                        .id("profile-modal-backdrop")
-                        .occlude()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(theme::modal_backdrop())
+                    modal_backdrop("profile-modal-backdrop")
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
@@ -1778,15 +1745,7 @@ impl Render for ShellView {
             })
             .when(snapshots_modal_open, |root| {
                 root.child(
-                    div()
-                        .id("snapshots-modal-backdrop")
-                        .occlude()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(theme::modal_backdrop())
+                    modal_backdrop("snapshots-modal-backdrop")
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
@@ -1795,20 +1754,11 @@ impl Render for ShellView {
                             }),
                         )
                         .child(
-                            v_flex()
+                            modal_card()
                                 .w(ui_px(480.))
                                 .h(theme::dialog_height(540., window))
                                 .p_5()
                                 .gap_3()
-                                .rounded_sm()
-                                .bg(theme::modal_bg())
-                                .border_1()
-                                .border_color(theme::widget_divider())
-                                .shadow_lg()
-                                .occlude()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                    cx.stop_propagation();
-                                })
                                 .child(
                                     h_flex()
                                         .justify_between()
