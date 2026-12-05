@@ -26,6 +26,16 @@ The core tests live in `core/tests/core/`, against fake GGG, poe.ninja and backe
 - A flaky test goes red in `tools/stress.sh [filter] [copies] [rounds]` (16 × 20 by default), which names each failing test with its output; a fix holds once the same run stays green.
 - Tests that prove a parity criterion carry its `F<n>`/`D<n>` number in their name.
 
+## Seeing the signed-in app
+
+`tools/screenshot.sh` runs the debug app signed in against the core tests' fakes and captures it as PNGs; no Path of Exile account needed. Linux with X11 or XWayland, `xdotool` and ImageMagick. The fakes serve the `fixtures/pricing` captures: two Profiles, a dozen Snapshots, poe.ninja prices with their 7-day trends. Clicks, keys and captures run in the order given (`--help`):
+
+```sh
+tools/screenshot.sh --shot net-worth --click 28,157 --click 119,258 --wait 1 --shot prices
+```
+
+The fakes alone: `EXILENCE_DEMO_DATA_DIR=<app data dir> EXILENCE_DEMO_URL_FILE=<file> cargo test -p exilence-core --test core -- --ignored demo_servers --nocapture` seeds the data directory, writes the servers' URLs to the file and serves until killed. A debug build talks to the servers that `EXILENCE_DEV_BACKEND_URL`, `EXILENCE_DEV_GGG_URL`, `EXILENCE_DEV_NINJA_URL` and `EXILENCE_DEV_GITHUB_URL` name; a release build ignores them.
+
 ## Merging
 
 - Merge hot spots: `ipc/src/command.rs`, `ipc/src/message.rs`, the `mod` lists of `core/tests/core.rs`.

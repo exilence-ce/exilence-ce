@@ -23,8 +23,8 @@ use super::{Harness, mock_server, poll};
 
 pub(super) const LEAGUE: &str = "Settlers";
 pub(super) const CURRENCY: &str = "/poe1/api/economy/stash/current/currency/overview";
-const ITEM: &str = "/poe1/api/economy/stash/current/item/overview";
-const EXCHANGE: &str = "/poe1/api/economy/exchange/current/overview";
+pub(super) const ITEM: &str = "/poe1/api/economy/stash/current/item/overview";
+pub(super) const EXCHANGE: &str = "/poe1/api/economy/exchange/current/overview";
 const DIVINE_ICON: &str = "https://web.poecdn.com/divine.png";
 
 /// Divine Orb with its trend and page (D3), and Chaos Shard.

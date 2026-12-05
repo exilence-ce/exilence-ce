@@ -350,6 +350,8 @@ async fn open_core(
         desktop: Arc::new(GpuiDesktop::new(host_tx)),
         legacy_folders: legacy_folders(Os::CURRENT, &AppDataEnv::from_process()),
     };
+    #[cfg(debug_assertions)]
+    let environment = dev_endpoints(environment);
     AppCore::open(
         pool,
         environment,
@@ -358,6 +360,26 @@ async fn open_core(
         updater::channel_choice(),
     )
     .await
+}
+
+/// Debug builds only: the `EXILENCE_DEV_*_URL` variables replace the
+/// endpoints, to run the app against fake servers (`tools/screenshot.sh`).
+/// A release build never reads them: the GGG token would go to whatever
+/// server they name.
+#[cfg(debug_assertions)]
+fn dev_endpoints(mut environment: Environment) -> Environment {
+    for (var, url) in [
+        ("EXILENCE_DEV_BACKEND_URL", &mut environment.backend_url),
+        ("EXILENCE_DEV_GGG_URL", &mut environment.ggg_url),
+        ("EXILENCE_DEV_NINJA_URL", &mut environment.ninja_url),
+        ("EXILENCE_DEV_GITHUB_URL", &mut environment.github_raw_url),
+    ] {
+        if let Some(dev) = std::env::var(var).ok().filter(|dev| !dev.is_empty()) {
+            log::info!("{var}: talking to {dev} instead of {url}");
+            *url = dev;
+        }
+    }
+    environment
 }
 
 #[cfg(test)]
