@@ -1,6 +1,7 @@
 //! Prices view: inspect poe.ninja prices per league and set or clear custom chaos prices.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -60,26 +61,73 @@ pub fn parse_custom_price(text: &str) -> Result<f64, MessageKey> {
     Ok(value)
 }
 
-/// Sortable columns in the prices table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PriceSortCol {
+/// A column of the price table, in its default order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PriceColumn {
+    Icon,
     Name,
+    /// The poe.ninja price.
     Price,
     Custom,
     Trend,
 }
 
-/// Sorts `rows` in place by `col` and direction.
-pub fn sort_price_rows(rows: &mut [PriceTableRow], col: PriceSortCol, descending: bool) {
+/// How the price table shows a column.
+struct PriceColumnSpec {
+    /// The column's id in the table.
+    id: &'static str,
+    /// Its header; `{ $unit }` is chaos.
+    title: MessageKey,
+    /// Its share of the width beside the icon column. The icon column is
+    /// [`ICON_WIDTH`] wide; Trend takes what the others leave.
+    share: f32,
+    right_aligned: bool,
+    sortable: bool,
+}
+
+/// The icon column's width, in pixels at 100 % UI scale.
+const ICON_WIDTH: f32 = 64.0;
+
+impl PriceColumn {
+    const ALL: [Self; 5] = [
+        Self::Icon,
+        Self::Name,
+        Self::Price,
+        Self::Custom,
+        Self::Trend,
+    ];
+
+    const fn spec(self) -> PriceColumnSpec {
+        let (id, title, share) = match self {
+            Self::Icon => ("icon", MessageKey::CustomPricesIcon, 0.0),
+            Self::Name => ("name", MessageKey::CustomPricesName, 0.38),
+            Self::Price => ("ninja", MessageKey::CustomPricesNinjaColumn, 0.17),
+            Self::Custom => ("custom", MessageKey::CustomPricesCustomColumn, 0.17),
+            Self::Trend => ("trend", MessageKey::ItemTableTrend, 0.0),
+        };
+        PriceColumnSpec {
+            id,
+            title,
+            share,
+            right_aligned: !matches!(self, Self::Icon | Self::Name),
+            sortable: !matches!(self, Self::Icon),
+        }
+    }
+}
+
+/// Sorts `rows` in place by `col` and direction. Icon, which cannot be
+/// sorted by, keeps name order.
+pub fn sort_price_rows(rows: &mut [PriceTableRow], col: PriceColumn, descending: bool) {
     rows.sort_by(|a, b| {
         let ord = match col {
-            PriceSortCol::Name => a.key.name.to_lowercase().cmp(&b.key.name.to_lowercase()),
-            PriceSortCol::Price => a.price.total_cmp(&b.price),
-            PriceSortCol::Custom => a
+            PriceColumn::Icon => Ordering::Equal,
+            PriceColumn::Name => a.key.name.to_lowercase().cmp(&b.key.name.to_lowercase()),
+            PriceColumn::Price => a.price.total_cmp(&b.price),
+            PriceColumn::Custom => a
                 .custom_price
                 .unwrap_or(-1.0)
                 .total_cmp(&b.custom_price.unwrap_or(-1.0)),
-            PriceSortCol::Trend => a
+            PriceColumn::Trend => a
                 .trend
                 .as_ref()
                 .map_or(f64::NEG_INFINITY, |t| t.change)
@@ -99,26 +147,34 @@ pub struct PriceTableDelegate {
     rows: Vec<PriceTableRow>,
     divine_rate: Option<f64>,
     divine_icon: Option<String>,
-    col_order: Vec<usize>,
+    /// The columns in display order; the user may reorder them.
+    order: Vec<PriceColumn>,
     columns: Vec<Column>,
-    sort: Option<(PriceSortCol, bool)>,
+    sort: Option<(PriceColumn, bool)>,
     table_width: f32,
-    /// Column headers in column index order (icon, name, poe.ninja, custom, trend).
-    labels: [SharedString; 5],
+    labels: BTreeMap<PriceColumn, SharedString>,
     /// For the trend sparklines' tooltips.
     locale: Arc<Locale>,
 }
 
 impl PriceTableDelegate {
-    fn new(labels: [SharedString; 5], locale: Arc<Locale>) -> Self {
-        let col_order = vec![0, 1, 2, 3, 4];
+    fn new(locale: Arc<Locale>) -> Self {
+        let chaos = locale.key(MessageKey::CurrencyChaos);
+        let labels = PriceColumn::ALL
+            .into_iter()
+            .map(|col| {
+                let title = Message::new(col.spec().title).arg("unit", chaos.as_str());
+                (col, locale.text(&title).into())
+            })
+            .collect();
+        let order = PriceColumn::ALL.to_vec();
         let table_width = 820.0;
-        let columns = Self::build_columns(&labels, None, &col_order, table_width);
+        let columns = Self::build_columns(&labels, None, &order, table_width);
         Self {
             rows: Vec::new(),
             divine_rate: None,
             divine_icon: None,
-            col_order,
+            order,
             columns,
             sort: None,
             table_width,
@@ -128,50 +184,33 @@ impl PriceTableDelegate {
     }
 
     fn build_columns(
-        labels: &[SharedString; 5],
-        sort: Option<(PriceSortCol, bool)>,
-        col_order: &[usize],
+        labels: &BTreeMap<PriceColumn, SharedString>,
+        sort: Option<(PriceColumn, bool)>,
+        order: &[PriceColumn],
         table_width: f32,
     ) -> Vec<Column> {
-        let sort_for = |target: PriceSortCol| match sort {
-            Some((col, true)) if col == target => ColumnSort::Descending,
-            Some((col, false)) if col == target => ColumnSort::Ascending,
-            _ => ColumnSort::Default,
+        let rest = (table_width - ICON_WIDTH).max(640.0);
+        let shared = |col: PriceColumn| (rest * col.spec().share).round();
+        let width = |col: PriceColumn| match col {
+            PriceColumn::Icon => ICON_WIDTH,
+            PriceColumn::Trend => rest - PriceColumn::ALL.into_iter().map(shared).sum::<f32>(),
+            col => shared(col),
         };
-        let icon_w = 64.0_f32;
-        let rem = (table_width - icon_w).max(640.0);
-        let name_w = (rem * 0.38).round();
-        let ninja_w = (rem * 0.17).round();
-        let custom_w = (rem * 0.17).round();
-        let trend_w = rem - name_w - ninja_w - custom_w;
-        col_order
+        order
             .iter()
-            .filter_map(|&idx| match idx {
-                0 => Some(Column::new("icon", labels[0].clone()).width(ui_px(icon_w))),
-                1 => Some(
-                    Column::new("name", labels[1].clone())
-                        .width(ui_px(name_w))
-                        .sort(sort_for(PriceSortCol::Name)),
-                ),
-                2 => Some(
-                    Column::new("ninja", labels[2].clone())
-                        .width(ui_px(ninja_w))
-                        .text_right()
-                        .sort(sort_for(PriceSortCol::Price)),
-                ),
-                3 => Some(
-                    Column::new("custom", labels[3].clone())
-                        .width(ui_px(custom_w))
-                        .text_right()
-                        .sort(sort_for(PriceSortCol::Custom)),
-                ),
-                4 => Some(
-                    Column::new("trend", labels[4].clone())
-                        .width(ui_px(trend_w))
-                        .text_right()
-                        .sort(sort_for(PriceSortCol::Trend)),
-                ),
-                _ => None,
+            .map(|&col| {
+                let spec = col.spec();
+                let column = Column::new(spec.id, labels[&col].clone())
+                    .width(ui_px(width(col)))
+                    .when(spec.right_aligned, Column::text_right);
+                if !spec.sortable {
+                    return column;
+                }
+                column.sort(match sort {
+                    Some((sorted, true)) if sorted == col => ColumnSort::Descending,
+                    Some((sorted, false)) if sorted == col => ColumnSort::Ascending,
+                    _ => ColumnSort::Default,
+                })
             })
             .collect()
     }
@@ -190,16 +229,14 @@ impl PriceTableDelegate {
 
     fn set_table_width(&mut self, width: f32) {
         self.table_width = width;
-        self.columns =
-            Self::build_columns(&self.labels, self.sort, &self.col_order, self.table_width);
+        self.columns = Self::build_columns(&self.labels, self.sort, &self.order, self.table_width);
     }
 
     fn resort(&mut self) {
         if let Some((col, desc)) = self.sort {
             sort_price_rows(&mut self.rows, col, desc);
         }
-        self.columns =
-            Self::build_columns(&self.labels, self.sort, &self.col_order, self.table_width);
+        self.columns = Self::build_columns(&self.labels, self.sort, &self.order, self.table_width);
     }
 }
 
@@ -223,14 +260,7 @@ impl TableDelegate for PriceTableDelegate {
         _window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) {
-        let actual = self.col_order.get(col_ix).copied().unwrap_or(col_ix);
-        let Some(col) = (match actual {
-            1 => Some(PriceSortCol::Name),
-            2 => Some(PriceSortCol::Price),
-            3 => Some(PriceSortCol::Custom),
-            4 => Some(PriceSortCol::Trend),
-            _ => None,
-        }) else {
+        let Some(&col) = self.order.get(col_ix).filter(|col| col.spec().sortable) else {
             return;
         };
         self.sort = match sort {
@@ -249,30 +279,28 @@ impl TableDelegate for PriceTableDelegate {
         _window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) {
-        if col_ix < self.col_order.len() && to_ix < self.col_order.len() && col_ix != to_ix {
-            let col = self.col_order.remove(col_ix);
-            self.col_order.insert(to_ix, col);
+        if col_ix < self.order.len() && to_ix < self.order.len() && col_ix != to_ix {
+            let col = self.order.remove(col_ix);
+            self.order.insert(to_ix, col);
             self.columns =
-                Self::build_columns(&self.labels, self.sort, &self.col_order, self.table_width);
+                Self::build_columns(&self.labels, self.sort, &self.order, self.table_width);
             cx.notify();
         }
     }
 
     fn cell_label(&self, row_ix: usize, col_ix: usize, _cx: &App) -> Option<SharedString> {
         let row = self.rows.get(row_ix)?;
-        let actual = self.col_order.get(col_ix).copied().unwrap_or(col_ix);
-        let text = match actual {
-            0 => String::new(),
-            1 => row.key.name.clone(),
-            2 => format!("{:.2}", row.price),
-            3 => row
+        let text = match *self.order.get(col_ix)? {
+            PriceColumn::Icon => String::new(),
+            PriceColumn::Name => row.key.name.clone(),
+            PriceColumn::Price => format!("{:.2}", row.price),
+            PriceColumn::Custom => row
                 .custom_price
                 .map_or_else(String::new, |v| format!("{v:.2}")),
-            4 => row
+            PriceColumn::Trend => row
                 .trend
                 .as_ref()
                 .map_or_else(String::new, |t| format!("{:+.1}%", t.change)),
-            _ => return None,
         };
         Some(text.into())
     }
@@ -284,8 +312,10 @@ impl TableDelegate for PriceTableDelegate {
         _window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let actual = self.col_order.get(col_ix).copied().unwrap_or(col_ix);
-        if actual == 0 {
+        let Some(&col) = self.order.get(col_ix) else {
+            return div().into_any_element();
+        };
+        if col == PriceColumn::Icon {
             let (rarity, icon_url) = self
                 .rows
                 .get(row_ix)
@@ -320,7 +350,7 @@ impl TableDelegate for PriceTableDelegate {
         let text: SharedString = self
             .cell_label(row_ix, col_ix, cx)
             .unwrap_or_else(|| "".into());
-        if actual == 4 {
+        if col == PriceColumn::Trend {
             let (pts, color, data) = self
                 .rows
                 .get(row_ix)
@@ -347,7 +377,8 @@ impl TableDelegate for PriceTableDelegate {
                         (pts, color, data)
                     },
                 );
-            let spark_w = ((self.table_width - 64.0).max(640.0) * 0.28 - 84.0).clamp(96.0, 180.0);
+            let spark_w =
+                ((self.table_width - ICON_WIDTH).max(640.0) * 0.28 - 84.0).clamp(96.0, 180.0);
             return h_flex()
                 .size_full()
                 .items_center()
@@ -365,10 +396,9 @@ impl TableDelegate for PriceTableDelegate {
                 .child(div().text_color(color).child(text))
                 .into_any_element();
         }
-        let right = matches!(actual, 2 | 3);
-        let tip_val = match actual {
-            2 => self.rows.get(row_ix).map(|r| r.price).filter(|&v| v > 0.0),
-            3 => self
+        let tip_val = match col {
+            PriceColumn::Price => self.rows.get(row_ix).map(|r| r.price).filter(|&v| v > 0.0),
+            PriceColumn::Custom => self
                 .rows
                 .get(row_ix)
                 .and_then(|r| r.custom_price)
@@ -379,18 +409,21 @@ impl TableDelegate for PriceTableDelegate {
             .size_full()
             .flex()
             .items_center()
-            .when(right, |el| el.justify_end())
+            .when(col.spec().right_aligned, |el| el.justify_end())
             .overflow_hidden()
             .child(text);
         if let Some(chaos) = tip_val {
-            cell.id(("price-val-tip", row_ix * 2 + usize::from(actual == 3)))
-                .tooltip(currency_tooltip(
-                    None,
-                    chaos,
-                    self.divine_rate,
-                    self.divine_icon.clone(),
-                ))
-                .into_any_element()
+            cell.id((
+                "price-val-tip",
+                row_ix * 2 + usize::from(col == PriceColumn::Custom),
+            ))
+            .tooltip(currency_tooltip(
+                None,
+                chaos,
+                self.divine_rate,
+                self.divine_icon.clone(),
+            ))
+            .into_any_element()
         } else {
             cell.into_any_element()
         }
@@ -428,18 +461,9 @@ pub struct PricesView {
 impl PricesView {
     /// Creates `PricesView` and loads the active price league table.
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (labels, locale, filter_placeholder, custom_placeholder) = {
+        let (locale, filter_placeholder, custom_placeholder) = {
             let locale = &app_state.read(cx).locale;
-            let chaos = locale.key(MessageKey::CurrencyChaos);
-            let column = |key| locale.text(&Message::new(key).arg("unit", chaos.as_str()));
             (
-                [
-                    locale.key(MessageKey::CustomPricesIcon).into(),
-                    locale.key(MessageKey::CustomPricesName).into(),
-                    column(MessageKey::CustomPricesNinjaColumn).into(),
-                    column(MessageKey::CustomPricesCustomColumn).into(),
-                    locale.key(MessageKey::ItemTableTrend).into(),
-                ],
                 Arc::clone(locale),
                 locale.key(MessageKey::CustomPricesFilter),
                 locale.key(MessageKey::CustomPriceDialogPlaceholder),
@@ -448,8 +472,7 @@ impl PricesView {
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(filter_placeholder));
         let custom_input = cx.new(|cx| InputState::new(window, cx).placeholder(custom_placeholder));
         let table_state = cx.new(|cx| {
-            TableState::new(PriceTableDelegate::new(labels, locale), window, cx)
-                .col_selectable(false)
+            TableState::new(PriceTableDelegate::new(locale), window, cx).col_selectable(false)
         });
 
         let selected_league = default_price_league(app_state.read(cx));
@@ -869,7 +892,7 @@ mod tests {
 
     #[test]
     fn price_table_delegate_starts_with_icon_column() {
-        let mut delegate = PriceTableDelegate::new(Default::default(), Arc::new(Locale::english()));
+        let mut delegate = PriceTableDelegate::new(Arc::new(Locale::english()));
         assert_eq!(delegate.columns.len(), 5);
         assert_eq!(delegate.columns[0].key.as_ref(), "icon");
         assert_eq!(delegate.columns[1].key.as_ref(), "name");
@@ -907,20 +930,20 @@ mod tests {
             },
         ];
 
-        sort_price_rows(&mut rows, PriceSortCol::Name, false);
+        sort_price_rows(&mut rows, PriceColumn::Name, false);
         assert_eq!(rows[0].key.name, "Chaos Orb");
         assert_eq!(rows[2].key.name, "Exalted Orb");
 
-        sort_price_rows(&mut rows, PriceSortCol::Price, true);
+        sort_price_rows(&mut rows, PriceColumn::Price, true);
         assert_eq!(rows[0].key.name, "Divine Orb");
         assert_eq!(rows[2].key.name, "Chaos Orb");
 
-        sort_price_rows(&mut rows, PriceSortCol::Custom, true);
+        sort_price_rows(&mut rows, PriceColumn::Custom, true);
         assert_eq!(rows[0].key.name, "Divine Orb");
         assert_eq!(rows[1].key.name, "Chaos Orb");
         assert_eq!(rows[2].key.name, "Exalted Orb");
 
-        sort_price_rows(&mut rows, PriceSortCol::Trend, false);
+        sort_price_rows(&mut rows, PriceColumn::Trend, false);
         assert_eq!(rows[0].key.name, "Exalted Orb");
         assert_eq!(rows[2].key.name, "Chaos Orb");
     }

@@ -251,21 +251,45 @@ pub fn cumulative_totals(rows: &[ItemRow]) -> Vec<f64> {
         .collect()
 }
 
-const fn header_key(col: ItemColumn) -> MessageKey {
-    match col {
-        ItemColumn::Icon => MessageKey::ItemTableIcon,
-        ItemColumn::Name => MessageKey::ItemTableName,
-        ItemColumn::IlvlTier => MessageKey::ItemTableIlvlTier,
-        ItemColumn::Tabs => MessageKey::ItemTableTabs,
-        ItemColumn::Corrupted => MessageKey::ItemTableCorrupted,
-        ItemColumn::Links => MessageKey::ItemTableLinks,
-        ItemColumn::Quality => MessageKey::ItemTableQuality,
-        ItemColumn::Level => MessageKey::ItemTableLevel,
-        ItemColumn::Quantity => MessageKey::ItemTableQuantity,
-        ItemColumn::Trend => MessageKey::ItemTableTrend,
-        ItemColumn::Price => MessageKey::ItemTablePriceUnit,
-        ItemColumn::Total => MessageKey::ItemTableTotalUnit,
-        ItemColumn::Cumulative => MessageKey::ItemTableCumulativeUnit,
+/// How the item table shows a column.
+struct ColumnSpec {
+    /// The column's id in the table.
+    id: &'static str,
+    /// Its header; `{ $unit }` is the display currency.
+    title: MessageKey,
+    /// Width and minimum width, in pixels at 100 % UI scale, while the user
+    /// has not resized the column.
+    width: f32,
+    min_width: f32,
+    right_aligned: bool,
+    sortable: bool,
+}
+
+const fn column_spec(col: ItemColumn) -> ColumnSpec {
+    use ItemColumn as C;
+    use MessageKey as K;
+    let (id, title, width, min_width) = match col {
+        C::Icon => ("icon", K::ItemTableIcon, 80.0, 56.0),
+        C::Name => ("name", K::ItemTableName, 220.0, 140.0),
+        C::IlvlTier => ("ilvl", K::ItemTableIlvlTier, 80.0, 64.0),
+        C::Tabs => ("tabs", K::ItemTableTabs, 140.0, 90.0),
+        C::Corrupted => ("corrupted", K::ItemTableCorrupted, 88.0, 72.0),
+        C::Links => ("links", K::ItemTableLinks, 96.0, 72.0),
+        C::Quality => ("quality", K::ItemTableQuality, 70.0, 56.0),
+        C::Level => ("level", K::ItemTableLevel, 70.0, 56.0),
+        C::Quantity => ("qty", K::ItemTableQuantity, 110.0, 80.0),
+        C::Trend => ("trend", K::ItemTableTrend, 260.0, 180.0),
+        C::Price => ("price", K::ItemTablePriceUnit, 135.0, 96.0),
+        C::Total => ("total", K::ItemTableTotalUnit, 145.0, 104.0),
+        C::Cumulative => ("cumulative", K::ItemTableCumulativeUnit, 145.0, 104.0),
+    };
+    ColumnSpec {
+        id,
+        title,
+        width,
+        min_width,
+        right_aligned: !matches!(col, C::Icon | C::Name | C::Tabs | C::Corrupted | C::Links),
+        sortable: !matches!(col, C::Icon | C::Cumulative),
     }
 }
 
@@ -279,11 +303,11 @@ fn preset_label(locale: &Locale, name: &str) -> String {
         .map_or_else(|| name.to_owned(), |key| locale.key(*key))
 }
 
-/// Item table text resolved from the locale: column headers indexed by
-/// `ItemColumn as usize`, and the cell words.
+/// Item table text resolved from the locale: column headers and the cell
+/// words.
 #[derive(Clone)]
 struct TableTexts {
-    headers: Vec<SharedString>,
+    headers: BTreeMap<ItemColumn, SharedString>,
     yes: SharedString,
     not_available: SharedString,
     /// For the trend sparklines' tooltips.
@@ -297,9 +321,8 @@ impl TableTexts {
             headers: ItemColumn::ALL
                 .into_iter()
                 .map(|col| {
-                    locale
-                        .text(&Message::new(header_key(col)).arg("unit", unit.as_str()))
-                        .into()
+                    let title = Message::new(column_spec(col).title).arg("unit", unit.as_str());
+                    (col, locale.text(&title).into())
                 })
                 .collect(),
             yes: locale.key(MessageKey::ItemTableYes).into(),
@@ -309,40 +332,8 @@ impl TableTexts {
     }
 
     fn header(&self, col: ItemColumn) -> SharedString {
-        self.headers[col as usize].clone()
+        self.headers[&col].clone()
     }
-}
-
-/// Width and minimum width, in pixels at 100 % UI scale, of a column the
-/// user has not resized.
-const fn col_spec(col: ItemColumn) -> (f32, f32) {
-    match col {
-        ItemColumn::Icon => (80.0, 56.0),
-        ItemColumn::Name => (220.0, 140.0),
-        ItemColumn::Tabs => (140.0, 90.0),
-        ItemColumn::IlvlTier => (80.0, 64.0),
-        ItemColumn::Corrupted => (88.0, 72.0),
-        ItemColumn::Links => (96.0, 72.0),
-        ItemColumn::Quality | ItemColumn::Level => (70.0, 56.0),
-        ItemColumn::Quantity => (110.0, 80.0),
-        ItemColumn::Trend => (260.0, 180.0),
-        ItemColumn::Price => (135.0, 96.0),
-        ItemColumn::Total | ItemColumn::Cumulative => (145.0, 104.0),
-    }
-}
-
-const fn right_aligned(col: ItemColumn) -> bool {
-    matches!(
-        col,
-        ItemColumn::IlvlTier
-            | ItemColumn::Quality
-            | ItemColumn::Level
-            | ItemColumn::Quantity
-            | ItemColumn::Trend
-            | ItemColumn::Price
-            | ItemColumn::Total
-            | ItemColumn::Cumulative
-    )
 }
 
 /// Column widths for a table `table_width` wide: a resized column keeps its
@@ -353,7 +344,11 @@ fn compute_column_widths(
     resized: &BTreeMap<ItemColumn, u32>,
     table_width: f32,
 ) -> Vec<(ItemColumn, f32)> {
-    let fixed = |col: &ItemColumn| resized.get(col).map(|&w| (w as f32).max(col_spec(*col).1));
+    let fixed = |col: &ItemColumn| {
+        resized
+            .get(col)
+            .map(|&w| (w as f32).max(column_spec(*col).min_width))
+    };
     let flexible: Vec<ItemColumn> = visible
         .iter()
         .filter(|c| !resized.contains_key(c))
@@ -368,7 +363,7 @@ fn compute_column_widths(
                 flexible
                     .iter()
                     .find(|(c, _)| c == col)
-                    .map_or(col_spec(*col).0, |(_, w)| *w)
+                    .map_or(column_spec(*col).width, |(_, w)| *w)
             });
             (*col, width)
         })
@@ -378,15 +373,19 @@ fn compute_column_widths(
 /// Widths of `cols` filling `width`, scaled from their default widths and
 /// never below their minimums.
 fn fill_widths(cols: &[ItemColumn], width: f32) -> Vec<(ItemColumn, f32)> {
-    let total_base: f32 = cols.iter().map(|c| col_spec(*c).0).sum();
-    let total_min: f32 = cols.iter().map(|c| col_spec(*c).1).sum();
+    let total_base: f32 = cols.iter().map(|c| column_spec(*c).width).sum();
+    let total_min: f32 = cols.iter().map(|c| column_spec(*c).min_width).sum();
     let target = width.max(total_min);
 
     let mut widths: Vec<(ItemColumn, f32)> = if target >= total_base {
         let scale = target / total_base;
         cols.iter()
             .map(|c| {
-                let (base, min) = col_spec(*c);
+                let ColumnSpec {
+                    width: base,
+                    min_width: min,
+                    ..
+                } = column_spec(*c);
                 (*c, (base * scale).round().max(min))
             })
             .collect()
@@ -395,7 +394,11 @@ fn fill_widths(cols: &[ItemColumn], width: f32) -> Vec<(ItemColumn, f32)> {
         let ratio = ((target - total_min) / shrink_room).clamp(0.0, 1.0);
         cols.iter()
             .map(|c| {
-                let (base, min) = col_spec(*c);
+                let ColumnSpec {
+                    width: base,
+                    min_width: min,
+                    ..
+                } = column_spec(*c);
                 (*c, (min + (base - min) * ratio).round().max(min))
             })
             .collect()
@@ -403,7 +406,7 @@ fn fill_widths(cols: &[ItemColumn], width: f32) -> Vec<(ItemColumn, f32)> {
 
     let sum: f32 = widths.iter().map(|(_, w)| *w).sum();
     if let Some(last) = widths.last_mut() {
-        last.1 = (last.1 + (target - sum)).max(col_spec(last.0).1);
+        last.1 = (last.1 + (target - sum)).max(column_spec(last.0).min_width);
     }
     widths
 }
@@ -469,26 +472,12 @@ impl ItemTableDelegate {
             compute_column_widths(&self.layout.visible, &self.layout.widths, self.table_width)
                 .into_iter()
                 .map(|(col, width)| {
-                    let (id, sortable) = match col {
-                        ItemColumn::Icon => ("icon", false),
-                        ItemColumn::Name => ("name", true),
-                        ItemColumn::IlvlTier => ("ilvl", true),
-                        ItemColumn::Tabs => ("tabs", true),
-                        ItemColumn::Corrupted => ("corrupted", true),
-                        ItemColumn::Links => ("links", true),
-                        ItemColumn::Quality => ("quality", true),
-                        ItemColumn::Level => ("level", true),
-                        ItemColumn::Quantity => ("qty", true),
-                        ItemColumn::Trend => ("trend", true),
-                        ItemColumn::Price => ("price", true),
-                        ItemColumn::Total => ("total", true),
-                        ItemColumn::Cumulative => ("cumulative", false),
-                    };
-                    let column = Column::new(id, self.texts.header(col))
+                    let spec = column_spec(col);
+                    let column = Column::new(spec.id, self.texts.header(col))
                         .width(ui_px(width))
-                        .min_width(ui_px(col_spec(col).1))
-                        .when(right_aligned(col), Column::text_right);
-                    if !sortable {
+                        .min_width(ui_px(spec.min_width))
+                        .when(spec.right_aligned, Column::text_right);
+                    if !spec.sortable {
                         column
                     } else if sort.column != col {
                         column.sort(ColumnSort::Default)
@@ -780,7 +769,7 @@ impl TableDelegate for ItemTableDelegate {
             .size_full()
             .flex()
             .items_center()
-            .when(right_aligned(column), |el| el.justify_end())
+            .when(column_spec(column).right_aligned, |el| el.justify_end())
             .overflow_hidden()
             .child(text);
         if let Some(chaos) = tip_val {
@@ -1885,7 +1874,7 @@ impl DashboardView {
                                 header_row = header_row.child(
                                     div()
                                         .flex_1()
-                                        .when(right_aligned(col), |d| d.text_right())
+                                        .when(column_spec(col).right_aligned, |d| d.text_right())
                                         .child(texts.header(col)),
                                 );
                             }
@@ -2706,7 +2695,7 @@ mod tests {
 
         let narrow = compute_column_widths(&cols, &BTreeMap::new(), 600.0);
         for (col, w) in narrow {
-            assert!(w >= col_spec(col).1);
+            assert!(w >= column_spec(col).min_width);
         }
     }
 
