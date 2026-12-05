@@ -658,7 +658,7 @@ impl SettingsView {
             );
         }
 
-        if theme_now == AppTheme::ModernDark && theme::GLASS_PLATFORM {
+        if theme_now == AppTheme::ModernDark {
             let st = self.app_state.clone();
             appearance = appearance.item(
                 SettingItem::new(

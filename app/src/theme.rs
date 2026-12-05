@@ -13,13 +13,6 @@ use ipc::slices::{AccentColor, AppTheme, DEFAULT_GLASS_OPACITY, Settings};
 
 use crate::smooth_scroll;
 
-/// Platforms whose compositor blurs behind translucent windows (Windows Acrylic / macOS Vibrancy / Wayland blur).
-pub const GLASS_PLATFORM: bool = cfg!(any(
-    target_os = "macos",
-    target_os = "windows",
-    target_os = "linux"
-));
-
 /// The UI scale percentage (F17); the `settings` slice sets it.
 static UI_SCALE_PCT: AtomicU32 = AtomicU32::new(100);
 /// The rem size at 100 % UI scale, gpui-component's default font size.
@@ -230,34 +223,21 @@ impl Palette {
             }
             AppTheme::ModernDark => {
                 let pct = appearance.glass_opacity;
-                // On a glass platform, the glass colour; else the opaque one.
-                let glassy = |hex, alpha, opaque: u32| -> Hsla {
-                    if GLASS_PLATFORM {
-                        glass(hex, alpha, pct)
-                    } else {
-                        rgb(opaque).into()
-                    }
-                };
                 let accent = accent_palette(appearance.accent);
-                let background = glassy(0x0b0b0e, 0x47, MC_BACKGROUND_HEX);
                 Self {
                     theme: AppTheme::ModernDark,
                     foreground: rgb(MC_FOREGROUND_HEX).into(),
-                    title_bar: glassy(0x09090c, 0x5c, MC_TITLE_BAR_HEX),
-                    shell_bg: glassy(0x101014, 0x66, 0x181818),
-                    background,
-                    pane_bg: if GLASS_PLATFORM {
-                        rgba(0x00000000).into()
-                    } else {
-                        background
-                    },
-                    paper: glassy(0x18181e, 0x66, MC_PAPER_HEX),
+                    title_bar: glass(0x09090c, 0x5c, pct),
+                    shell_bg: glass(0x101014, 0x66, pct),
+                    background: glass(0x0b0b0e, 0x47, pct),
+                    pane_bg: rgba(0x00000000).into(),
+                    paper: glass(0x18181e, 0x66, pct),
                     popover_bg: rgb(MC_POPOVER_BG_HEX).into(),
                     modal_bg: rgb(0x1c1c21).into(),
                     modal_field_bg: rgb(0x131317).into(),
                     input: rgba(0xebebeb38).into(),
                     input_bg: None,
-                    widget_bg: glassy(0x121216, 0x52, MC_WIDGET_BG_HEX),
+                    widget_bg: glass(0x121216, 0x52, pct),
                     primary_main: rgb(accent.main).into(),
                     primary_dark: rgb(accent.dark).into(),
                     primary_light: rgb(accent.light).into(),
@@ -265,8 +245,8 @@ impl Palette {
                     toolbar_divider: rgb(MC_TOOLBAR_DIVIDER_HEX).into(),
                     toolbar_gradient: linear_gradient(
                         90.0,
-                        linear_color_stop(glassy(0x181c24, 0x6e, MC_TOOLBAR_START_HEX), 0.0),
-                        linear_color_stop(glassy(0x101218, 0x52, MC_TOOLBAR_END_HEX), 1.0),
+                        linear_color_stop(glass(0x181c24, 0x6e, pct), 0.0),
+                        linear_color_stop(glass(0x101218, 0x52, pct), 1.0),
                     ),
                     text_secondary: rgb(MC_TEXT_SECONDARY_HEX).into(),
                     border_subtle: rgba(0xebebeb1a).into(),
@@ -277,9 +257,10 @@ impl Palette {
         }
     }
 
-    /// The window backdrop: blurred behind Modern Dark on a glass platform.
+    /// The window backdrop: the compositor blurs behind Modern Dark (Windows
+    /// Acrylic, macOS Vibrancy, a blurring Wayland compositor).
     fn backdrop(&self) -> WindowBackgroundAppearance {
-        if self.theme == AppTheme::ModernDark && GLASS_PLATFORM {
+        if self.theme == AppTheme::ModernDark {
             WindowBackgroundAppearance::Blurred
         } else {
             WindowBackgroundAppearance::Opaque
@@ -380,17 +361,11 @@ pub const NEGATIVE_HEX: u32 = 0xd32f2f;
 pub const TEXT_SECONDARY_HEX: u32 = 0x8e8e8e;
 
 // Modern Dark palette tokens.
-pub const MC_TITLE_BAR_HEX: u32 = 0x0b0b0c;
-pub const MC_BACKGROUND_HEX: u32 = 0x141414;
-pub const MC_PAPER_HEX: u32 = 0x1b1b1d;
 pub const MC_POPOVER_BG_HEX: u32 = 0x222227;
-pub const MC_WIDGET_BG_HEX: u32 = 0x171719;
 pub const MC_PRIMARY_MAIN_HEX: u32 = 0x2b7bd6;
 pub const MC_PRIMARY_DARK_HEX: u32 = 0x1e5ba3;
 pub const MC_PRIMARY_LIGHT_HEX: u32 = 0x4da3f5;
 pub const MC_PRIMARY_LIGHTER_HEX: u32 = 0x74b8f8;
-pub const MC_TOOLBAR_START_HEX: u32 = 0x1a1d24;
-pub const MC_TOOLBAR_END_HEX: u32 = 0x141416;
 pub const MC_TOOLBAR_DIVIDER_HEX: u32 = 0x2e3138;
 pub const MC_FOREGROUND_HEX: u32 = 0xdadada;
 pub const MC_TEXT_SECONDARY_HEX: u32 = 0x858585;
@@ -533,32 +508,13 @@ mod tests {
             AccentColor::Pink,
             DEFAULT_GLASS_OPACITY,
         ));
-        let expected_bg: Hsla = if GLASS_PLATFORM {
-            rgba(0x0b0b0e47).into()
-        } else {
-            rgb(MC_BACKGROUND_HEX).into()
-        };
-        assert_eq!(modern.background, expected_bg);
-        assert_eq!(
-            modern.pane_bg,
-            if GLASS_PLATFORM {
-                rgba(0x00000000).into()
-            } else {
-                expected_bg
-            }
-        );
+        assert_eq!(modern.background, rgba(0x0b0b0e47).into());
+        assert_eq!(modern.pane_bg, rgba(0x00000000).into());
         assert_eq!(modern.modal_bg.a, 1.0);
         assert_eq!(modern.modal_field_bg.a, 1.0);
         assert_eq!(modern.input_bg, None);
         assert_eq!(modern.primary_light, rgb(PRIMARY_LIGHT_HEX).into());
-        assert_eq!(
-            modern.backdrop(),
-            if GLASS_PLATFORM {
-                WindowBackgroundAppearance::Blurred
-            } else {
-                WindowBackgroundAppearance::Opaque
-            }
-        );
+        assert_eq!(modern.backdrop(), WindowBackgroundAppearance::Blurred);
 
         let blue = Palette::new(appearance(
             AppTheme::ModernDark,
@@ -586,10 +542,8 @@ mod tests {
         assert_eq!(glass_alpha(0.4, DEFAULT_GLASS_OPACITY), 0.4);
         assert_eq!(glass_alpha(0.4, 100), 1.0);
         assert!((glass_alpha(0.4, 20) - 0.2).abs() < 1e-6);
-        if GLASS_PLATFORM {
-            let opaque = Palette::new(appearance(AppTheme::ModernDark, AccentColor::Pink, 100));
-            assert_eq!(opaque.background.a, 1.0);
-        }
+        let opaque = Palette::new(appearance(AppTheme::ModernDark, AccentColor::Pink, 100));
+        assert_eq!(opaque.background.a, 1.0);
     }
 
     #[test]
