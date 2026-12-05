@@ -10,8 +10,11 @@ use ipc::command::{
 };
 use ipc::{Field, IpcError, MessageKey};
 
-use super::Harness;
+use wiremock::matchers::any;
+use wiremock::{Mock, ResponseTemplate};
+
 use super::prices::{LEAGUE, loaded, ninja_with_prices, requests};
+use super::{Harness, mock_server};
 
 /// Another price league, which poe.ninja has no prices for.
 const OTHER_LEAGUE: &str = "Standard";
@@ -103,6 +106,22 @@ fn f6_price_table_loads_a_price_league_on_demand() {
     let before = price_requests();
     harness.price_table(LEAGUE).unwrap();
     assert_eq!(price_requests(), before);
+}
+
+#[test]
+fn f6_price_table_without_held_prices_fails_while_poe_ninja_rate_limits() {
+    let ninja = block_on(async {
+        let server = mock_server().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(429))
+            .mount(&server)
+            .await;
+        server
+    });
+    let harness = Harness::with_login().ninja(&ninja.uri()).build();
+
+    assert_eq!(harness.price_table(LEAGUE), Err(IpcError::NinjaRateLimited));
+    assert!(harness.table(LEAGUE).is_none());
 }
 
 #[test]

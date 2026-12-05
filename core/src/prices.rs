@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use domain::pricing::{self, CustomPrice, PriceEntry, PriceKey};
 use ipc::command::{self, PriceTableRow};
-use ipc::slices::{NotificationKind, PriceAvailability, PriceTrend, Prices, Profiles, Status};
+use ipc::slices::{PriceAvailability, PriceTrend, Prices, Profiles, Status};
 use ipc::{Field, IpcError, MessageKey};
 use ninja::Overviews;
 use sqlx::SqlitePool;
@@ -28,7 +28,7 @@ use sqlx::SqlitePool;
 use crate::AppCore;
 use crate::scheduler::Deadline;
 use crate::session_start::signed_in;
-use crate::{internal, items, profiles, state};
+use crate::{internal, items, profiles};
 
 /// Prices older than this are fetched again.
 pub const MAX_AGE_MS: i64 = 60 * 60 * 1000;
@@ -146,14 +146,6 @@ pub async fn ensure(core: &Arc<AppCore>, league: &str) -> Result<Arc<Vec<PriceEn
         }
         Err(error) => {
             log::warn!("prices of {league} did not load: {error}");
-            if error.is_rate_limited() {
-                state::push(
-                    core,
-                    NotificationKind::Warning,
-                    MessageKey::ErrorNinjaRateLimited.into(),
-                    None,
-                );
-            }
             Err(error.into())
         }
     };
