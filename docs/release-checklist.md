@@ -48,7 +48,7 @@ One row per item of the Manual column of the per-feature table.
 | F1.1 | **Platform choice**: PC / Xbox / PlayStation offered on the login screen; the choice is remembered after a restart. | ☐ | ☐ | ☐ |
 | F1.2 | **Browser opens**: **Log in with pathofexile.com** opens GGG's consent page in the system browser, asking for stashes, profile and characters. | ☐ | ☐ | ☐ |
 | F1.3 | **Copy link**: **Copy link** puts the authorization URL on the clipboard; pasted into a browser it opens the same consent page and completes the login. | ☐ | ☐ | ☐ |
-| F1.4 | **Deep link into the running app on each OS**: approving brings the already running app to Net worth through `exilence-ce-ng://`, without a second login or a second app window. On macOS the log shows `the system opened exilence-ce-ng://… in this app`, without the link's query. | ☐ | ☐ | ☐ |
+| F1.4 | **Deep link into the running app on each OS**: approving brings the already running app to Net worth through `exilence-ce-ng://`, without a second login or a second app window. The log shows, at the app's start, `registered HKCU\Software\Classes\exilence-ce-ng to run …` on Windows and `registered …/exilence-ce-ng-handler.desktop for x-scheme-handler/exilence-ce-ng` on Linux; on approving, `handed exilence-ce-ng://… to the running instance on port …; exiting`, then `the running instance received exilence-ce-ng://…` on Windows and Linux, and `the system opened exilence-ce-ng://… in this app` on macOS, each without the link's query. | ☐ | ☐ | ☐ |
 | F1.5 | **Error toast**: refusing on the consent page shows an error toast ("The authorization was refused on pathofexile.com.") and returns to the login screen. | ☐ | ☐ | ☐ |
 
 ### F2. Profiles
@@ -158,8 +158,8 @@ One row per item of the Manual column of the per-feature table.
 | # | Check | Win | mac | Linux |
 |---|---|---|---|---|
 | F15.1 | **Title bar**: title, version, update banner slot, ko-fi, support button, minimize, maximize/restore, close; main window size and position remembered (minimum 1150×800). | ☐ | ☐ | ☐ |
-| F15.2 | **Tray incl. sublabel (D13)**: tray menu Show, Check for Updates…, Donate, Discord / Help, Quit; left-click shows the window (where the OS supports it). The disabled item below Check for Updates… ("No updates available", "Update X available", "Downloading update…", "Update X ready to install") follows the real update state. | ☐ | ☐ | ☐ |
-| F15.3 | **Second instance**: starting the app again focuses the running window and opens no second one. | ☐ | ☐ | ☐ |
+| F15.2 | **Tray incl. sublabel (D13)**: tray menu Show, Check for Updates…, Donate, Discord / Help, Quit; left-click shows the window (where the OS supports it). The disabled item below Check for Updates… ("No updates available", "Update X available", "Downloading update…", "Update X ready to install") follows the real update state. The log shows `tray icon created`; on Windows also `dark tray menus: on`, and the menu is dark. | ☐ | ☐ | ☐ |
+| F15.3 | **Second instance**: starting the app again focuses the running window and opens no second one. The log shows `handed SHOW to the running instance on port …; exiting`, then `the running instance received SHOW`. | ☐ | ☐ | ☐ |
 | F15.4 | **Close action**: with "Minimize Exilence CE NG to the system tray" close hides to the tray; with "Exit Exilence CE NG completely" close quits. Closing to exit, or the tray's Quit, while a Snapshot runs cancels it: the log shows `Snapshot cancelled for another operation`, then `quitting: the operation slot is held until exit`. | ☐ | ☐ | ☐ |
 | F15.5 | **Linux matrix**: the window renders without user action in every required [Linux matrix](#linux-matrix) environment (when the matrix runs). | — | — | ☐ |
 
@@ -167,7 +167,7 @@ One row per item of the Manual column of the per-feature table.
 
 | # | Check | Win | mac | Linux |
 |---|---|---|---|---|
-| F16.1 | **Update from the previous release**: smoke pass S5. On Windows, while the previous release is a Tauri build (`2.0.0-beta.4`): its update runs with no click (no folder page, progress only), into the same folder, keeps the data and the Login, and starts the new version. | ☐ | ☐ | ☐ |
+| F16.1 | **Update from the previous release**: smoke pass S5. On Windows, while the previous release is a Tauri build (`2.0.0-beta.4`): its update runs with no click (no folder page, progress only), into the same folder, keeps the data and the Login, and starts the new version. From a release that has these lines, the log shows `installing update v…`, then on Windows `started the installer …\exilence-ce-ng-update-….exe /S`; on macOS `extracted …/Exilence CE NG.app`, `replaced /Applications/Exilence CE NG.app` and `restarting /Applications/Exilence CE NG.app once this process exits`; for the AppImage `replaced …AppImage` and `restarting …AppImage once this process exits`. | ☐ | ☐ | ☐ |
 | F16.2 | **A tampered update file rejected and logged**: on a previous-release install whose OS trusts a local `mitmproxy` CA and uses it as system proxy, rewrite the channel file (`…/releases/download/updater/<channel>.json`) so its signature for this OS is another artifact's `.sig`. No title-bar banner appears, nothing installs, and the log has `update check on … failed`. | ☐ | ☐ | ☐ |
 | F16.3 | **Title-bar banner**: once downloaded, "Update available, click here to update now!" shows; clicking cancels a running Snapshot and restarts into the new version. | ☐ | ☐ | ☐ |
 | F16.4 | **Installers**: Windows `_x64-setup.exe` installs for the current user into a folder you may choose; the macOS `_universal.dmg` runs on Apple silicon and Intel after the README's Gatekeeper steps; the Linux `_amd64.AppImage` starts on glibc 2.39 (Ubuntu 24.04), and after its first start `Exilence-CE-NG` shows with its icon in the desktop's app menu or launcher and starts from there. Betas are marked prerelease. | ☐ | ☐ | ☐ |
@@ -184,6 +184,7 @@ One row per item of the Manual column of the per-feature table.
 | F17.2 | **UI scale**: Interface scale 50–150 % in steps of 10 applies at once, Reset to default restores 100, kept after a restart. | ☐ | ☐ | ☐ |
 | F17.3 | **No hardware acceleration (D7, D16)**: no tab of Settings has a hardware-acceleration setting. | ☐ | ☐ | ☐ |
 | F17.4 | **Reset data**: Settings → Advanced → Reset data asks for confirmation, then restarts signed out with default settings; legacy Exilence CE data and the logs stay. Also run the [Reset data check](#reset-data-check). | ☐ | ☐ | ☐ |
+| F17.5 | **Database from a newer version**: quit the app, and with `sqlite3` on the data directory's `exilence-ce-ng.db` run `insert into _sqlx_migrations (version, description, success, checksum, execution_time) values (9999, 'newer', 1, x'00', 0)`. Started from the desktop on Windows and macOS, a message box "Exilence CE NG cannot start" names the newer version and Reset data, and no window opens; started from a terminal on any OS, stderr shows `cannot initialize application core: the database was written by a newer version …`. Delete that row afterwards. | ☐ | ☐ | ☐ |
 
 #### Reset data check
 

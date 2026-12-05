@@ -42,22 +42,29 @@ fn enable_windows_dark_menus() {
 
     // SAFETY: `LoadLibraryA` and `GetProcAddress` are standard kernel32 entry points;
     // ordinals 135/136 in uxtheme.dll are checked for non-null before transmute/call.
-    unsafe {
+    let outcome = unsafe {
         let uxtheme = LoadLibraryA(c"uxtheme.dll".as_ptr().cast());
         if uxtheme.is_null() {
-            return;
+            "uxtheme.dll did not load"
+        } else {
+            let set_mode = GetProcAddress(uxtheme, SET_PREFERRED_APP_MODE_ORDINAL as *const u8);
+            if !set_mode.is_null() {
+                let func: unsafe extern "system" fn(i32) -> i32 = core::mem::transmute(set_mode);
+                func(FORCE_DARK);
+            }
+            let flush = GetProcAddress(uxtheme, FLUSH_MENU_THEMES_ORDINAL as *const u8);
+            if !flush.is_null() {
+                let func: unsafe extern "system" fn() = core::mem::transmute(flush);
+                func();
+            }
+            if set_mode.is_null() || flush.is_null() {
+                "uxtheme.dll lacks the dark-menu entry points"
+            } else {
+                "on"
+            }
         }
-        let set_mode = GetProcAddress(uxtheme, SET_PREFERRED_APP_MODE_ORDINAL as *const u8);
-        if !set_mode.is_null() {
-            let func: unsafe extern "system" fn(i32) -> i32 = core::mem::transmute(set_mode);
-            func(FORCE_DARK);
-        }
-        let flush = GetProcAddress(uxtheme, FLUSH_MENU_THEMES_ORDINAL as *const u8);
-        if !flush.is_null() {
-            let func: unsafe extern "system" fn() = core::mem::transmute(flush);
-            func();
-        }
-    }
+    };
+    log::info!("dark tray menus: {outcome}");
 }
 
 /// Builds the system tray icon and wires menu/click events to `host_tx`.
@@ -135,12 +142,14 @@ pub fn create(host_tx: mpsc::UnboundedSender<HostCommand>) -> Result<TrayIcon, S
     }));
 
     let icon = decode_icon()?;
-    TrayIconBuilder::new()
+    let tray = TrayIconBuilder::new()
         .with_tooltip(locale.key(MessageKey::AppTitle))
         .with_menu(Box::new(menu))
         .with_icon(icon)
         .build()
-        .map_err(|error| format!("cannot create tray icon: {error}"))
+        .map_err(|error| format!("cannot create tray icon: {error}"))?;
+    log::info!("tray icon created");
+    Ok(tray)
 }
 
 #[cfg(test)]
