@@ -14,7 +14,9 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableState};
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    Disableable as _, Icon, Sizable as _, Size, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
@@ -31,7 +33,7 @@ use regex::{Regex, RegexBuilder};
 
 use crate::smooth_scroll::{SmoothScroll, smooth_scroll_layer};
 use crate::state::AppState;
-use crate::theme;
+use crate::theme::{self, ui_px};
 use crate::views::charts::{format_chart_value, series_points};
 
 const SNAPSHOT_CAP: u32 = 1000;
@@ -338,72 +340,72 @@ impl ItemTableDelegate {
         compute_column_widths(visible_cols, table_width)
             .into_iter()
             .filter_map(|(idx, width)| match idx {
-                0 => Some(Column::new("icon", label(0)).width(px(width))),
+                0 => Some(Column::new("icon", label(0)).width(ui_px(width))),
                 1 => Some(
                     Column::new("name", label(1))
-                        .width(px(width))
+                        .width(ui_px(width))
                         .sort(sort_for(SortCol::Name)),
                 ),
                 2 => Some(
                     Column::new("tabs", label(2))
-                        .width(px(width))
+                        .width(ui_px(width))
                         .sort(sort_for(SortCol::Tabs)),
                 ),
                 3 => Some(
                     Column::new("ilvl", label(3))
-                        .width(px(width))
+                        .width(ui_px(width))
                         .text_right()
                         .sort(sort_for(SortCol::IlvlTier)),
                 ),
                 4 => Some(
                     Column::new("corrupted", label(4))
-                        .width(px(width))
+                        .width(ui_px(width))
                         .sort(sort_for(SortCol::Corrupted)),
                 ),
                 5 => Some(
                     Column::new("links", label(5))
-                        .width(px(width))
+                        .width(ui_px(width))
                         .sort(sort_for(SortCol::Links)),
                 ),
                 6 => Some(
                     Column::new("quality", label(6))
-                        .width(px(width))
+                        .width(ui_px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Quality)),
                 ),
                 7 => Some(
                     Column::new("level", label(7))
-                        .width(px(width))
+                        .width(ui_px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Level)),
                 ),
                 8 => Some(
                     Column::new("qty", label(8))
-                        .width(px(width))
+                        .width(ui_px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Quantity)),
                 ),
                 9 => Some(
                     Column::new("trend", label(9))
-                        .width(px(width))
+                        .width(ui_px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Trend)),
                 ),
                 10 => Some(
                     Column::new("price", label(10))
-                        .width(px(width))
+                        .width(ui_px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Price)),
                 ),
                 11 => Some(
                     Column::new("total", label(11))
-                        .width(px(width))
+                        .width(ui_px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Total)),
                 ),
                 12 => Some(
                     Column::new("cumulative", label(12))
-                        .width(px(width))
+                        .width(ui_px(width))
                         .text_right(),
                 ),
                 _ => None,
@@ -570,7 +572,7 @@ impl TableDelegate for ItemTableDelegate {
             return h_flex()
                 .size_full()
                 .items_center()
-                .child(div().w(px(4.)).h_full().bg(rarity))
+                .child(div().w(ui_px(4.)).h_full().bg(rarity))
                 .child(
                     div()
                         .flex_1()
@@ -579,7 +581,11 @@ impl TableDelegate for ItemTableDelegate {
                         .items_center()
                         .justify_center()
                         .when(!icon_url.is_empty(), |cell| {
-                            cell.child(img(icon_url).size(px(28.)).object_fit(ObjectFit::Contain))
+                            cell.child(
+                                img(icon_url)
+                                    .size(ui_px(28.))
+                                    .object_fit(ObjectFit::Contain),
+                            )
                         }),
                 )
                 .into_any_element();
@@ -729,6 +735,7 @@ pub struct DashboardView {
     excluded_tabs: HashSet<u32>,
     hidden_cols: HashSet<usize>,
     last_table_width: f32,
+    last_ui_scale: u32,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -788,6 +795,7 @@ impl DashboardView {
             excluded_tabs: HashSet::new(),
             hidden_cols: DEFAULT_HIDDEN_COLS.into_iter().collect(),
             last_table_width: 0.0,
+            last_ui_scale: theme::ui_scale_pct(),
             _subscriptions: vec![sub_state, sub_input],
         };
         this.sync_table(cx);
@@ -901,7 +909,7 @@ impl DashboardView {
                 widget_card(cx)
                     .child(
                         h_flex()
-                            .h(px(43.))
+                            .h(ui_px(43.))
                             .pb_2()
                             .justify_between()
                             .items_center()
@@ -913,7 +921,7 @@ impl DashboardView {
                                     .items_center()
                                     .child(
                                         Icon::new(IconName::CircleDollarSign)
-                                            .size(px(18.))
+                                            .size(ui_px(18.))
                                             .text_color(theme::text_secondary()),
                                     )
                                     .child(spark),
@@ -933,8 +941,8 @@ impl DashboardView {
                                         Button::new("currency-switch")
                                             .ghost()
                                             .xsmall()
-                                            .w(px(22.))
-                                            .h(px(22.))
+                                            .w(ui_px(22.))
+                                            .h(ui_px(22.))
                                             .rounded_full()
                                             .bg(theme::primary_light())
                                             .text_color(gpui_kit::rgb(0x151515))
@@ -981,7 +989,7 @@ impl DashboardView {
                 widget_card(cx)
                     .child(
                         h_flex()
-                            .h(px(43.))
+                            .h(ui_px(43.))
                             .pb_2()
                             .justify_between()
                             .items_center()
@@ -989,7 +997,7 @@ impl DashboardView {
                             .border_color(theme::widget_divider())
                             .child(
                                 Icon::new(IconName::TrendingUp)
-                                    .size(px(18.))
+                                    .size(ui_px(18.))
                                     .text_color(theme::text_secondary()),
                             )
                             .child(
@@ -1014,8 +1022,8 @@ impl DashboardView {
                                             Button::new("reset-income")
                                                 .ghost()
                                                 .xsmall()
-                                                .w(px(20.))
-                                                .h(px(20.))
+                                                .w(ui_px(20.))
+                                                .h(ui_px(20.))
                                                 .rounded_full()
                                                 .bg(theme::primary_light())
                                                 .text_color(gpui_kit::rgb(0x151515))
@@ -1056,7 +1064,7 @@ impl DashboardView {
                 widget_card(cx)
                     .child(
                         h_flex()
-                            .h(px(43.))
+                            .h(ui_px(43.))
                             .pb_2()
                             .justify_between()
                             .items_center()
@@ -1064,7 +1072,7 @@ impl DashboardView {
                             .border_color(theme::widget_divider())
                             .child(
                                 Icon::new(IconName::RefreshCw)
-                                    .size(px(18.))
+                                    .size(ui_px(18.))
                                     .text_color(theme::text_secondary()),
                             )
                             .child(
@@ -1142,7 +1150,7 @@ impl DashboardView {
             Some(series) if !series.points.is_empty() => {
                 let points = series_points(series, currency_kind, &snap.prices);
                 div()
-                    .h(px(220.))
+                    .h(ui_px(220.))
                     .w_full()
                     .child(
                         LineChart::new(points)
@@ -1177,7 +1185,7 @@ impl DashboardView {
             Some(series) if !series.points.is_empty() => {
                 let points = series_points(series, currency_kind, &snap.prices);
                 div()
-                    .h(px(220.))
+                    .h(ui_px(220.))
                     .w_full()
                     .child(
                         LineChart::new(points)
@@ -1224,7 +1232,7 @@ impl DashboardView {
                             .items_center()
                             .child(
                                 Icon::new(IconName::TrendingUp)
-                                    .size(px(14.))
+                                    .size(ui_px(14.))
                                     .text_color(theme::text_secondary()),
                             )
                             .child(
@@ -1254,7 +1262,7 @@ impl DashboardView {
                                 } else {
                                     IconName::ChevronDown
                                 })
-                                .size(px(14.))
+                                .size(ui_px(14.))
                                 .text_color(theme::text_secondary()),
                             ),
                     ),
@@ -1291,7 +1299,7 @@ impl DashboardView {
                             .items_center()
                             .child(
                                 Icon::new(IconName::Layers)
-                                    .size(px(14.))
+                                    .size(ui_px(14.))
                                     .text_color(theme::text_secondary()),
                             )
                             .child(
@@ -1321,7 +1329,7 @@ impl DashboardView {
                                 } else {
                                     IconName::ChevronDown
                                 })
-                                .size(px(14.))
+                                .size(ui_px(14.))
                                 .text_color(theme::text_secondary()),
                             ),
                     ),
@@ -1404,7 +1412,7 @@ impl DashboardView {
                     .label(edit_columns_label),
             )
             .content(move |_, _, _| {
-                let mut list = v_flex().min_w(px(180.)).gap_2();
+                let mut list = v_flex().min_w(ui_px(180.)).gap_2();
                 for (col_ix, label) in column_labels.iter().cloned().enumerate() {
                     let visible = !hidden_cols.contains(&col_ix);
                     let view = view.clone();
@@ -1436,7 +1444,7 @@ impl DashboardView {
                     .label(create_filter_label),
             )
             .content(move |_, _, _| {
-                let mut list = v_flex().min_w(px(200.)).gap_2();
+                let mut list = v_flex().min_w(ui_px(200.)).gap_2();
                 if tabs.is_empty() {
                     list = list.child(
                         div()
@@ -1467,7 +1475,7 @@ impl DashboardView {
                 }
                 div()
                     .id("tab-filter-scroll")
-                    .max_h(px(260.))
+                    .max_h(ui_px(260.))
                     .overflow_y_scroll()
                     .child(list)
             });
@@ -1500,7 +1508,7 @@ impl DashboardView {
                             .items_center()
                             .child(
                                 Icon::new(IconName::RefreshCw)
-                                    .size(px(14.))
+                                    .size(ui_px(14.))
                                     .text_color(theme::text_secondary()),
                             )
                             .child(
@@ -1539,7 +1547,7 @@ impl DashboardView {
                                 } else {
                                     IconName::ChevronDown
                                 })
-                                .size(px(14.))
+                                .size(ui_px(14.))
                                 .text_color(theme::text_secondary()),
                             ),
                     ),
@@ -1598,7 +1606,7 @@ impl DashboardView {
                                                 }),
                                         )
                                         .child(
-                                            div().w(px(280.)).child(
+                                            div().w(ui_px(280.)).child(
                                                 Input::new(&self.search_input)
                                                     .cleanable(true)
                                                     .border_color(theme::widget_divider())
@@ -1687,7 +1695,7 @@ impl DashboardView {
                             div()
                                 .relative()
                                 .flex_1()
-                                .min_h(px(240.))
+                                .min_h(ui_px(240.))
                                 .w_full()
                                 .border_t_1()
                                 .border_color(theme::border_subtle())
@@ -1695,8 +1703,10 @@ impl DashboardView {
                                     self.smooth_scroll.clone(),
                                     self.table_state.read(cx).vertical_scroll_handle.clone(),
                                 ))
+                                .text_sm()
                                 .child(
                                     DataTable::new(&self.table_state)
+                                        .with_size(Size::Size(ui_px(32.)))
                                         .stripe(true)
                                         .bordered(false),
                                 )
@@ -1711,9 +1721,12 @@ impl Render for DashboardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let nav_open = self.app_state.read(cx).ui.slices.settings.nav_drawer_open;
         let app_rail_w = if nav_open { 240.0 } else { 57.0 };
-        let avail_w = (f32::from(window.viewport_size().width) - app_rail_w - 48.0).max(560.0);
-        if (avail_w - self.last_table_width).abs() > 8.0 {
+        let avail_w =
+            (theme::unscaled(window.viewport_size().width) - app_rail_w - 48.0).max(560.0);
+        let ui_scale = theme::ui_scale_pct();
+        if (avail_w - self.last_table_width).abs() > 8.0 || ui_scale != self.last_ui_scale {
             self.last_table_width = avail_w;
+            self.last_ui_scale = ui_scale;
             self.table_state.update(cx, |table, cx| {
                 table.delegate_mut().set_table_width(avail_w);
                 table.refresh(cx);
@@ -1740,8 +1753,8 @@ impl Render for DashboardView {
 fn widget_card(_cx: &App) -> gpui_kit::Div {
     v_flex()
         .flex_1()
-        .min_w(px(250.))
-        .h(px(100.))
+        .min_w(ui_px(250.))
+        .h(ui_px(100.))
         .p_4()
         .rounded_sm()
         .bg(theme::widget_bg())
@@ -1988,13 +2001,17 @@ fn render_price_with_icons(
         .font_medium()
         .text_color(rgb_white())
         .when_some(div_str, |row, d| {
-            row.child(img(div_icon).size(px(14.)).object_fit(ObjectFit::Contain))
-                .child(d)
-                .child(div().text_color(theme::text_secondary()).child("·"))
+            row.child(
+                img(div_icon)
+                    .size(ui_px(14.))
+                    .object_fit(ObjectFit::Contain),
+            )
+            .child(d)
+            .child(div().text_color(theme::text_secondary()).child("·"))
         })
         .child(
             img(CHAOS_ORB_ICON)
-                .size(px(14.))
+                .size(ui_px(14.))
                 .object_fit(ObjectFit::Contain),
         )
         .child(chaos_str)
@@ -2021,7 +2038,7 @@ fn render_sparkline_card(data: &SparklineTooltipData, ix: usize) -> gpui_kit::Di
                     h_flex()
                         .gap_1p5()
                         .items_center()
-                        .child(div().size(px(8.)).rounded_full().bg(data.accent))
+                        .child(div().size(ui_px(8.)).rounded_full().bg(data.accent))
                         .child(
                             div()
                                 .font_semibold()
@@ -2109,8 +2126,8 @@ pub(crate) fn sparkline_with_tooltip(
         .filter(|h| h.key == spark_key);
     div()
         .id(id)
-        .w(px(width))
-        .h(px(height))
+        .w(ui_px(width))
+        .h(ui_px(height))
         .child(sparkline_canvas(
             spark_key,
             points,
@@ -2161,7 +2178,7 @@ fn sparkline_canvas(
     interactive: bool,
 ) -> AnyElement {
     if points.len() < 2 {
-        return div().w(px(width)).h(px(height)).into_any_element();
+        return div().w(ui_px(width)).h(ui_px(height)).into_any_element();
     }
     canvas(
         move |bounds, window, _| {
@@ -2249,8 +2266,8 @@ fn sparkline_canvas(
             }
         },
     )
-    .w(px(width))
-    .h(px(height))
+    .w(ui_px(width))
+    .h(ui_px(height))
     .into_any_element()
 }
 
@@ -2260,7 +2277,7 @@ fn rgb_white() -> gpui_kit::Hsla {
 
 fn empty_chart(msg: &str, _cx: &App) -> gpui_kit::AnyElement {
     div()
-        .h(px(220.))
+        .h(ui_px(220.))
         .w_full()
         .flex()
         .items_center()

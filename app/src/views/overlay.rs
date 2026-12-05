@@ -7,19 +7,20 @@ use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex, window_c
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Decorations, Entity, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, Styled as _, Subscription, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowKind,
-    WindowOptions, bounds, div, point, px, size,
+    IntoElement, MouseButton, ParentElement as _, Pixels, Render, Size, Styled as _, Subscription,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations,
+    WindowKind, WindowOptions, bounds, div, point, px, size,
 };
 use ipc::MessageKey;
 
 use crate::state::AppState;
-use crate::theme;
+use crate::theme::{self, ui_px};
 
 /// Compact floating Net Worth overlay view.
 pub struct OverlayView {
     app_state: Entity<AppState>,
     last_backdrop: WindowBackgroundAppearance,
+    last_ui_scale: u32,
     _subscription: Subscription,
 }
 
@@ -30,6 +31,7 @@ impl OverlayView {
         Self {
             app_state,
             last_backdrop: theme::window_backdrop(),
+            last_ui_scale: theme::ui_scale_pct(),
             _subscription,
         }
     }
@@ -41,6 +43,11 @@ impl Render for OverlayView {
         if backdrop != self.last_backdrop {
             self.last_backdrop = backdrop;
             window.set_background_appearance(backdrop);
+        }
+        let ui_scale = theme::ui_scale_pct();
+        if ui_scale != self.last_ui_scale {
+            self.last_ui_scale = ui_scale;
+            window.resize(overlay_size());
         }
 
         let (total_text, income_text, title, total_label, income_label, hour_suffix) = {
@@ -160,17 +167,27 @@ impl Render for OverlayView {
     }
 }
 
+/// The overlay window's size at the current UI scale; on Linux it includes the
+/// client-side shadow.
+fn overlay_size() -> Size<Pixels> {
+    let shadow_pad = if cfg!(target_os = "linux") {
+        px(40.)
+    } else {
+        px(0.)
+    };
+    size(ui_px(340.) + shadow_pad, ui_px(104.) + shadow_pad)
+}
+
 /// Opens the floating always-on-top Net Worth overlay window.
 pub fn open_overlay(
     app_state: Entity<AppState>,
     cx: &mut App,
 ) -> gpui_kit::Result<AnyWindowHandle> {
-    let shadow_pad = if cfg!(target_os = "linux") { 40.0 } else { 0.0 };
     let options = WindowOptions {
         kind: WindowKind::PopUp,
         window_bounds: Some(WindowBounds::Windowed(bounds(
             point(px(40.), px(40.)),
-            size(px(340.0 + shadow_pad), px(104.0 + shadow_pad)),
+            overlay_size(),
         ))),
         window_background: theme::window_backdrop(),
         window_decorations: Some(WindowDecorations::Client),

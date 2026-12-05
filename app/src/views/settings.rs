@@ -17,7 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, App, AppContext as _, AsyncApp, Context, Entity, InteractiveElement as _, IntoElement,
     ObjectFit, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Subscription, WeakEntity, Window, div, img, px, rgb, rgba,
+    Styled as _, StyledImage as _, Subscription, WeakEntity, Window, div, img, rgb, rgba,
 };
 use ipc::MessageKey;
 use ipc::command::{IssueTemplate, SettingsPatch};
@@ -25,7 +25,7 @@ use ipc::slices::{Currency, ExitAction, ReleaseChannel};
 
 use crate::smooth_scroll;
 use crate::state::AppState;
-use crate::theme;
+use crate::theme::{self, ui_px};
 use crate::views::dashboard::{CHAOS_ORB_ICON, DIVINE_ORB_ICON};
 use crate::views::prices::PricesView;
 
@@ -458,6 +458,7 @@ impl SettingsView {
 
     fn interface_page(&self, cx: &Context<Self>) -> SettingPage {
         let s_curr = self.app_state.clone();
+        let s_scale = self.app_state.clone();
         let view_theme = cx.entity();
         let view_opacity = cx.entity();
         let opacity_slider = self.opacity_slider.clone();
@@ -469,6 +470,35 @@ impl SettingsView {
         let theme_dir = self.app_state.read(cx).core.data_dir.clone();
         let mut appearance = SettingGroup::new()
             .item(group_header(t(MessageKey::SettingsAppearance), None))
+            .item(
+                SettingItem::new(
+                    t(MessageKey::SettingsUiScale),
+                    SettingField::number_input(
+                        NumberFieldOptions {
+                            min: 50.0,
+                            max: 150.0,
+                            step: 10.0,
+                        },
+                        {
+                            let st = s_scale.clone();
+                            move |cx| f64::from(st.read(cx).ui.slices.settings.ui_scale)
+                        },
+                        move |val, cx| {
+                            let pct = ((val / 10.0).round() * 10.0).clamp(50.0, 150.0) as u32;
+                            update_settings_patch(
+                                &s_scale,
+                                cx,
+                                SettingsPatch {
+                                    ui_scale: Some(pct),
+                                    ..SettingsPatch::default()
+                                },
+                            );
+                        },
+                    )
+                    .default_value(100.0),
+                )
+                .description(t(MessageKey::SettingsUiScaleHelp)),
+            )
             .item(
                 SettingItem::new(
                     t(MessageKey::SettingsTheme),
@@ -559,8 +589,8 @@ impl SettingsView {
                                 row = row.child(
                                     div()
                                         .id(("accent-swatch", swatch_accent as usize))
-                                        .w(px(24.))
-                                        .h(px(24.))
+                                        .w(ui_px(24.))
+                                        .h(ui_px(24.))
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -589,8 +619,8 @@ impl SettingsView {
                                         })
                                         .child(
                                             div()
-                                                .w(px(16.))
-                                                .h(px(16.))
+                                                .w(ui_px(16.))
+                                                .h(ui_px(16.))
                                                 .rounded_full()
                                                 .bg(swatch_accent.swatch()),
                                         ),
@@ -626,10 +656,10 @@ impl SettingsView {
                         h_flex()
                             .gap_3()
                             .items_center()
-                            .child(div().w(px(180.)).child(Slider::new(&opacity_slider)))
+                            .child(div().w(ui_px(180.)).child(Slider::new(&opacity_slider)))
                             .child(
                                 div()
-                                    .w(px(40.))
+                                    .w(ui_px(40.))
                                     .text_sm()
                                     .text_color(theme::text_secondary())
                                     .child(format!("{pct}%")),
@@ -708,7 +738,7 @@ impl SettingsView {
                                             Button::new("settings-currency-btn")
                                                 .outline()
                                                 .small()
-                                                .min_w(px(128.))
+                                                .min_w(ui_px(128.))
                                                 .dropdown_caret(true)
                                                 .child(
                                                     h_flex()
@@ -716,14 +746,14 @@ impl SettingsView {
                                                         .items_center()
                                                         .child(
                                                             img(active_icon)
-                                                                .size(px(16.))
+                                                                .size(ui_px(16.))
                                                                 .object_fit(ObjectFit::Contain),
                                                         )
                                                         .child(active_label),
                                                 ),
                                         )
                                         .content(move |_, _, cx| {
-                                            let mut menu = v_flex().min_w(px(140.)).gap_1();
+                                            let mut menu = v_flex().min_w(ui_px(140.)).gap_1();
                                             for curr in [
                                                 Currency::Chaos,
                                                 Currency::Exalted,
@@ -757,7 +787,7 @@ impl SettingsView {
                                                                 .items_center()
                                                                 .child(
                                                                     img(icon_url)
-                                                                        .size(px(16.))
+                                                                        .size(ui_px(16.))
                                                                         .object_fit(
                                                                             ObjectFit::Contain,
                                                                         ),
@@ -767,7 +797,7 @@ impl SettingsView {
                                                         .when(selected, |row| {
                                                             row.child(
                                                                 Icon::new(IconName::Check)
-                                                                    .size(px(14.)),
+                                                                    .size(ui_px(14.)),
                                                             )
                                                         })
                                                         .on_click(move |_, window, cx| {
@@ -816,7 +846,7 @@ impl SettingsView {
 
     fn prices_page(&self, window: &Window, cx: &App) -> SettingPage {
         let prices_view = self.prices_view.clone();
-        let height = (f32::from(window.viewport_size().height) - 210.0).max(380.0);
+        let height = (theme::unscaled(window.viewport_size().height) - 210.0).max(380.0);
         let locale = &self.app_state.read(cx).locale;
         SettingPage::new(locale.key(MessageKey::SettingsTabPrices))
             .icon(IconName::CircleDollarSign)
@@ -825,7 +855,7 @@ impl SettingsView {
             .group(
                 SettingGroup::new().variant(GroupBoxVariant::Normal).item(
                     SettingItem::render(move |_, _, _| {
-                        div().w_full().h(px(height)).child(prices_view.clone())
+                        div().w_full().h(ui_px(height)).child(prices_view.clone())
                     })
                     .keywords([
                         "prices",
@@ -1079,8 +1109,8 @@ impl Render for SettingsView {
         let application = locale.key(MessageKey::SettingsSectionApplication);
         let system = locale.key(MessageKey::SettingsSectionSystem);
         let settings = Settings::new("app-settings")
-            .sidebar_width(px(220.))
-            .sidebar_size_range(px(180.)..px(300.))
+            .sidebar_width(ui_px(220.))
+            .sidebar_size_range(ui_px(180.)..ui_px(300.))
             .with_group_variant(GroupBoxVariant::Fill)
             .section(
                 SettingSection::new(application)

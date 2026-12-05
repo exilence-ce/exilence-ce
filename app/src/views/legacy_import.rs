@@ -9,13 +9,13 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
     Context, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render,
-    Styled as _, Subscription, Window, div, px,
+    Styled as _, Subscription, Window, div,
 };
 use ipc::slices::LegacyImportOffer;
 use ipc::{Message, MessageKey};
 
 use crate::state::AppState;
-use crate::theme;
+use crate::theme::{self, ui_px};
 
 /// Returns preselected legacy account names from `offer`.
 pub fn preselected_accounts(offer: &LegacyImportOffer) -> HashSet<String> {
@@ -124,8 +124,8 @@ impl Render for LegacyImportView {
         let skip_state = self.app_state.clone();
 
         v_flex()
-            .w(px(500.))
-            .max_h(px(620.))
+            .w(ui_px(500.))
+            .max_h(ui_px(620.))
             .p_6()
             .gap_4()
             .rounded_sm()

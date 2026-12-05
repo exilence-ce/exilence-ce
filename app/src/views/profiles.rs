@@ -23,7 +23,7 @@ use ipc::command::{NewProfile, ProfileOptions};
 use ipc::slices::Profile;
 
 use crate::state::AppState;
-use crate::theme;
+use crate::theme::{self, ui_px};
 
 const PREFIXES: &[&str] = &[
     "Divine", "Exalted", "Chaos", "Vaal", "Mirror", "Elder", "Shaper", "Crimson", "Golden",
@@ -339,7 +339,7 @@ impl ProfilesView {
         field_box(&format!("{label} *")).child(
             Popover::new("prof-price-league-pop")
                 .anchor(Anchor::TopCenter)
-                .offset(px(14.))
+                .offset(ui_px(14.))
                 .shadow_lg()
                 .trigger(
                     Button::new("prof-price-league-btn")
@@ -351,7 +351,7 @@ impl ProfilesView {
                 )
                 .content(move |_, _, cx| {
                     let popover = cx.entity();
-                    let mut list = v_flex().min_w(px(384.)).max_h(px(220.)).gap_1();
+                    let mut list = v_flex().min_w(ui_px(384.)).max_h(ui_px(220.)).gap_1();
                     for (idx, pl) in choices.iter().enumerate() {
                         let active = current == *pl;
                         let pl_val = pl.clone();
@@ -385,7 +385,7 @@ impl ProfilesView {
                     }
                     div()
                         .id("prof-pl-scroll")
-                        .max_h(px(220.))
+                        .max_h(ui_px(220.))
                         .pr_2()
                         .child(list)
                         .overflow_y_scrollbar()
@@ -411,7 +411,7 @@ impl ProfilesView {
         field_box(&format!("{label} *")).child(
             Popover::new("prof-league-pop")
                 .anchor(Anchor::TopCenter)
-                .offset(px(14.))
+                .offset(ui_px(14.))
                 .shadow_lg()
                 .trigger(
                     Button::new("prof-league-btn")
@@ -423,7 +423,7 @@ impl ProfilesView {
                 )
                 .content(move |_, _, cx| {
                     let popover = cx.entity();
-                    let mut list = v_flex().min_w(px(384.)).gap_1();
+                    let mut list = v_flex().min_w(ui_px(384.)).gap_1();
                     for (idx, league) in choices.iter().enumerate() {
                         let active = current == *league;
                         let league_val = league.clone();
@@ -461,7 +461,7 @@ impl ProfilesView {
                     }
                     div()
                         .id("prof-league-scroll")
-                        .max_h(px(220.))
+                        .max_h(ui_px(220.))
                         .pr_2()
                         .child(list)
                         .overflow_y_scrollbar()
@@ -530,7 +530,7 @@ impl ProfilesView {
 
         let picker = Popover::new("prof-tabs-pop")
             .anchor(Anchor::TopCenter)
-            .offset(px(14.))
+            .offset(ui_px(14.))
             .shadow_lg()
             .trigger(
                 Button::new("prof-tabs-btn")
@@ -541,7 +541,7 @@ impl ProfilesView {
                     .dropdown_caret(true),
             )
             .content(move |_, _, _cx| {
-                let mut list = v_flex().min_w(px(384.)).gap_1();
+                let mut list = v_flex().min_w(ui_px(384.)).gap_1();
                 if all_tabs.is_empty() {
                     list = list.child(
                         div()
@@ -580,7 +580,7 @@ impl ProfilesView {
                                         .min_w_0()
                                         .child(
                                             div()
-                                                .size(px(12.))
+                                                .size(ui_px(12.))
                                                 .rounded(px(2.))
                                                 .flex_shrink_0()
                                                 .bg(colour),
@@ -605,7 +605,7 @@ impl ProfilesView {
                 }
                 div()
                     .id("prof-tabs-scroll")
-                    .max_h(px(280.))
+                    .max_h(ui_px(280.))
                     .pr_2()
                     .child(list)
                     .overflow_y_scrollbar()
@@ -642,7 +642,7 @@ impl ProfilesView {
         field_box(&char_label).child(
             Popover::new("prof-char-pop")
                 .anchor(Anchor::TopCenter)
-                .offset(px(14.))
+                .offset(ui_px(14.))
                 .shadow_lg()
                 .trigger(
                     Button::new("prof-char-btn")
@@ -656,7 +656,7 @@ impl ProfilesView {
                     let popover = cx.entity();
                     let pop_none = popover.clone();
                     let view_none = view.clone();
-                    let mut list = v_flex().min_w(px(384.)).gap_1().child(
+                    let mut list = v_flex().min_w(ui_px(384.)).gap_1().child(
                         h_flex()
                             .id("prof-char-opt-none")
                             .w_full()
@@ -716,7 +716,7 @@ impl ProfilesView {
                     }
                     div()
                         .id("prof-char-scroll")
-                        .max_h(px(220.))
+                        .max_h(ui_px(220.))
                         .pr_2()
                         .child(list)
                         .overflow_y_scrollbar()
@@ -775,8 +775,8 @@ impl Render for ProfilesView {
         let has_character = self.selected_character.is_some();
 
         v_flex()
-            .w(px(460.))
-            .max_h(px(680.))
+            .w(ui_px(460.))
+            .max_h(ui_px(680.))
             .p_6()
             .gap_4()
             .rounded_sm()
