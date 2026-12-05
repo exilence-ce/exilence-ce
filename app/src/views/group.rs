@@ -17,6 +17,7 @@ use gpui_kit::{
     Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use ipc::command::GroupForm;
+use ipc::{Message, MessageKey};
 
 use crate::state::AppState;
 use crate::theme;
@@ -36,9 +37,16 @@ pub struct GroupView {
 impl GroupView {
     /// Creates `GroupView` subscribed to `app_state`.
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Group name"));
+        let (name_placeholder, password_placeholder) = {
+            let locale = &app_state.read(cx).locale;
+            (
+                locale.key(MessageKey::GroupNamePlaceholder),
+                locale.key(MessageKey::GroupPasswordPlaceholder),
+            )
+        };
+        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder(name_placeholder));
         let password_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Password (optional / 6+ chars)"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(password_placeholder));
         let _subscription = cx.observe(&app_state, |_, _, cx| cx.notify());
         Self {
             app_state,
@@ -100,8 +108,27 @@ impl Render for GroupView {
                 state.ui.slices.status.operation_running,
             )
         };
+        let key = |key, cx: &Context<Self>| self.app_state.read(cx).locale.key(key);
 
         if let Some(name) = group_name {
+            let heading = self
+                .app_state
+                .read(cx)
+                .locale
+                .text(&Message::new(MessageKey::GroupCurrent).arg("name", name.as_str()));
+            let status = key(
+                if superseded {
+                    MessageKey::GroupStatusSuperseded
+                } else {
+                    MessageKey::ErrorOffline
+                },
+                cx,
+            );
+            let leave_label = key(MessageKey::GroupLeave, cx);
+            let leave_body = key(MessageKey::GroupLeaveBody, cx);
+            let cancel_label = key(MessageKey::Cancel, cx);
+            let confirm_label = key(MessageKey::GroupLeaveConfirm, cx);
+            let players_label = key(MessageKey::GroupPlayers, cx);
             let leave_state = self.app_state.clone();
             let mut list = v_flex().gap_2();
             for (idx, member) in members.iter().enumerate() {
@@ -137,13 +164,13 @@ impl Render for GroupView {
                             h_flex()
                                 .gap_3()
                                 .items_center()
-                                .child(div().text_lg().font_semibold().child(format!("Group: {name}")))
+                                .child(div().text_lg().font_semibold().child(heading))
                                 .when(offline || superseded, |row| {
                                     row.child(
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().warning)
-                                            .child(if superseded { "Superseded" } else { "Offline" }),
+                                            .child(status),
                                     )
                                 }),
                         )
@@ -154,7 +181,7 @@ impl Render for GroupView {
                                     Button::new("leave-group")
                                         .danger()
                                         .small()
-                                        .label("Leave Group")
+                                        .label(leave_label)
                                         .disabled(busy),
                                 )
                                 .content(move |_, _, cx| {
@@ -164,7 +191,7 @@ impl Render for GroupView {
                                     v_flex()
                                         .w(px(200.))
                                         .gap_2()
-                                        .child(div().text_xs().child("Leave this group?"))
+                                        .child(div().text_xs().child(leave_body.clone()))
                                         .child(
                                             h_flex()
                                                 .gap_2()
@@ -173,7 +200,7 @@ impl Render for GroupView {
                                                     Button::new("cancel-leave-group")
                                                         .ghost()
                                                         .xsmall()
-                                                        .label("Cancel")
+                                                        .label(cancel_label.clone())
                                                         .on_click(move |_, window, cx| {
                                                             pop_cancel.update(cx, |p, cx| {
                                                                 p.dismiss(window, cx)
@@ -184,7 +211,7 @@ impl Render for GroupView {
                                                     Button::new("confirm-leave-group")
                                                         .danger()
                                                         .xsmall()
-                                                        .label("Leave")
+                                                        .label(confirm_label.clone())
                                                         .on_click(move |_, window, cx| {
                                                             let core =
                                                                 Arc::clone(&state.read(cx).core);
@@ -221,16 +248,24 @@ impl Render for GroupView {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Included Members"),
+                                .child(players_label),
                         )
                         .child(list),
                 )
                 .into_any_element();
         }
 
+        let join_label = key(MessageKey::GroupJoin, cx);
+        let create_label = key(MessageKey::GroupCreate, cx);
+        let title = key(MessageKey::GroupTitle, cx);
+        let submit_label = if self.creating {
+            create_label.clone()
+        } else {
+            join_label.clone()
+        };
         let join_btn = Button::new("group-mode-join")
             .small()
-            .label("Join Group")
+            .label(join_label)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.creating = false;
                 this.error = None;
@@ -238,7 +273,7 @@ impl Render for GroupView {
             }));
         let create_btn = Button::new("group-mode-create")
             .small()
-            .label("Create Group")
+            .label(create_label)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.creating = true;
                 this.error = None;
@@ -257,7 +292,7 @@ impl Render for GroupView {
                     .border_1()
                     .border_color(theme::border_subtle())
                     .bg(cx.theme().group_box)
-                    .child(div().text_lg().font_semibold().child("Group"))
+                    .child(div().text_lg().font_semibold().child(title))
                     .child(
                         h_flex()
                             .gap_2()
@@ -310,11 +345,7 @@ impl Render for GroupView {
                     .child(
                         Button::new("group-submit")
                             .primary()
-                            .label(if self.creating {
-                                "Create Group"
-                            } else {
-                                "Join Group"
-                            })
+                            .label(submit_label)
                             .disabled(self.submitting || busy)
                             .loading(self.submitting)
                             .on_click(cx.listener(|this, _, _, cx| {

@@ -2,6 +2,7 @@
 # here is a `MessageKey` in `ipc/src/message.rs` and the other way round.
 
 app-title = Exilence CE NG
+start-failure-title = { app-title } cannot start
 
 notifications-unread = { $count ->
     [0] No unread notifications
@@ -414,3 +415,112 @@ notification-group-joined = Successfully joined group
 notification-group-join-failed = Failed to join group
 notification-group-left = Successfully left group
 notification-group-leave-failed = Failed to leave group
+
+settings-currency-chaos = Chaos
+settings-currency-exalted = Exalted
+settings-currency-divine = Divine
+settings-general-description = Configure automatic snapshots, window behavior, and pricing thresholds.
+settings-interface-description = Customize currency display, theme, transparency, and scrolling.
+settings-prices-description = Browse poe.ninja prices and configure custom item overrides.
+settings-advanced-description = Diagnostics, logs, legacy data import, feedback, and reset.
+settings-snapshots-description = Control how often { app-title } captures your stash.
+settings-exit-action-help = Choose whether closing the window hides to the system tray or exits.
+settings-pricing-description = Filter low-value items and low-confidence market listings.
+settings-appearance = Appearance
+settings-theme = Theme
+settings-theme-exilence-dark = Exilence Dark
+settings-theme-modern-dark = Modern Dark
+settings-theme-help = Switch between classic Exilence Dark and translucent Modern Dark.
+settings-accent-color = Accent Color
+settings-accent-color-help = Highlight color for buttons, switches, and active navigation.
+settings-glass-opacity = Glass Opacity
+settings-glass-opacity-help = Adjust backdrop translucency for Modern Dark.
+settings-smooth-scrolling = Smooth Scrolling
+settings-smooth-scrolling-help = Interpolate mouse wheel scrolling in item and price tables.
+settings-currency = Currency
+settings-display-currency = Display Currency
+settings-display-currency-help = Currency unit used for net worth, charts, and item totals.
+settings-diagnostics-bundle = Diagnostics Bundle
+settings-log-folder = Log Folder
+settings-log-folder-help = Open the directory containing application log files.
+settings-data-migration = Data & Migration
+settings-legacy-import-scan = Scan & Import
+settings-feedback = Feedback
+settings-report-bug = Report Bug
+settings-bug-report-help = Open a pre-filled bug report on GitHub.
+settings-request-feature = Request Feature
+settings-feature-request-help = Suggest an improvement or new feature on GitHub.
+settings-danger-zone = Danger Zone
+settings-danger-zone-description = Irreversible actions that wipe local data.
+settings-reset-data-button = Reset Data…
+settings-reset-data-confirm-restart = Confirm Reset Data & Restart
+settings-section-application = Application
+settings-section-system = System
+settings-accent-pink = Pink
+settings-accent-blue = Blue
+settings-accent-purple = Purple
+settings-accent-red = Red
+settings-accent-amber = Amber
+settings-accent-emerald = Emerald
+settings-accent-neutral = Neutral
+
+title-bar-update-downloading = Downloading v{ $version } ({ $percent }%)
+title-bar-update-to = Update to v{ $version }
+shell-no-profile = No profile
+account-menu-signed-in = Account ({ $account })
+toolbar-divine-rate = Div
+toolbar-mirror-rate = Mirror
+toolbar-rate-limited = Rate limited
+toolbar-offline = Offline
+shell-credits-body = { app-title }
+
+    Original Exilence CE by Viktorgullmark and contributors.
+    Rewritten with Rust, exilence-core, and GPUI.
+snapshots-empty = No snapshots recorded for the active profile.
+snapshots-clear-selection = Clear
+snapshots-remove-count = Remove ({ $count })
+overlay-total = Total
+
+item-table-price-unit = Price ({ $unit })
+item-table-total-unit = Total value ({ $unit })
+item-table-cumulative-unit = Cumulative ({ $unit })
+item-table-no-tabs = No tabs in latest snapshot.
+item-table-summary = { $count ->
+    [one] one item · { $total }
+   *[other] { $count } items · { $total }
+}
+item-table-comparison-title = Items comparison
+net-worth-prices-fetched = Prices fetched from { $source } at { $time }
+net-worth-no-snapshots = No snapshots yet
+chart-net-worth-empty = No snapshot data in selected time span.
+chart-tabs-empty = No per-tab snapshot data yet.
+chart-sparkline-today = Today
+chart-sparkline-days-ago = { $days }d ago
+chart-sparkline-latest = Latest
+chart-sparkline-snapshots-ago = -{ $count } snap
+chart-sparkline-range = Low { $low } · High { $high }
+
+profile-league-required = Select a league.
+profile-price-league-required = Select a price league.
+custom-prices-ninja-column = poe.ninja ({ $unit })
+custom-prices-custom-column = Custom ({ $unit })
+custom-prices-entries = { $count ->
+    [one] { $count } entry
+   *[other] { $count } entries
+}
+custom-prices-refresh = Refresh
+custom-prices-custom-only = Custom only
+group-title = Group
+group-current = Group: { $name }
+group-status-superseded = Superseded
+group-leave-confirm = Leave
+login-tagline = Track Path of Exile stash net worth and hourly income.
+login-browser-not-opened = Browser didn't open?
+login-oauth-footer = Official PoE OAuth · No credentials stored
+legacy-import-account-summary = { $account } ({ $profiles ->
+    [one] one profile
+   *[other] { $profiles } profiles
+}, { $snapshots ->
+    [one] one snapshot
+   *[other] { $snapshots } snapshots
+})

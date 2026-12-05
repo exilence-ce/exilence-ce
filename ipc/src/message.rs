@@ -30,8 +30,11 @@ macro_rules! message_keys {
 }
 
 message_keys! {
-    /// The window title.
+    /// The app's name: the window title and the title bar.
     AppTitle => "app-title",
+    /// The title of the message box when the start fails before any window
+    /// opens (Windows and macOS).
+    StartFailureTitle => "start-failure-title",
     /// Unread notifications; `count`.
     NotificationsUnread => "notifications-unread",
     /// Snapshot progress; `tab`, `count`.
@@ -570,6 +573,175 @@ message_keys! {
     /// Notification and toast: leaving the Group failed (F13, F18); the
     /// description says why.
     NotificationGroupLeaveFailed => "notification-group-leave-failed",
+    /// Settings currency menu name of chaos orbs.
+    SettingsCurrencyChaos => "settings-currency-chaos",
+    /// Settings currency menu name of exalted orbs.
+    SettingsCurrencyExalted => "settings-currency-exalted",
+    /// Settings currency menu name of divine orbs.
+    SettingsCurrencyDivine => "settings-currency-divine",
+    /// Description of the General settings page.
+    SettingsGeneralDescription => "settings-general-description",
+    /// Description of the Interface settings page.
+    SettingsInterfaceDescription => "settings-interface-description",
+    /// Description of the Prices settings page.
+    SettingsPricesDescription => "settings-prices-description",
+    /// Description of the Advanced settings page.
+    SettingsAdvancedDescription => "settings-advanced-description",
+    /// Description of the Snapshot settings group.
+    SettingsSnapshotsDescription => "settings-snapshots-description",
+    /// Help line of the close-button behavior setting.
+    SettingsExitActionHelp => "settings-exit-action-help",
+    /// Description of the Pricing settings group.
+    SettingsPricingDescription => "settings-pricing-description",
+    /// Heading of the Appearance settings group.
+    SettingsAppearance => "settings-appearance",
+    /// Label of the theme setting.
+    SettingsTheme => "settings-theme",
+    /// Name of the classic dark theme.
+    SettingsThemeExilenceDark => "settings-theme-exilence-dark",
+    /// Name of the translucent dark theme.
+    SettingsThemeModernDark => "settings-theme-modern-dark",
+    /// Help line of the theme setting.
+    SettingsThemeHelp => "settings-theme-help",
+    /// Label of the accent color setting.
+    SettingsAccentColor => "settings-accent-color",
+    /// Help line of the accent color setting.
+    SettingsAccentColorHelp => "settings-accent-color-help",
+    /// Label of the glass opacity setting.
+    SettingsGlassOpacity => "settings-glass-opacity",
+    /// Help line of the glass opacity setting.
+    SettingsGlassOpacityHelp => "settings-glass-opacity-help",
+    /// Label of the smooth scrolling setting.
+    SettingsSmoothScrolling => "settings-smooth-scrolling",
+    /// Help line of the smooth scrolling setting.
+    SettingsSmoothScrollingHelp => "settings-smooth-scrolling-help",
+    /// Heading of the Currency settings group.
+    SettingsCurrency => "settings-currency",
+    /// Label of the display currency setting.
+    SettingsDisplayCurrency => "settings-display-currency",
+    /// Help line of the display currency setting.
+    SettingsDisplayCurrencyHelp => "settings-display-currency-help",
+    /// Label of the diagnostics bundle setting.
+    SettingsDiagnosticsBundle => "settings-diagnostics-bundle",
+    /// Label of the log folder setting.
+    SettingsLogFolder => "settings-log-folder",
+    /// Help line of the log folder setting.
+    SettingsLogFolderHelp => "settings-log-folder-help",
+    /// Heading of the data and migration settings group.
+    SettingsDataMigration => "settings-data-migration",
+    /// Button that scans for and imports legacy Exilence CE data.
+    SettingsLegacyImportScan => "settings-legacy-import-scan",
+    /// Heading of the Feedback settings group.
+    SettingsFeedback => "settings-feedback",
+    /// Button that opens a bug report on GitHub.
+    SettingsReportBug => "settings-report-bug",
+    /// Help line of the bug report setting.
+    SettingsBugReportHelp => "settings-bug-report-help",
+    /// Button that opens a feature request on GitHub.
+    SettingsRequestFeature => "settings-request-feature",
+    /// Help line of the feature request setting.
+    SettingsFeatureRequestHelp => "settings-feature-request-help",
+    /// Heading of the Danger Zone settings group.
+    SettingsDangerZone => "settings-danger-zone",
+    /// Description of the Danger Zone settings group.
+    SettingsDangerZoneDescription => "settings-danger-zone-description",
+    /// Button that arms the data reset.
+    SettingsResetDataButton => "settings-reset-data-button",
+    /// Button that confirms the data reset and restarts.
+    SettingsResetDataConfirmRestart => "settings-reset-data-confirm-restart",
+    /// Settings sidebar section holding the application pages.
+    SettingsSectionApplication => "settings-section-application",
+    /// Settings sidebar section holding the system pages.
+    SettingsSectionSystem => "settings-section-system",
+    /// The accent colors' names, in the accent picker's tooltips (F17, D33).
+    SettingsAccentPink => "settings-accent-pink",
+    SettingsAccentBlue => "settings-accent-blue",
+    SettingsAccentPurple => "settings-accent-purple",
+    SettingsAccentRed => "settings-accent-red",
+    SettingsAccentAmber => "settings-accent-amber",
+    SettingsAccentEmerald => "settings-accent-emerald",
+    SettingsAccentNeutral => "settings-accent-neutral",
+    /// The title bar's update download progress; `version`, `percent`.
+    TitleBarUpdateDownloading => "title-bar-update-downloading",
+    /// The title bar's button installing a downloaded update; `version`.
+    TitleBarUpdateTo => "title-bar-update-to",
+    /// The profile switcher's text when no Profile is active.
+    ShellNoProfile => "shell-no-profile",
+    /// The account menu's tooltip with the signed-in account; `account`.
+    AccountMenuSignedIn => "account-menu-signed-in",
+    /// The toolbar's Divine Orb rate pill label.
+    ToolbarDivineRate => "toolbar-divine-rate",
+    /// The toolbar's Mirror of Kalandra rate pill label.
+    ToolbarMirrorRate => "toolbar-mirror-rate",
+    /// The toolbar's chip while requests are rate limited.
+    ToolbarRateLimited => "toolbar-rate-limited",
+    /// The toolbar's chip while not connected to the server.
+    ToolbarOffline => "toolbar-offline",
+    /// The Credits dialog's body.
+    ShellCreditsBody => "shell-credits-body",
+    /// The Snapshot removal drawer's text when the Profile has no Snapshots.
+    SnapshotsEmpty => "snapshots-empty",
+    /// The Snapshot removal drawer's button clearing the selection.
+    SnapshotsClearSelection => "snapshots-clear-selection",
+    /// The Snapshot removal drawer's remove button; `count` selected.
+    SnapshotsRemoveCount => "snapshots-remove-count",
+    /// The overlay's total net worth label.
+    OverlayTotal => "overlay-total",
+    /// The item table's price, total value and cumulative column headers;
+    /// `unit` is the active currency's short unit (F5).
+    ItemTablePriceUnit => "item-table-price-unit",
+    ItemTableTotalUnit => "item-table-total-unit",
+    ItemTableCumulativeUnit => "item-table-cumulative-unit",
+    /// The tab filter's text when the latest Snapshot has no tabs (F5).
+    ItemTableNoTabs => "item-table-no-tabs",
+    /// The item table's row count and subtotal; `count`, `total` (F5).
+    ItemTableSummary => "item-table-summary",
+    /// The item table's title in comparison mode (F5).
+    ItemTableComparisonTitle => "item-table-comparison-title",
+    /// The price source line; `source` (a URL) and `time` (F5).
+    NetWorthPricesFetched => "net-worth-prices-fetched",
+    /// The time-since widget's text before the first Snapshot (F8).
+    NetWorthNoSnapshots => "net-worth-no-snapshots",
+    /// The net worth chart's text when the time span has no data (F8).
+    ChartNetWorthEmpty => "chart-net-worth-empty",
+    /// The tab chart's text when there is no per-tab data (F8).
+    ChartTabsEmpty => "chart-tabs-empty",
+    /// The price trend sparkline tooltip: today, `days` days ago (F5).
+    ChartSparklineToday => "chart-sparkline-today",
+    ChartSparklineDaysAgo => "chart-sparkline-days-ago",
+    /// The net worth sparkline tooltip: the latest Snapshot, `count`
+    /// Snapshots before it (F8).
+    ChartSparklineLatest => "chart-sparkline-latest",
+    ChartSparklineSnapshotsAgo => "chart-sparkline-snapshots-ago",
+    /// A sparkline tooltip's range; `low`, `high` (formatted values).
+    ChartSparklineRange => "chart-sparkline-range",
+    /// The Profile dialog's errors: no league, no price league (F2).
+    ProfileLeagueRequired => "profile-league-required",
+    ProfilePriceLeagueRequired => "profile-price-league-required",
+    /// The custom prices table's poe.ninja and custom price columns; `unit`
+    /// is the chaos label (F16).
+    CustomPricesNinjaColumn => "custom-prices-ninja-column",
+    CustomPricesCustomColumn => "custom-prices-custom-column",
+    /// The custom prices table's row count; `count` (F16).
+    CustomPricesEntries => "custom-prices-entries",
+    /// The custom prices Refresh button and Custom only filter (F16).
+    CustomPricesRefresh => "custom-prices-refresh",
+    CustomPricesCustomOnly => "custom-prices-custom-only",
+    /// The Group view's heading without a Group (F13).
+    GroupTitle => "group-title",
+    /// The current Group's heading; `name` (F13).
+    GroupCurrent => "group-current",
+    /// The Group's status when another device took over the account (F13).
+    GroupStatusSuperseded => "group-status-superseded",
+    /// The leave confirmation's confirm button (F13).
+    GroupLeaveConfirm => "group-leave-confirm",
+    /// The login screen's tagline, the copy-link prompt and the OAuth footer
+    /// (F1).
+    LoginTagline => "login-tagline",
+    LoginBrowserNotOpened => "login-browser-not-opened",
+    LoginOauthFooter => "login-oauth-footer",
+    /// A legacy account with its counts; `account`, `profiles`, `snapshots`.
+    LegacyImportAccountSummary => "legacy-import-account-summary",
 }
 
 /// An argument of a [`Message`]. Text arguments carry data (names of tabs,

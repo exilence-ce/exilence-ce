@@ -26,6 +26,7 @@ use ipc::command::SettingsPatch;
 use ipc::currency::{self, NumberFormat};
 use ipc::links as allowed_links;
 use ipc::slices::{Currency, ItemRow, ItemTab, Prices, TimeSpan};
+use ipc::{Locale, Message, MessageKey};
 use regex::{Regex, RegexBuilder};
 
 use crate::smooth_scroll::{SmoothScroll, smooth_scroll_layer};
@@ -35,11 +36,11 @@ use crate::views::charts::{format_chart_value, series_points};
 
 const SNAPSHOT_CAP: u32 = 1000;
 
-const TIME_SPANS: [(TimeSpan, &str); 4] = [
-    (TimeSpan::Day, "24h"),
-    (TimeSpan::Week, "7d"),
-    (TimeSpan::Month, "30d"),
-    (TimeSpan::All, "All"),
+const TIME_SPANS: [(TimeSpan, MessageKey); 4] = [
+    (TimeSpan::Day, MessageKey::ChartTimeSpanDay),
+    (TimeSpan::Week, MessageKey::ChartTimeSpanWeek),
+    (TimeSpan::Month, MessageKey::ChartTimeSpanMonth),
+    (TimeSpan::All, MessageKey::ChartTimeSpanAll),
 ];
 
 const RARITIES: [&str; 10] = [
@@ -165,21 +166,51 @@ pub fn cumulative_totals(rows: &[ItemRow]) -> Vec<f64> {
         .collect()
 }
 
-const COL_LABELS: [(usize, &str); 13] = [
-    (0, "Icon"),
-    (1, "Name"),
-    (2, "Tabs"),
-    (3, "Ilvl / Tier"),
-    (4, "Corrupted"),
-    (5, "Links"),
-    (6, "Quality"),
-    (7, "Level"),
-    (8, "Quantity"),
-    (9, "Price last 7 days"),
-    (10, "Price"),
-    (11, "Total value"),
-    (12, "Cumulative"),
+const COL_LABELS: [MessageKey; 13] = [
+    MessageKey::ItemTableIcon,
+    MessageKey::ItemTableName,
+    MessageKey::ItemTableTabs,
+    MessageKey::ItemTableIlvlTier,
+    MessageKey::ItemTableCorrupted,
+    MessageKey::ItemTableLinks,
+    MessageKey::ItemTableQuality,
+    MessageKey::ItemTableLevel,
+    MessageKey::ItemTableQuantity,
+    MessageKey::ItemTableTrend,
+    MessageKey::ItemTablePriceUnit,
+    MessageKey::ItemTableTotalUnit,
+    MessageKey::ItemTableCumulativeUnit,
 ];
+
+/// Item table text resolved from the locale: column headers indexed by
+/// column, and the cell words.
+#[derive(Clone)]
+struct TableTexts {
+    headers: Vec<SharedString>,
+    yes: SharedString,
+    not_available: SharedString,
+    /// For the trend sparklines' tooltips.
+    locale: Arc<Locale>,
+}
+
+impl TableTexts {
+    fn new(locale: &Arc<Locale>, curr: Currency) -> Self {
+        let unit = locale.key(currency::short(curr));
+        Self {
+            headers: COL_LABELS
+                .into_iter()
+                .map(|key| {
+                    locale
+                        .text(&Message::new(key).arg("unit", unit.as_str()))
+                        .into()
+                })
+                .collect(),
+            yes: locale.key(MessageKey::ItemTableYes).into(),
+            not_available: locale.key(MessageKey::ItemTableNotAvailable).into(),
+            locale: Arc::clone(locale),
+        }
+    }
+}
 
 const DEFAULT_HIDDEN_COLS: [usize; 4] = [3, 4, 6, 7];
 
@@ -248,6 +279,7 @@ pub struct ItemTableDelegate {
     tabs: Vec<ItemTab>,
     cumulative: Vec<f64>,
     currency: Currency,
+    texts: TableTexts,
     prices: Prices,
     sort_col: SortCol,
     sort_desc: bool,
@@ -256,15 +288,15 @@ pub struct ItemTableDelegate {
     table_width: f32,
 }
 
-impl Default for ItemTableDelegate {
-    fn default() -> Self {
+impl ItemTableDelegate {
+    fn new(texts: TableTexts) -> Self {
         let visible_cols = vec![0, 1, 2, 5, 8, 9, 10, 11, 12];
         let table_width = 1200.0;
         let columns = Self::build_columns(
             SortCol::Total,
             true,
             &visible_cols,
-            Currency::Chaos,
+            &texts.headers,
             table_width,
         );
         Self {
@@ -272,6 +304,7 @@ impl Default for ItemTableDelegate {
             tabs: Vec::new(),
             cumulative: Vec::new(),
             currency: Currency::Chaos,
+            texts,
             prices: Prices::default(),
             sort_col: SortCol::Total,
             sort_desc: true,
@@ -287,7 +320,7 @@ impl ItemTableDelegate {
         sort_col: SortCol,
         sort_desc: bool,
         visible_cols: &[usize],
-        curr: Currency,
+        headers: &[SharedString],
         table_width: f32,
     ) -> Vec<Column> {
         let sort_for = |target: SortCol| {
@@ -301,79 +334,75 @@ impl ItemTableDelegate {
                 ColumnSort::Default
             }
         };
-        let unit = match curr {
-            Currency::Chaos => "c",
-            Currency::Exalted => "ex",
-            Currency::Divine => "div",
-        };
+        let label = |idx: usize| headers[idx].clone();
         compute_column_widths(visible_cols, table_width)
             .into_iter()
             .filter_map(|(idx, width)| match idx {
-                0 => Some(Column::new("icon", "Icon").width(px(width))),
+                0 => Some(Column::new("icon", label(0)).width(px(width))),
                 1 => Some(
-                    Column::new("name", "Name")
+                    Column::new("name", label(1))
                         .width(px(width))
                         .sort(sort_for(SortCol::Name)),
                 ),
                 2 => Some(
-                    Column::new("tabs", "Tabs")
+                    Column::new("tabs", label(2))
                         .width(px(width))
                         .sort(sort_for(SortCol::Tabs)),
                 ),
                 3 => Some(
-                    Column::new("ilvl", "Ilvl/Tier")
+                    Column::new("ilvl", label(3))
                         .width(px(width))
                         .text_right()
                         .sort(sort_for(SortCol::IlvlTier)),
                 ),
                 4 => Some(
-                    Column::new("corrupted", "Corrupted")
+                    Column::new("corrupted", label(4))
                         .width(px(width))
                         .sort(sort_for(SortCol::Corrupted)),
                 ),
                 5 => Some(
-                    Column::new("links", "Links")
+                    Column::new("links", label(5))
                         .width(px(width))
                         .sort(sort_for(SortCol::Links)),
                 ),
                 6 => Some(
-                    Column::new("quality", "Quality")
+                    Column::new("quality", label(6))
                         .width(px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Quality)),
                 ),
                 7 => Some(
-                    Column::new("level", "Level")
+                    Column::new("level", label(7))
                         .width(px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Level)),
                 ),
                 8 => Some(
-                    Column::new("qty", "Quantity")
+                    Column::new("qty", label(8))
                         .width(px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Quantity)),
                 ),
                 9 => Some(
-                    Column::new("trend", "Price last 7 days")
+                    Column::new("trend", label(9))
                         .width(px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Trend)),
                 ),
                 10 => Some(
-                    Column::new("price", format!("Price ({unit})"))
+                    Column::new("price", label(10))
                         .width(px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Price)),
                 ),
                 11 => Some(
-                    Column::new("total", format!("Total value ({unit})"))
+                    Column::new("total", label(11))
                         .width(px(width))
                         .text_right()
                         .sort(sort_for(SortCol::Total)),
                 ),
                 12 => Some(
-                    Column::new("cumulative", format!("Cumulative ({unit})"))
+                    Column::new("cumulative", label(12))
                         .width(px(width))
                         .text_right(),
                 ),
@@ -387,12 +416,14 @@ impl ItemTableDelegate {
         rows: Vec<ItemRow>,
         tabs: Vec<ItemTab>,
         currency: Currency,
+        texts: TableTexts,
         prices: Prices,
         visible_cols: Vec<usize>,
     ) {
         self.rows = rows;
         self.tabs = tabs;
         self.currency = currency;
+        self.texts = texts;
         self.prices = prices;
         self.visible_cols = visible_cols;
         self.resort();
@@ -404,7 +435,7 @@ impl ItemTableDelegate {
             self.sort_col,
             self.sort_desc,
             &self.visible_cols,
-            self.currency,
+            &self.texts.headers,
             self.table_width,
         );
     }
@@ -416,7 +447,7 @@ impl ItemTableDelegate {
             self.sort_col,
             self.sort_desc,
             &self.visible_cols,
-            self.currency,
+            &self.texts.headers,
             self.table_width,
         );
     }
@@ -482,7 +513,7 @@ impl TableDelegate for ItemTableDelegate {
             }
             4 => {
                 if row.corrupted {
-                    "Yes".to_owned()
+                    self.texts.yes.to_string()
                 } else {
                     String::new()
                 }
@@ -491,7 +522,7 @@ impl TableDelegate for ItemTableDelegate {
                 if row.links > 0 {
                     row.links.to_string()
                 } else {
-                    "N/A".to_owned()
+                    self.texts.not_available.to_string()
                 }
             }
             6 => {
@@ -612,6 +643,7 @@ impl TableDelegate for ItemTableDelegate {
                             &pts,
                             self.prices.divine_rate,
                             self.prices.divine_icon.clone(),
+                            &self.texts.locale,
                         );
                         (pts, color, data)
                     },
@@ -723,9 +755,16 @@ struct DashboardSnapshot {
 impl DashboardView {
     /// Creates a Net Worth view synced to `app_state`.
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search items ..."));
+        let (search_placeholder, texts) = {
+            let state = app_state.read(cx);
+            (
+                state.locale.key(MessageKey::ItemTableSearch),
+                TableTexts::new(&state.locale, state.ui.slices.settings.currency),
+            )
+        };
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(search_placeholder));
         let table_state = cx.new(|cx| {
-            TableState::new(ItemTableDelegate::default(), window, cx).col_selectable(false)
+            TableState::new(ItemTableDelegate::new(texts), window, cx).col_selectable(false)
         });
 
         let sub_state = cx.observe(&app_state, |this, _, cx| {
@@ -765,7 +804,7 @@ impl DashboardView {
     fn sync_table(&mut self, cx: &mut Context<Self>) {
         let filter_text = self.search_input.read(cx).value().to_string();
         let visible_cols = self.visible_cols();
-        let (rows, tabs, currency, prices) = {
+        let (rows, tabs, currency, texts, prices) = {
             let state = self.app_state.read(cx);
             let source = if self.comparison_mode {
                 &state.ui.slices.items.comparison_rows
@@ -786,13 +825,14 @@ impl DashboardView {
                 filtered,
                 state.ui.slices.items.tabs.clone(),
                 state.ui.slices.settings.currency,
+                TableTexts::new(&state.locale, state.ui.slices.settings.currency),
                 state.ui.slices.prices.clone(),
             )
         };
         self.table_state.update(cx, |table, cx| {
             table
                 .delegate_mut()
-                .set_data(rows, tabs, currency, prices, visible_cols);
+                .set_data(rows, tabs, currency, texts, prices, visible_cols);
             table.refresh(cx);
         });
     }
@@ -801,7 +841,7 @@ impl DashboardView {
         let state = self.app_state.read(cx);
         let nw = &state.ui.slices.net_worth;
         let s = &state.ui.slices.settings;
-        let last_snapshot_text = relative_time(nw.last_snapshot_at);
+        let last_snapshot_text = relative_time(&state.locale, nw.last_snapshot_at);
         DashboardSnapshot {
             total_text: state.format_currency(nw.total, false),
             change_text: state.format_currency(nw.change, true),
@@ -824,6 +864,7 @@ impl DashboardView {
     }
 
     fn render_widgets(&self, snap: &DashboardSnapshot, cx: &App) -> gpui_kit::Div {
+        let locale = &self.app_state.read(cx).locale;
         let snap_count_text = if snap.snapshot_count >= SNAPSHOT_CAP {
             format!("{SNAPSHOT_CAP}+")
         } else {
@@ -842,6 +883,7 @@ impl DashboardView {
             &snap.sparkline,
             snap.prices.divine_rate,
             snap.prices.divine_icon.clone(),
+            locale,
         );
         let spark = sparkline_with_tooltip(
             "nw-spark-tip",
@@ -922,7 +964,11 @@ impl DashboardView {
                             .justify_between()
                             .items_center()
                             .text_xs()
-                            .child(div().text_color(theme::text_secondary()).child("Net worth"))
+                            .child(
+                                div()
+                                    .text_color(theme::text_secondary())
+                                    .child(locale.key(MessageKey::NetWorth)),
+                            )
                             .child(
                                 div()
                                     .font_semibold()
@@ -994,8 +1040,16 @@ impl DashboardView {
                             .justify_between()
                             .items_center()
                             .text_xs()
-                            .child(div().text_color(theme::text_secondary()).child("Income"))
-                            .child(div().text_color(rgb_white()).child("Based on last hour")),
+                            .child(
+                                div()
+                                    .text_color(theme::text_secondary())
+                                    .child(locale.key(MessageKey::NetWorthIncome)),
+                            )
+                            .child(
+                                div()
+                                    .text_color(rgb_white())
+                                    .child(locale.key(MessageKey::NetWorthIncomeBasedOn)),
+                            ),
                     ),
             )
             .child(
@@ -1030,7 +1084,7 @@ impl DashboardView {
                             .child(
                                 div()
                                     .text_color(theme::text_secondary())
-                                    .child("Snapshot count"),
+                                    .child(locale.key(MessageKey::NetWorthSnapshotCount)),
                             )
                             .child(
                                 div()
@@ -1051,9 +1105,20 @@ impl DashboardView {
         let toggle_tab_state = self.app_state.clone();
         let nw_open = snap.nw_chart_open;
         let tab_open = snap.tab_chart_open;
+        let (chart_unit, nw_empty, tabs_empty, nw_title, tabs_title, span_labels) = {
+            let locale = &self.app_state.read(cx).locale;
+            (
+                SharedString::from(locale.key(currency::short(snap.currency_kind))),
+                locale.key(MessageKey::ChartNetWorthEmpty),
+                locale.key(MessageKey::ChartTabsEmpty),
+                locale.key(MessageKey::ChartNetWorth).to_uppercase(),
+                locale.key(MessageKey::ChartTabs).to_uppercase(),
+                TIME_SPANS.map(|(span, key)| (span, locale.key(key))),
+            )
+        };
 
         let mut span_bar = h_flex().gap_1().items_center();
-        for (span, label) in TIME_SPANS {
+        for (span, label) in span_labels {
             let state_handle = self.app_state.clone();
             let btn = Button::new(("nw-span", span as usize))
                 .xsmall()
@@ -1072,6 +1137,7 @@ impl DashboardView {
         }
 
         let currency_kind = snap.currency_kind;
+        let nw_unit = chart_unit.clone();
         let nw_chart_body = match snap.nw_series.first() {
             Some(series) if !series.points.is_empty() => {
                 let points = series_points(series, currency_kind, &snap.prices);
@@ -1083,7 +1149,7 @@ impl DashboardView {
                             .id("nw-line-chart")
                             .x(|p| p.label.clone())
                             .y(|p| p.value)
-                            .tooltip_value(move |p, _| format_chart_value(p.value, currency_kind))
+                            .tooltip_value(move |p, _| format_chart_value(p.value, &nw_unit))
                             .stroke(theme::primary_light())
                             .linear()
                             .dot()
@@ -1091,7 +1157,7 @@ impl DashboardView {
                     )
                     .into_any_element()
             }
-            _ => empty_chart("No snapshot data in selected time span.", cx),
+            _ => empty_chart(&nw_empty, cx),
         };
 
         let mut tab_pills = h_flex().gap_1().flex_wrap();
@@ -1118,7 +1184,7 @@ impl DashboardView {
                             .id("tab-line-chart")
                             .x(|p| p.label.clone())
                             .y(|p| p.value)
-                            .tooltip_value(move |p, _| format_chart_value(p.value, currency_kind))
+                            .tooltip_value(move |p, _| format_chart_value(p.value, &chart_unit))
                             .stroke(theme::currency_gold())
                             .linear()
                             .dot()
@@ -1126,7 +1192,7 @@ impl DashboardView {
                     )
                     .into_any_element()
             }
-            _ => empty_chart("No per-tab snapshot data yet.", cx),
+            _ => empty_chart(&tabs_empty, cx),
         };
 
         let stacked = avail_w < 900.0;
@@ -1166,7 +1232,7 @@ impl DashboardView {
                                     .text_xs()
                                     .font_semibold()
                                     .text_color(theme::text_secondary())
-                                    .child("NET WORTH HISTORY CHART"),
+                                    .child(nw_title),
                             ),
                     )
                     .child(
@@ -1233,7 +1299,7 @@ impl DashboardView {
                                     .text_xs()
                                     .font_semibold()
                                     .text_color(theme::text_secondary())
-                                    .child("TAB BREAKDOWN HISTORY CHART"),
+                                    .child(tabs_title),
                             ),
                     )
                     .child(
@@ -1276,7 +1342,7 @@ impl DashboardView {
     }
 
     fn render_items(&self, snap: &DashboardSnapshot, cx: &mut Context<Self>) -> gpui_kit::Div {
-        let (row_count, subtotal_chaos, row_keys, tabs) = {
+        let (row_count, subtotal_chaos, row_keys, tabs, headers) = {
             let table = self.table_state.read(cx);
             let del = table.delegate();
             (
@@ -1284,21 +1350,39 @@ impl DashboardView {
                 del.subtotal_chaos(),
                 del.row_keys(),
                 del.tabs.clone(),
+                del.texts.headers.clone(),
             )
         };
-        let subtotal_text = self
-            .app_state
-            .read(cx)
-            .format_currency(subtotal_chaos, false);
+        let state = self.app_state.read(cx);
+        let locale = &state.locale;
+        let summary_text = locale.text(
+            &Message::new(MessageKey::ItemTableSummary)
+                .arg("count", u64::try_from(row_count).unwrap_or(u64::MAX))
+                .arg("total", state.format_currency(subtotal_chaos, false)),
+        );
         let fetched_label = snap.prices_fetched_at.and_then(|ms| {
             Local.timestamp_millis_opt(ms).earliest().map(|dt| {
-                format!(
-                    "Prices fetched from {} at {}",
-                    allowed_links::POE_NINJA,
-                    dt.format("%H:%M")
+                locale.text(
+                    &Message::new(MessageKey::NetWorthPricesFetched)
+                        .arg("source", allowed_links::POE_NINJA)
+                        .arg("time", dt.format("%H:%M").to_string()),
                 )
             })
         });
+        let edit_columns_label = locale.key(MessageKey::ItemTableEditColumns).to_uppercase();
+        let create_filter_label = locale
+            .key(MessageKey::ItemTableShowTabFilter)
+            .to_uppercase();
+        let export_label = locale.key(MessageKey::ItemTableExport).to_uppercase();
+        let no_tabs_text = SharedString::from(locale.key(MessageKey::ItemTableNoTabs));
+        let empty_text = locale.key(MessageKey::ItemTableEmpty);
+        let header_title = locale
+            .key(if self.comparison_mode {
+                MessageKey::ItemTableComparisonTitle
+            } else {
+                MessageKey::ItemTableTitle
+            })
+            .to_uppercase();
         let toggle_items_state = self.app_state.clone();
         let export_state = self.app_state.clone();
         let export_disabled = row_keys.is_empty();
@@ -1308,6 +1392,7 @@ impl DashboardView {
         let excluded_tabs = self.excluded_tabs.clone();
         let view = cx.entity();
         let view_filter = cx.entity();
+        let column_labels = headers.clone();
 
         let columns_popover = Popover::new("edit-columns-pop")
             .anchor(Anchor::TopRight)
@@ -1316,11 +1401,11 @@ impl DashboardView {
                     .primary()
                     .small()
                     .icon(IconName::Columns3)
-                    .label("EDIT COLUMNS"),
+                    .label(edit_columns_label),
             )
             .content(move |_, _, _| {
                 let mut list = v_flex().min_w(px(180.)).gap_2();
-                for (col_ix, label) in COL_LABELS {
+                for (col_ix, label) in column_labels.iter().cloned().enumerate() {
                     let visible = !hidden_cols.contains(&col_ix);
                     let view = view.clone();
                     list = list.child(
@@ -1348,7 +1433,7 @@ impl DashboardView {
                     .primary()
                     .small()
                     .icon(IconName::ListFilter)
-                    .label("CREATE FILTER"),
+                    .label(create_filter_label),
             )
             .content(move |_, _, _| {
                 let mut list = v_flex().min_w(px(200.)).gap_2();
@@ -1357,7 +1442,7 @@ impl DashboardView {
                         div()
                             .text_xs()
                             .text_color(theme::text_secondary())
-                            .child("No tabs in latest snapshot."),
+                            .child(no_tabs_text.clone()),
                     );
                 } else {
                     for (tab_ix, tab) in tabs.iter().enumerate() {
@@ -1386,12 +1471,6 @@ impl DashboardView {
                     .overflow_y_scroll()
                     .child(list)
             });
-
-        let header_title = if comparison {
-            "ITEMS COMPARISON"
-        } else {
-            "ITEMS RECORDED IN THE LATEST SNAPSHOT"
-        };
 
         v_flex()
             .when(items_open, |card| card.flex_1().min_h_0())
@@ -1496,7 +1575,11 @@ impl DashboardView {
                                                             this.sync_table(cx);
                                                             cx.notify();
                                                         }));
-                                                    if !comparison { btn.secondary() } else { btn.ghost() }
+                                                    if !comparison {
+                                                        btn.secondary()
+                                                    } else {
+                                                        btn.ghost()
+                                                    }
                                                 })
                                                 .child({
                                                     let btn = Button::new("view-compare")
@@ -1507,7 +1590,11 @@ impl DashboardView {
                                                             this.sync_table(cx);
                                                             cx.notify();
                                                         }));
-                                                    if comparison { btn.secondary() } else { btn.ghost() }
+                                                    if comparison {
+                                                        btn.secondary()
+                                                    } else {
+                                                        btn.ghost()
+                                                    }
                                                 }),
                                         )
                                         .child(
@@ -1525,7 +1612,7 @@ impl DashboardView {
                                                 div()
                                                     .text_sm()
                                                     .text_color(theme::text_secondary())
-                                                    .child(format!("{row_count} items · {subtotal_text}")),
+                                                    .child(summary_text),
                                             )
                                         }),
                                 )
@@ -1539,16 +1626,22 @@ impl DashboardView {
                                             let btn = Button::new("export-csv")
                                                 .small()
                                                 .icon(IconName::Download)
-                                                .label("EXPORT DATA")
+                                                .label(export_label)
                                                 .disabled(row_keys.is_empty())
                                                 .on_click(move |_, _, cx| {
-                                                    let core = Arc::clone(&export_state.read(cx).core);
+                                                    let core =
+                                                        Arc::clone(&export_state.read(cx).core);
                                                     let keys = row_keys.clone();
                                                     core.spawn({
                                                         let core = Arc::clone(&core);
                                                         async move {
-                                                            if let Err(error) = csv_export::export(&core, &keys).await {
-                                                                log::warn!("CSV export failed: {error}");
+                                                            if let Err(error) =
+                                                                csv_export::export(&core, &keys)
+                                                                    .await
+                                                            {
+                                                                log::warn!(
+                                                                    "CSV export failed: {error}"
+                                                                );
                                                             }
                                                         }
                                                     });
@@ -1572,16 +1665,10 @@ impl DashboardView {
                                 .font_semibold()
                                 .text_color(theme::text_secondary());
                             for col_ix in visible_cols {
-                                let label = COL_LABELS
-                                    .iter()
-                                    .find(|(id, _)| *id == col_ix)
-                                    .map_or("", |(_, l)| *l);
+                                let label = headers.get(col_ix).cloned().unwrap_or_default();
                                 let right = matches!(col_ix, 3 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12);
                                 header_row = header_row.child(
-                                    div()
-                                        .flex_1()
-                                        .when(right, |d| d.text_right())
-                                        .child(label),
+                                    div().flex_1().when(right, |d| d.text_right()).child(label),
                                 );
                             }
                             v_flex()
@@ -1593,7 +1680,7 @@ impl DashboardView {
                                         .p_3()
                                         .text_xs()
                                         .text_color(theme::primary_lighter())
-                                        .child("No items found for the selected profile, take a snapshot to begin (top right)"),
+                                        .child(empty_text),
                                 )
                                 .into_any_element()
                         } else {
@@ -1662,20 +1749,24 @@ fn widget_card(_cx: &App) -> gpui_kit::Div {
         .border_color(theme::border_subtle())
 }
 
-fn relative_time(last_snapshot_at: Option<i64>) -> String {
+fn relative_time(locale: &Locale, last_snapshot_at: Option<i64>) -> String {
     let Some(ms) = last_snapshot_at else {
-        return "No snapshots yet".to_owned();
+        return locale.key(MessageKey::NetWorthNoSnapshots);
     };
-    let secs = (chrono::Utc::now().timestamp_millis() - ms).max(0) / 1000;
-    if secs < 60 {
-        "just now".to_owned()
+    let secs = (chrono::Utc::now().timestamp_millis() - ms)
+        .max(0)
+        .unsigned_abs()
+        / 1000;
+    let (key, count) = if secs < 60 {
+        return locale.key(MessageKey::TimeJustNow);
     } else if secs < 3600 {
-        format!("{}m ago", secs / 60)
+        (MessageKey::TimeMinutesAgo, secs / 60)
     } else if secs < 86_400 {
-        format!("{}h ago", secs / 3600)
+        (MessageKey::TimeHoursAgo, secs / 3600)
     } else {
-        format!("{}d ago", secs / 86_400)
-    }
+        (MessageKey::TimeDaysAgo, secs / 86_400)
+    };
+    locale.text(&Message::new(key).arg("count", count))
 }
 
 fn normalize_sparkline(points: &[f64], bounds: Bounds<Pixels>) -> Vec<Point<Pixels>> {
@@ -1723,7 +1814,7 @@ thread_local! {
     static HOVERED_SPARKLINE: std::cell::Cell<Option<HoveredSparkline>> = const { std::cell::Cell::new(None) };
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct SparklineTooltipData {
     pub points: Vec<f64>,
     pub is_percent_trend: bool,
@@ -1731,6 +1822,7 @@ pub(crate) struct SparklineTooltipData {
     pub divine_rate: Option<f64>,
     pub divine_icon: Option<String>,
     pub accent: gpui_kit::Hsla,
+    pub locale: Arc<Locale>,
 }
 
 pub(crate) fn trend_accent(change: f64) -> gpui_kit::Hsla {
@@ -1749,6 +1841,7 @@ pub(crate) fn trend_sparkline_data(
     points: &[f64],
     divine_rate: Option<f64>,
     divine_icon: Option<String>,
+    locale: &Arc<Locale>,
 ) -> Option<SparklineTooltipData> {
     if !current_chaos.is_finite() || current_chaos <= 0.0 || points.len() < 2 {
         return None;
@@ -1760,6 +1853,7 @@ pub(crate) fn trend_sparkline_data(
         divine_rate,
         divine_icon,
         accent: trend_accent(change),
+        locale: Arc::clone(locale),
     })
 }
 
@@ -1767,6 +1861,7 @@ fn series_sparkline_data(
     values: &[f64],
     divine_rate: Option<f64>,
     divine_icon: Option<String>,
+    locale: &Arc<Locale>,
 ) -> Option<SparklineTooltipData> {
     if values.len() < 2 {
         return None;
@@ -1779,6 +1874,7 @@ fn series_sparkline_data(
         divine_rate,
         divine_icon,
         accent: theme::primary_light(),
+        locale: Arc::clone(locale),
     })
 }
 
@@ -1803,6 +1899,7 @@ pub(crate) fn sparkline_point_info(
     data: &SparklineTooltipData,
     ix: usize,
 ) -> (String, String, f64, String) {
+    let locale = &data.locale;
     let len = data.points.len();
     if len == 0 {
         return (String::new(), String::new(), 0.0, String::new());
@@ -1811,9 +1908,12 @@ pub(crate) fn sparkline_point_info(
     if data.is_percent_trend {
         let days_ago = (len - 1) - ix;
         let time_label = if days_ago == 0 {
-            "Today".to_owned()
+            locale.key(MessageKey::ChartSparklineToday)
         } else {
-            format!("{days_ago}d ago")
+            locale.text(
+                &Message::new(MessageKey::ChartSparklineDaysAgo)
+                    .arg("days", u64::try_from(days_ago).unwrap_or(u64::MAX)),
+            )
         };
         let pct = data.points[ix];
         let pct_label = format!("{pct:+.1}%");
@@ -1831,14 +1931,21 @@ pub(crate) fn sparkline_point_info(
             .iter()
             .copied()
             .fold(f64::NEG_INFINITY, f64::max);
-        let range_label = format!("Low {min_pct:+.1}% · High {max_pct:+.1}%");
+        let range_label = locale.text(
+            &Message::new(MessageKey::ChartSparklineRange)
+                .arg("low", format!("{min_pct:+.1}%"))
+                .arg("high", format!("{max_pct:+.1}%")),
+        );
         (time_label, pct_label, chaos, range_label)
     } else {
         let snaps_ago = (len - 1) - ix;
         let time_label = if snaps_ago == 0 {
-            "Latest".to_owned()
+            locale.key(MessageKey::ChartSparklineLatest)
         } else {
-            format!("-{snaps_ago} snap")
+            locale.text(
+                &Message::new(MessageKey::ChartSparklineSnapshotsAgo)
+                    .arg("count", u64::try_from(snaps_ago).unwrap_or(u64::MAX)),
+            )
         };
         let first = data.points[0];
         let val = data.points[ix];
@@ -1854,7 +1961,12 @@ pub(crate) fn sparkline_point_info(
             .iter()
             .copied()
             .fold(f64::NEG_INFINITY, f64::max);
-        let range_label = format!("Low {min_c:.0} c · High {max_c:.0} c");
+        let chaos = locale.key(MessageKey::CurrencyChaos);
+        let range_label = locale.text(
+            &Message::new(MessageKey::ChartSparklineRange)
+                .arg("low", format!("{min_c:.0} {chaos}"))
+                .arg("high", format!("{max_c:.0} {chaos}")),
+        );
         (time_label, pct_label, val, range_label)
     }
 }
@@ -2230,8 +2342,10 @@ mod tests {
 
     #[test]
     fn trend_sparkline_point_info_and_formatting_work() {
+        let locale = Arc::new(Locale::english());
         let data =
-            trend_sparkline_data(150.0, 50.0, &[0.0, 25.0, 50.0], Some(150.0), None).unwrap();
+            trend_sparkline_data(150.0, 50.0, &[0.0, 25.0, 50.0], Some(150.0), None, &locale)
+                .unwrap();
         let (time, pct, chaos, range) = sparkline_point_info(&data, 1);
         assert_eq!(time, "1d ago");
         assert_eq!(pct, "+25.0%");
@@ -2243,7 +2357,7 @@ mod tests {
             (Some("993".to_owned()), "174067".to_owned())
         );
         assert_eq!(format_price_parts(150.0, None), (None, "150".to_owned()));
-        assert!(trend_sparkline_data(0.0, 0.0, &[0.0, 10.0], None, None).is_none());
+        assert!(trend_sparkline_data(0.0, 0.0, &[0.0, 10.0], None, None, &locale).is_none());
     }
 
     #[test]

@@ -63,6 +63,14 @@ pub fn render(
             state.selected_platform,
         )
     };
+    let (tagline, browser_not_opened, oauth_footer) = {
+        let locale = &app_state.read(cx).locale;
+        (
+            locale.key(MessageKey::LoginTagline),
+            locale.key(MessageKey::LoginBrowserNotOpened),
+            locale.key(MessageKey::LoginOauthFooter),
+        )
+    };
 
     let mut platform_buttons = h_flex()
         .w_full()
@@ -171,9 +179,12 @@ pub fn render(
                                                 .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
                                         ),
                                 )
-                                .child(div().text_xs().text_color(theme::text_secondary()).child(
-                                    "Track Path of Exile stash net worth and hourly income.",
-                                )),
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme::text_secondary())
+                                        .child(tagline),
+                                ),
                         ),
                 )
                 .child(
@@ -222,7 +233,7 @@ pub fn render(
                                     div()
                                         .text_xs()
                                         .text_color(theme::text_secondary())
-                                        .child("Browser didn't open?"),
+                                        .child(browser_not_opened),
                                 )
                                 .child(
                                     Button::new("login-copy-link")
@@ -246,7 +257,7 @@ pub fn render(
                                 .text_xs()
                                 .text_color(theme::text_secondary())
                                 .child(Icon::new(IconName::ShieldCheck).size(px(13.)))
-                                .child("Official PoE OAuth · No credentials stored"),
+                                .child(oauth_footer),
                         ),
                 ),
         )

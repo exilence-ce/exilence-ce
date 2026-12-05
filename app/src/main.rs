@@ -26,6 +26,7 @@ use exilence_core::{
     logging, reset, scheduler, session_start, slot,
 };
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Global, QuitMode, Window};
+use ipc::MessageKey;
 use ipc::slices::{ExitAction, LoginState, Session};
 use tokio::sync::mpsc;
 
@@ -66,7 +67,8 @@ fn open_main_window(
     has_tray: bool,
     cx: &mut App,
 ) -> gpui_kit::Result<AnyWindowHandle> {
-    let options = window_state::load(data_dir).to_window_options();
+    let title = app_state.read(cx).locale.key(MessageKey::AppTitle);
+    let options = window_state::load(data_dir).to_window_options(title.into());
     let save_dir = data_dir.to_path_buf();
     let state_for_close = app_state.clone();
     let (handle, _) = gpui_kit::open_window(options, cx, move |window, cx| {
@@ -268,7 +270,7 @@ fn main() {
 fn show_start_failure(message: &str) {
     let _ = rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
-        .set_title("Exilence CE NG cannot start")
+        .set_title(ipc::Locale::english().key(MessageKey::StartFailureTitle))
         .set_description(message)
         .set_buttons(rfd::MessageButtons::Ok)
         .show();

@@ -17,6 +17,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use ipc::command::SnapshotEntry;
+use ipc::{Message, MessageKey};
 
 use crate::state::AppState;
 use crate::theme;
@@ -147,6 +148,19 @@ impl Render for SnapshotsView {
         let busy = self.app_state.read(cx).ui.slices.status.operation_running;
         let selected_count = self.selected.len();
         let all_selected = !self.entries.is_empty() && selected_count == self.entries.len();
+        let locale = &self.app_state.read(cx).locale;
+        let empty_text = locale.key(MessageKey::SnapshotsEmpty);
+        let select_label = if all_selected {
+            locale.key(MessageKey::SnapshotsClearSelection)
+        } else {
+            locale.key(MessageKey::SelectAll)
+        }
+        .to_uppercase();
+        let remove_label = locale
+            .text(
+                &Message::new(MessageKey::SnapshotsRemoveCount).arg("count", selected_count as u64),
+            )
+            .to_uppercase();
 
         let mut rows = v_flex().gap_2();
         for (idx, entry) in self.entries.iter().enumerate() {
@@ -210,7 +224,7 @@ impl Render for SnapshotsView {
                             .py_8()
                             .text_sm()
                             .text_color(theme::text_secondary())
-                            .child("No snapshots recorded for the active profile.")
+                            .child(empty_text)
                             .into_any_element()
                     } else {
                         rows.into_any_element()
@@ -225,7 +239,7 @@ impl Render for SnapshotsView {
                         Button::new("snap-select-all")
                             .ghost()
                             .small()
-                            .label(if all_selected { "CLEAR" } else { "SELECT ALL" })
+                            .label(select_label)
                             .disabled(self.entries.is_empty())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if all_selected {
@@ -241,7 +255,7 @@ impl Render for SnapshotsView {
                         Button::new("snap-remove")
                             .primary()
                             .small()
-                            .label(format!("REMOVE ({selected_count})"))
+                            .label(remove_label)
                             .disabled(selected_count == 0 || busy || self.removing)
                             .loading(self.removing)
                             .on_click(cx.listener(|this, _, _, cx| {
