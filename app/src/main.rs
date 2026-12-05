@@ -194,14 +194,12 @@ fn main() {
         let has_tray = tray_icon.is_some();
         cx.set_global(TrayHolder(tray_icon));
 
-        let app_state = cx.new(|_| {
-            AppState::new(
-                Arc::clone(&ui_core),
-                Arc::clone(&ui_updater),
-                ui_host_tx.clone(),
-            )
-        });
-        state::start_bridge(app_state.clone(), cx);
+        let app_state = state::start(
+            Arc::clone(&ui_core),
+            Arc::clone(&ui_updater),
+            ui_host_tx.clone(),
+            cx,
+        );
 
         let main_window: Rc<RefCell<Option<AnyWindowHandle>>> = Rc::new(RefCell::new(None));
         match open_main_window(app_state.clone(), &ui_data_dir, has_tray, cx) {
