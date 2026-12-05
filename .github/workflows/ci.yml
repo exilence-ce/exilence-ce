@@ -24,6 +24,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
+      - name: Vendored crates are the ones built
+        run: tools/check-vendored.sh
       - run: cargo clippy --workspace --all-targets --locked
       - run: cargo test --workspace --locked
       # os-tests.yml runs tools/stress.sh only on Windows and macOS: run it

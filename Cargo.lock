@@ -1879,6 +1879,7 @@ dependencies = [
  "exilence-core",
  "futures",
  "gpui-kit",
+ "gpui-pre-linux",
  "image",
  "ipc",
  "log",
