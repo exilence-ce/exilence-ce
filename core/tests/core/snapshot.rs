@@ -481,7 +481,7 @@ fn f3_cancel_stops_the_snapshot_saves_nothing_clears_the_status_and_keeps_the_ta
     assert!(setup.harness.core().stash_tabs.get(LEAGUE).is_some());
     assert_eq!(received(&setup.ggg, "/character/Hero"), 0);
 
-    // Reset data, Quit and an update install cancel it the same way.
+    // Reset data and an update install cancel it the same way.
     setup.take().unwrap();
     poll(|| setup.read(|s: &Status| s.snapshot_progress));
     let core = setup.harness.core();
@@ -489,6 +489,28 @@ fn f3_cancel_stops_the_snapshot_saves_nothing_clears_the_status_and_keeps_the_ta
     assert!(!setup.read(|s: &Status| s.snapshot_running));
     drop(held);
     assert!(setup.snapshots().is_empty());
+}
+
+#[test]
+fn f15_quit_cancels_a_running_snapshot_and_keeps_the_slot_until_exit() {
+    let setup = Setup::ready(None, ggg_with_stash(Duration::from_secs(3)));
+    let started = std::time::Instant::now();
+    setup.take().unwrap();
+    poll(|| setup.read(|s: &Status| s.snapshot_progress));
+
+    block_on(slot::hold_until_exit(&setup.harness.core()));
+
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "the Snapshot was cancelled, not awaited"
+    );
+    assert!(!setup.read(|s: &Status| s.snapshot_running));
+    assert!(setup.read(|s: &Status| s.operation_running));
+    assert!(setup.snapshots().is_empty(), "nothing saved");
+    assert!(
+        matches!(setup.take(), Err(IpcError::Busy)),
+        "no new Snapshot starts"
+    );
 }
 
 #[test]

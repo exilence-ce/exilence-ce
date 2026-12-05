@@ -22,7 +22,7 @@ use std::sync::Arc;
 use exilence_core::legacy_import::folders::{AppDataEnv, Os, legacy_folders};
 use exilence_core::{
     AppCore, DISTRO_PACKAGE, Environment, auth, backend, clock, db, diagnostics, ggg, github,
-    logging, reset, scheduler, session_start,
+    logging, reset, scheduler, session_start, slot,
 };
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Global, QuitMode, Window};
 use ipc::slices::{ExitAction, LoginState, Session};
@@ -59,9 +59,9 @@ fn open_main_window(
             if let Err(error) = window_state::save(&save_dir, &bounds) {
                 log::warn!("cannot save window state: {error}");
             }
-            let exit_action = state_for_close.read(cx).ui.slices.settings.exit_action;
-            if !has_tray || exit_action == ExitAction::Exit {
-                cx.quit();
+            let state = state_for_close.read(cx);
+            if !has_tray || state.ui.slices.settings.exit_action == ExitAction::Exit {
+                let _ = state.host_tx.send(HostCommand::Quit);
             }
             true
         });
@@ -215,6 +215,13 @@ fn main() {
                         ui_updater.check_now(&ui_core);
                     }
                     HostCommand::Quit => {
+                        let quitting = ui_core.spawn({
+                            let core = Arc::clone(&ui_core);
+                            async move { slot::hold_until_exit(&core).await }
+                        });
+                        if let Err(error) = quitting.await {
+                            log::warn!("cannot stop work before quitting: {error}");
+                        }
                         cx.update(|cx| cx.quit());
                         break;
                     }
