@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::event::{Event, SliceName};
 use crate::slices::{
-    ColumnPreset, Currency, ExitAction, ItemColumn, ItemTableSort, Platform, Profile,
-    ReleaseChannel, TimeSpan,
+    AccentColor, AppTheme, ColumnPreset, Currency, ExitAction, ItemColumn, ItemTableSort, Platform,
+    Profile, ReleaseChannel, TimeSpan,
 };
 
 /// A command the UI can invoke.
@@ -116,6 +116,16 @@ pub struct SettingsPatch {
     /// Percent, 50..=150 in steps of 10; applies at once (F17).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ui_scale: Option<u32>,
+    /// Applies at once (F17).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<AppTheme>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent_color: Option<AccentColor>,
+    /// Percent, 10..=100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glass_opacity: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smooth_scrolling: Option<bool>,
     /// Applies at once (F20).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub debug_mode: Option<bool>,

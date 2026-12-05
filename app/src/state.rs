@@ -15,7 +15,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 
 use crate::desktop::HostCommand;
-use crate::theme;
+use crate::theme::{self, Appearance};
 use crate::updater::Updater;
 
 /// The primary page: Net worth or Settings.
@@ -196,6 +196,7 @@ pub fn start(
 ) -> Entity<AppState> {
     let (ui, mut rx) = read_and_subscribe(&core.store);
     theme::apply_ui_scale(ui.slices.settings.ui_scale, cx);
+    theme::apply(Appearance::of(&ui.slices.settings), cx);
     let app_state = cx.new(|_| AppState::new(Arc::clone(&core), updater, host_tx, ui));
     let (tx, mut gpui_rx) = mpsc::unbounded_channel::<Vec<Event>>();
     core.spawn({
@@ -225,14 +226,20 @@ pub fn start(
         async move |cx: &mut AsyncApp| {
             while let Some(events) = gpui_rx.recv().await {
                 cx.update(|cx| {
-                    let ui_scale = app_state.update(cx, |state, cx| {
+                    let (ui_scale, appearance) = app_state.update(cx, |state, cx| {
+                        let before = Appearance::of(&state.ui.slices.settings);
                         for event in events {
                             state.ui.apply(event);
                         }
                         cx.notify();
-                        state.ui.slices.settings.ui_scale
+                        let settings = &state.ui.slices.settings;
+                        let after = Appearance::of(settings);
+                        (settings.ui_scale, (after != before).then_some(after))
                     });
                     theme::apply_ui_scale(ui_scale, cx);
+                    if let Some(appearance) = appearance {
+                        theme::apply(appearance, cx);
+                    }
                 });
             }
         }

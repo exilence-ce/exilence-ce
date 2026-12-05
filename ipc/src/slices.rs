@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::message::Message;
+use crate::message::{Message, MessageKey};
 
 /// `session`: who is signed in and the connection to the backend.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -353,6 +353,13 @@ pub struct Settings {
     pub release_channel: ReleaseChannel,
     /// Percent, 50..=150 in steps of 10.
     pub ui_scale: u32,
+    pub theme: AppTheme,
+    /// Modern Dark's accent colour.
+    pub accent_color: AccentColor,
+    /// Modern Dark's glass opacity in percent, 10..=100.
+    pub glass_opacity: u32,
+    /// Smooth scrolling of the tables.
+    pub smooth_scrolling: bool,
     pub tour_completed: bool,
     pub whats_new_shown: bool,
     pub debug_mode: bool,
@@ -382,9 +389,65 @@ impl Default for Settings {
             nav_drawer_open: false,
             release_channel: ReleaseChannel::Latest,
             ui_scale: 100,
+            theme: AppTheme::ExilenceDark,
+            accent_color: AccentColor::Pink,
+            glass_opacity: DEFAULT_GLASS_OPACITY,
+            smooth_scrolling: true,
             tour_completed: false,
             whats_new_shown: false,
             debug_mode: false,
+        }
+    }
+}
+
+/// Modern Dark's default glass opacity in percent (F17).
+pub const DEFAULT_GLASS_OPACITY: u32 = 40;
+
+/// The UI theme (F17, D33).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppTheme {
+    #[default]
+    ExilenceDark,
+    /// Translucent, with an accent colour and a glass opacity.
+    ModernDark,
+}
+
+/// Modern Dark's accent colour (F17, D33).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccentColor {
+    #[default]
+    Pink,
+    Blue,
+    Purple,
+    Red,
+    Amber,
+    Emerald,
+    Neutral,
+}
+
+impl AccentColor {
+    pub const ALL: [Self; 7] = [
+        Self::Pink,
+        Self::Blue,
+        Self::Purple,
+        Self::Red,
+        Self::Amber,
+        Self::Emerald,
+        Self::Neutral,
+    ];
+
+    /// The colour's name in the locale resources.
+    pub fn message_key(self) -> MessageKey {
+        match self {
+            Self::Pink => MessageKey::SettingsAccentPink,
+            Self::Blue => MessageKey::SettingsAccentBlue,
+            Self::Purple => MessageKey::SettingsAccentPurple,
+            Self::Red => MessageKey::SettingsAccentRed,
+            Self::Amber => MessageKey::SettingsAccentAmber,
+            Self::Emerald => MessageKey::SettingsAccentEmerald,
+            Self::Neutral => MessageKey::SettingsAccentNeutral,
         }
     }
 }
