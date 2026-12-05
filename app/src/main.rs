@@ -231,7 +231,6 @@ fn main() {
 
     app.run(move |cx| {
         gpui_kit::init(cx);
-        theme::init_from_prefs(&ui_data_dir, cx);
 
         let tray_icon = match tray::create(host_tx) {
             Ok(icon) => Some(icon),

@@ -47,6 +47,7 @@ pub enum Field {
     PriceThreshold,
     TotalPriceThreshold,
     UiScale,
+    GlassOpacity,
     /// The item table's page size (F11).
     ItemTablePageSize,
     /// The custom-price dialog (F6).

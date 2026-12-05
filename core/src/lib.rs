@@ -127,6 +127,7 @@ impl AppCore {
             Ok(removed) => log::info!("item definition sweep removed {removed} definitions"),
             Err(error) => log::error!("the item definition sweep failed: {error}"),
         }
+        settings::carry_over_ui_prefs(&pool, &data_dir).await;
         let settings = settings::load(&pool).await?;
         let account = auth::restore(&pool).await?;
         let profiles = match &account {

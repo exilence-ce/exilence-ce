@@ -485,6 +485,10 @@ fn f20_diagnostics_bundle_holds_logs_versions_system_settings_and_rate_limits() 
     }
     assert_eq!(report["settings"]["ui_scale"], 120);
     assert_eq!(report["settings"]["release_channel"], "latest");
+    assert_eq!(report["settings"]["theme"], "exilence_dark");
+    assert_eq!(report["settings"]["accent_color"], "pink");
+    assert_eq!(report["settings"]["glass_opacity"], 40);
+    assert_eq!(report["settings"]["smooth_scrolling"], true);
     let policies = report["rate_limit"]["policies"].as_array().unwrap();
     assert_eq!(policies.len(), 1);
     assert_eq!(policies[0]["policy"], "stash-request-limit");

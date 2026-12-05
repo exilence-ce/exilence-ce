@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use exilence_core::settings::GLASS_OPACITY;
 use exilence_core::{diagnostics, github, legacy_import, reset};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -21,9 +22,10 @@ use gpui_kit::{
 };
 use ipc::MessageKey;
 use ipc::command::{IssueTemplate, SettingsPatch};
-use ipc::slices::{Currency, ExitAction, ReleaseChannel};
+use ipc::slices::{
+    AccentColor, AppTheme, Currency, DEFAULT_GLASS_OPACITY, ExitAction, ReleaseChannel,
+};
 
-use crate::smooth_scroll;
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
 use crate::views::dashboard::{CHAOS_ORB_ICON, DIVINE_ORB_ICON};
@@ -111,27 +113,29 @@ impl SettingsView {
     /// Creates `SettingsView` seeded from `app_state.ui.slices.settings`.
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let prices_view = cx.new(|cx| PricesView::new(app_state.clone(), window, cx));
+        let glass_opacity = app_state.read(cx).ui.slices.settings.glass_opacity;
         let opacity_slider = cx.new(|_| {
             SliderState::new()
-                .min(10.0)
-                .max(100.0)
+                .min(*GLASS_OPACITY.start() as f32)
+                .max(*GLASS_OPACITY.end() as f32)
                 .step(5.0)
-                .default_value(f32::from(theme::glass_opacity_pct()))
+                .default_value(glass_opacity as f32)
         });
         let opacity_state = app_state.clone();
         let _opacity_sub = cx.subscribe(&opacity_slider, move |_, _, ev: &SliderEvent, cx| {
             let SliderEvent::Change(SliderValue::Single(val)) = ev else {
                 return;
             };
-            let pct = val.round().clamp(10.0, 100.0) as u8;
-            if pct != theme::glass_opacity_pct() {
-                theme::set_glass_opacity_pct(pct);
-                if theme::current() == theme::AppTheme::ModernDark {
-                    theme::apply(theme::AppTheme::ModernDark, None, cx);
-                }
-                let data_dir = opacity_state.read(cx).core.data_dir.clone();
-                theme::save_current_prefs(&data_dir);
-                cx.notify();
+            let pct = (val.round() as u32).clamp(*GLASS_OPACITY.start(), *GLASS_OPACITY.end());
+            if pct != opacity_state.read(cx).ui.slices.settings.glass_opacity {
+                update_settings_patch(
+                    &opacity_state,
+                    cx,
+                    SettingsPatch {
+                        glass_opacity: Some(pct),
+                        ..SettingsPatch::default()
+                    },
+                );
             }
         });
         let _subscription = cx.observe(&app_state, |_, _, cx| cx.notify());
@@ -459,15 +463,14 @@ impl SettingsView {
     fn interface_page(&self, cx: &Context<Self>) -> SettingPage {
         let s_curr = self.app_state.clone();
         let s_scale = self.app_state.clone();
-        let view_theme = cx.entity();
-        let view_opacity = cx.entity();
         let opacity_slider = self.opacity_slider.clone();
-        let locale = &self.app_state.read(cx).locale;
+        let state = self.app_state.read(cx);
+        let theme_now = state.ui.slices.settings.theme;
+        let locale = &state.locale;
         let t = |key| SharedString::from(locale.key(key));
         let exilence_dark = t(MessageKey::SettingsThemeExilenceDark);
         let modern_dark = t(MessageKey::SettingsThemeModernDark);
 
-        let theme_dir = self.app_state.read(cx).core.data_dir.clone();
         let mut appearance = SettingGroup::new()
             .item(group_header(t(MessageKey::SettingsAppearance), None))
             .item(
@@ -503,63 +506,61 @@ impl SettingsView {
                 SettingItem::new(
                     t(MessageKey::SettingsTheme),
                     SettingField::render({
-                        let theme_dir = theme_dir.clone();
-                        move |_, _, _| {
-                            let active = theme::current();
-                            let v1 = view_theme.clone();
-                            let v2 = view_theme.clone();
-                            let dir1 = theme_dir.clone();
-                            let dir2 = theme_dir.clone();
+                        let st = self.app_state.clone();
+                        move |_, _, cx| {
+                            let active = st.read(cx).ui.slices.settings.theme;
+                            let button =
+                                |id: &'static str, label: SharedString, theme: AppTheme| {
+                                    let st = st.clone();
+                                    let button = Button::new(id).small().label(label).on_click(
+                                        move |_, _, cx| {
+                                            update_settings_patch(
+                                                &st,
+                                                cx,
+                                                SettingsPatch {
+                                                    theme: Some(theme),
+                                                    ..SettingsPatch::default()
+                                                },
+                                            );
+                                        },
+                                    );
+                                    if active == theme {
+                                        button.primary()
+                                    } else {
+                                        button.outline()
+                                    }
+                                };
                             h_flex()
                                 .gap_2()
                                 .items_center()
-                                .child({
-                                    let btn = Button::new("theme-dark")
-                                        .small()
-                                        .label(exilence_dark.clone())
-                                        .on_click(move |_, window, cx| {
-                                            theme::apply(
-                                                theme::AppTheme::ExilenceDark,
-                                                Some(window),
-                                                cx,
-                                            );
-                                            theme::save_current_prefs(&dir1);
-                                            v1.update(cx, |_, cx| cx.notify());
-                                        });
-                                    if active == theme::AppTheme::ExilenceDark {
-                                        btn.primary()
-                                    } else {
-                                        btn.outline()
-                                    }
-                                })
-                                .child({
-                                    let btn = Button::new("theme-modern-dark")
-                                        .small()
-                                        .label(modern_dark.clone())
-                                        .on_click(move |_, window, cx| {
-                                            theme::apply(
-                                                theme::AppTheme::ModernDark,
-                                                Some(window),
-                                                cx,
-                                            );
-                                            theme::save_current_prefs(&dir2);
-                                            v2.update(cx, |_, cx| cx.notify());
-                                        });
-                                    if active == theme::AppTheme::ModernDark {
-                                        btn.primary()
-                                    } else {
-                                        btn.outline()
-                                    }
-                                })
+                                .child(button(
+                                    "theme-dark",
+                                    exilence_dark.clone(),
+                                    AppTheme::ExilenceDark,
+                                ))
+                                .child(button(
+                                    "theme-modern-dark",
+                                    modern_dark.clone(),
+                                    AppTheme::ModernDark,
+                                ))
                         }
                     })
                     .on_reset(
-                        |_| theme::current() != theme::AppTheme::ExilenceDark,
                         {
-                            let data_dir = self.app_state.read(cx).core.data_dir.clone();
-                            move |window, cx| {
-                                theme::apply(theme::AppTheme::ExilenceDark, Some(window), cx);
-                                theme::save_current_prefs(&data_dir);
+                            let st = self.app_state.clone();
+                            move |cx| st.read(cx).ui.slices.settings.theme != AppTheme::default()
+                        },
+                        {
+                            let st = self.app_state.clone();
+                            move |_, cx| {
+                                update_settings_patch(
+                                    &st,
+                                    cx,
+                                    SettingsPatch {
+                                        theme: Some(AppTheme::default()),
+                                        ..SettingsPatch::default()
+                                    },
+                                );
                             }
                         },
                     ),
@@ -567,77 +568,81 @@ impl SettingsView {
                 .description(t(MessageKey::SettingsThemeHelp)),
             );
 
-        if theme::current() == theme::AppTheme::ModernDark {
-            let view_accent = cx.entity();
-            let accent_names = theme::AccentColor::ALL.map(|accent| t(accent.message_key()));
-            let view_accent_reset = cx.entity();
+        if theme_now == AppTheme::ModernDark {
+            let accent_names = AccentColor::ALL.map(|accent| t(accent.message_key()));
+            let st = self.app_state.clone();
             appearance = appearance.item(
                 SettingItem::new(
                     t(MessageKey::SettingsAccentColor),
-                    SettingField::render({
-                        let accent_dir = theme_dir.clone();
-                        move |_, _, _| {
-                            let active_accent = theme::accent();
-                            let mut row = h_flex().gap_2().items_center();
-                            for (swatch_accent, name) in theme::AccentColor::ALL
-                                .into_iter()
-                                .zip(accent_names.clone())
-                            {
-                                let selected = swatch_accent == active_accent;
-                                let v = view_accent.clone();
-                                let dir = accent_dir.clone();
-                                row = row.child(
-                                    div()
-                                        .id(("accent-swatch", swatch_accent as usize))
-                                        .w(ui_px(24.))
-                                        .h(ui_px(24.))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded_full()
-                                        .border_2()
-                                        .border_color(if selected {
-                                            rgb(0xdedede)
-                                        } else {
-                                            rgba(0x00000000)
-                                        })
-                                        .cursor_pointer()
-                                        .hover(|s| s.border_color(rgba(0xffffff55)))
-                                        .tooltip(move |window, cx| {
-                                            gpui_kit::component::tooltip::Tooltip::new(name.clone())
-                                                .build(window, cx)
-                                        })
-                                        .on_click(move |_, window, cx| {
-                                            theme::set_accent(swatch_accent);
-                                            theme::apply(
-                                                theme::AppTheme::ModernDark,
-                                                Some(window),
-                                                cx,
-                                            );
-                                            theme::save_current_prefs(&dir);
-                                            v.update(cx, |_, cx| cx.notify());
-                                        })
-                                        .child(
-                                            div()
-                                                .w(ui_px(16.))
-                                                .h(ui_px(16.))
-                                                .rounded_full()
-                                                .bg(swatch_accent.swatch()),
-                                        ),
-                                );
-                            }
-                            row
+                    SettingField::render(move |_, _, cx| {
+                        let active_accent = st.read(cx).ui.slices.settings.accent_color;
+                        let mut row = h_flex().gap_2().items_center();
+                        for (swatch_accent, name) in
+                            AccentColor::ALL.into_iter().zip(accent_names.clone())
+                        {
+                            let selected = swatch_accent == active_accent;
+                            let st = st.clone();
+                            row = row.child(
+                                div()
+                                    .id(("accent-swatch", swatch_accent as usize))
+                                    .w(ui_px(24.))
+                                    .h(ui_px(24.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .border_2()
+                                    .border_color(if selected {
+                                        rgb(0xdedede)
+                                    } else {
+                                        rgba(0x00000000)
+                                    })
+                                    .cursor_pointer()
+                                    .hover(|s| s.border_color(rgba(0xffffff55)))
+                                    .tooltip(move |window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(name.clone())
+                                            .build(window, cx)
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        update_settings_patch(
+                                            &st,
+                                            cx,
+                                            SettingsPatch {
+                                                accent_color: Some(swatch_accent),
+                                                ..SettingsPatch::default()
+                                            },
+                                        );
+                                    })
+                                    .child(
+                                        div()
+                                            .w(ui_px(16.))
+                                            .h(ui_px(16.))
+                                            .rounded_full()
+                                            .bg(theme::accent_swatch(swatch_accent)),
+                                    ),
+                            );
                         }
+                        row
                     })
                     .on_reset(
-                        |_| theme::accent() != theme::AccentColor::Pink,
                         {
-                            let data_dir = self.app_state.read(cx).core.data_dir.clone();
-                            move |window, cx| {
-                                theme::set_accent(theme::AccentColor::Pink);
-                                theme::apply(theme::AppTheme::ModernDark, Some(window), cx);
-                                theme::save_current_prefs(&data_dir);
-                                view_accent_reset.update(cx, |_, cx| cx.notify());
+                            let st = self.app_state.clone();
+                            move |cx| {
+                                st.read(cx).ui.slices.settings.accent_color
+                                    != AccentColor::default()
+                            }
+                        },
+                        {
+                            let st = self.app_state.clone();
+                            move |_, cx| {
+                                update_settings_patch(
+                                    &st,
+                                    cx,
+                                    SettingsPatch {
+                                        accent_color: Some(AccentColor::default()),
+                                        ..SettingsPatch::default()
+                                    },
+                                );
                             }
                         },
                     ),
@@ -646,13 +651,13 @@ impl SettingsView {
             );
         }
 
-        if theme::current() == theme::AppTheme::ModernDark && theme::GLASS_PLATFORM {
-            let slider_for_reset = opacity_slider.clone();
+        if theme_now == AppTheme::ModernDark && theme::GLASS_PLATFORM {
+            let st = self.app_state.clone();
             appearance = appearance.item(
                 SettingItem::new(
                     t(MessageKey::SettingsGlassOpacity),
-                    SettingField::render(move |_, _, _| {
-                        let pct = theme::glass_opacity_pct();
+                    SettingField::render(move |_, _, cx| {
+                        let pct = st.read(cx).ui.slices.settings.glass_opacity;
                         h_flex()
                             .gap_3()
                             .items_center()
@@ -666,25 +671,32 @@ impl SettingsView {
                             )
                     })
                     .on_reset(
-                        |_| theme::glass_opacity_pct() != theme::DEFAULT_GLASS_OPACITY_PCT,
                         {
-                            let data_dir = self.app_state.read(cx).core.data_dir.clone();
+                            let st = self.app_state.clone();
+                            move |cx| {
+                                st.read(cx).ui.slices.settings.glass_opacity
+                                    != DEFAULT_GLASS_OPACITY
+                            }
+                        },
+                        {
+                            let st = self.app_state.clone();
+                            let slider = self.opacity_slider.clone();
                             move |window, cx| {
-                                theme::set_glass_opacity_pct(theme::DEFAULT_GLASS_OPACITY_PCT);
-                                slider_for_reset.update(cx, |slider, cx| {
+                                slider.update(cx, |slider, cx| {
                                     slider.set_value(
-                                        SliderValue::Single(f32::from(
-                                            theme::DEFAULT_GLASS_OPACITY_PCT,
-                                        )),
+                                        SliderValue::Single(DEFAULT_GLASS_OPACITY as f32),
                                         window,
                                         cx,
                                     );
                                 });
-                                if theme::current() == theme::AppTheme::ModernDark {
-                                    theme::apply(theme::AppTheme::ModernDark, Some(window), cx);
-                                }
-                                theme::save_current_prefs(&data_dir);
-                                view_opacity.update(cx, |_, cx| cx.notify());
+                                update_settings_patch(
+                                    &st,
+                                    cx,
+                                    SettingsPatch {
+                                        glass_opacity: Some(DEFAULT_GLASS_OPACITY),
+                                        ..SettingsPatch::default()
+                                    },
+                                );
                             }
                         },
                     ),
@@ -693,15 +705,24 @@ impl SettingsView {
             );
         }
 
-        let smooth_dir = self.app_state.read(cx).core.data_dir.clone();
+        let s_smooth = self.app_state.clone();
         appearance = appearance.item(
             SettingItem::new(
                 t(MessageKey::SettingsSmoothScrolling),
                 SettingField::switch(
-                    |_| smooth_scroll::is_enabled(),
-                    move |checked, _| {
-                        smooth_scroll::set_enabled(checked);
-                        theme::save_current_prefs(&smooth_dir);
+                    {
+                        let st = s_smooth.clone();
+                        move |cx| st.read(cx).ui.slices.settings.smooth_scrolling
+                    },
+                    move |checked, cx| {
+                        update_settings_patch(
+                            &s_smooth,
+                            cx,
+                            SettingsPatch {
+                                smooth_scrolling: Some(checked),
+                                ..SettingsPatch::default()
+                            },
+                        );
                     },
                 )
                 .default_value(true),

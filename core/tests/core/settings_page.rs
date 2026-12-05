@@ -1,11 +1,13 @@
 //! The Settings page (F17): setting ranges and Reset data.
 
+use std::fs;
 use std::time::Duration;
 
 use super::block_on;
+use exilence_core::db;
 use exilence_core::reset::{self, Locations};
 use ipc::command::{SettingsPatch, UpdateSettings, UpdateSettingsArgs};
-use ipc::slices::{Currency, LoginState, Session, Settings};
+use ipc::slices::{AccentColor, AppTheme, Currency, LoginState, Session, Settings};
 use ipc::{Field, IpcError, MessageKey};
 
 use super::fake_backend::{FakeBackend, signed_in};
@@ -50,6 +52,10 @@ fn f17_settings_accept_their_bounds_and_refuse_values_outside() {
         ui_scale: Some(s),
         ..SettingsPatch::default()
     };
+    let glass = |o| SettingsPatch {
+        glass_opacity: Some(o),
+        ..SettingsPatch::default()
+    };
 
     for refused in [minutes(4), minutes(1001)] {
         assert_eq!(
@@ -72,6 +78,9 @@ fn f17_settings_accept_their_bounds_and_refuse_values_outside() {
     for refused in [scale(40), scale(160), scale(55)] {
         assert_eq!(patch(&harness, refused), out_of_range(Field::UiScale));
     }
+    for refused in [glass(9), glass(101)] {
+        assert_eq!(patch(&harness, refused), out_of_range(Field::GlassOpacity));
+    }
     // A refused patch stores nothing, not even its valid settings.
     let mixed = SettingsPatch {
         auto_snapshot: Some(true),
@@ -86,6 +95,9 @@ fn f17_settings_accept_their_bounds_and_refuse_values_outside() {
         patch(&harness, accepted).unwrap();
     }
     for accepted in [total(0.0), total(5000.0), scale(50), scale(150)] {
+        patch(&harness, accepted).unwrap();
+    }
+    for accepted in [glass(10), glass(100)] {
         patch(&harness, accepted).unwrap();
     }
     patch(
@@ -106,6 +118,7 @@ fn f17_settings_accept_their_bounds_and_refuse_values_outside() {
         total_price_threshold: 5000.0,
         exempt_lifeforce_and_markers: true,
         ui_scale: 150,
+        glass_opacity: 100,
         ..Settings::default()
     };
     assert_eq!(settings_slice(&harness), expected);
@@ -135,12 +148,98 @@ fn f9_the_chosen_currency_is_remembered() {
 }
 
 #[test]
+fn d33_appearance_settings_have_defaults_and_are_remembered() {
+    let harness = Harness::new();
+    let settings = settings_slice(&harness);
+    assert_eq!(
+        (
+            settings.theme,
+            settings.accent_color,
+            settings.glass_opacity,
+            settings.smooth_scrolling
+        ),
+        (AppTheme::ExilenceDark, AccentColor::Pink, 40, true),
+        "defaults"
+    );
+    patch(
+        &harness,
+        SettingsPatch {
+            theme: Some(AppTheme::ModernDark),
+            accent_color: Some(AccentColor::Emerald),
+            glass_opacity: Some(65),
+            smooth_scrolling: Some(false),
+            ..SettingsPatch::default()
+        },
+    )
+    .unwrap();
+    let expected = Settings {
+        theme: AppTheme::ModernDark,
+        accent_color: AccentColor::Emerald,
+        glass_opacity: 65,
+        smooth_scrolling: false,
+        ..Settings::default()
+    };
+    assert_eq!(settings_slice(&harness), expected);
+    let harness = harness.restart();
+    assert_eq!(settings_slice(&harness), expected);
+}
+
+#[test]
+fn d33_ui_prefs_json_is_carried_over_once_without_overwriting_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    block_on(async {
+        let pool = db::open(dir.path()).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('smooth_scrolling', 'true')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+    });
+    let prefs = dir.path().join("ui-prefs.json");
+    fs::write(
+        &prefs,
+        r#"{"theme":"ModernDark","accent":"Blue","glass_opacity_pct":70,"smooth_scrolling":false}"#,
+    )
+    .unwrap();
+    let harness = Harness::open(dir, Fakes::default());
+    let expected = Settings {
+        theme: AppTheme::ModernDark,
+        accent_color: AccentColor::Blue,
+        glass_opacity: 70,
+        ..Settings::default()
+    };
+    assert_eq!(settings_slice(&harness), expected);
+    assert!(!prefs.exists());
+
+    // Carried over once: a later change stays.
+    patch(
+        &harness,
+        SettingsPatch {
+            accent_color: Some(AccentColor::Red),
+            ..SettingsPatch::default()
+        },
+    )
+    .unwrap();
+    let harness = harness.restart();
+    assert_eq!(settings_slice(&harness).accent_color, AccentColor::Red);
+}
+
+#[test]
+fn d33_an_invalid_ui_prefs_json_carries_nothing_over() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("ui-prefs.json"), b"{bad json").unwrap();
+    let harness = Harness::open(dir, Fakes::default());
+    assert_eq!(settings_slice(&harness), Settings::default());
+}
+
+#[test]
 fn f17_stored_out_of_range_settings_load_as_their_default() {
     let harness = Harness::new();
     block_on(
         sqlx::query(
             "INSERT INTO settings (key, value) VALUES \
-             ('ui_scale', '30'), ('auto_snapshot_minutes', '2000'), ('price_threshold', '7.5')",
+             ('ui_scale', '30'), ('auto_snapshot_minutes', '2000'), ('price_threshold', '7.5'), \
+             ('glass_opacity', '101'), ('theme', '\"light\"')",
         )
         .execute(&harness.pool()),
     )

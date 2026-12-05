@@ -1,25 +1,17 @@
-//! Color palettes and PoE rarity colors for Exilence Dark and Modern Dark themes.
+//! Color palettes and PoE rarity colors for the Exilence Dark and Modern Dark
+//! themes, and the UI scale (F17).
 
-use std::fs;
-use std::io;
-use std::path::Path;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{LazyLock, PoisonError, RwLock};
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{
-    App, Background, Hsla, Pixels, Window, WindowBackgroundAppearance, linear_color_stop,
-    linear_gradient, px, rgb, rgba,
+    App, Background, Hsla, Pixels, WindowBackgroundAppearance, linear_color_stop, linear_gradient,
+    px, rgb, rgba,
 };
-use ipc::MessageKey;
-use serde::{Deserialize, Serialize};
+use ipc::slices::{AccentColor, AppTheme, DEFAULT_GLASS_OPACITY, Settings};
 
-/// Selectable dark theme preset.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum AppTheme {
-    #[default]
-    ExilenceDark,
-    ModernDark,
-}
+use crate::smooth_scroll;
 
 /// Platforms whose compositor blurs behind translucent windows (Windows Acrylic / macOS Vibrancy / Wayland blur).
 pub const GLASS_PLATFORM: bool = cfg!(any(
@@ -27,12 +19,7 @@ pub const GLASS_PLATFORM: bool = cfg!(any(
     target_os = "windows",
     target_os = "linux"
 ));
-/// Default Modern Dark glass opacity percentage (`10..=100`).
-pub const DEFAULT_GLASS_OPACITY_PCT: u8 = 40;
 
-static ACTIVE_THEME: AtomicU8 = AtomicU8::new(0);
-static MODERN_DARK_OPACITY: AtomicU8 = AtomicU8::new(DEFAULT_GLASS_OPACITY_PCT);
-static MODERN_DARK_ACCENT: AtomicU8 = AtomicU8::new(0);
 /// The UI scale percentage (F17); the `settings` slice sets it.
 static UI_SCALE_PCT: AtomicU32 = AtomicU32::new(100);
 /// The rem size at 100 % UI scale, gpui-component's default font size.
@@ -47,138 +34,107 @@ pub fn ui_scale_pct() -> u32 {
 /// follow the UI scale use it in place of `px`; rem sizes (`h_8`, `text_sm`,
 /// …) follow it through the rem size.
 pub fn ui_px(n: f32) -> Pixels {
-    px(n * ui_scale_pct() as f32 / 100.0)
+    scaled(n, ui_scale_pct())
 }
 
 /// `p` in the units [`ui_px`] takes: pixels at 100 % UI scale.
 pub fn unscaled(p: Pixels) -> f32 {
-    f32::from(p) * 100.0 / ui_scale_pct() as f32
+    unscale(p, ui_scale_pct())
 }
 
-/// Sets the UI scale percentage; `true` when it changed.
-fn set_ui_scale(pct: u32) -> bool {
-    UI_SCALE_PCT.swap(pct, Ordering::Relaxed) != pct
+fn scaled(n: f32, pct: u32) -> Pixels {
+    px(n * pct as f32 / 100.0)
+}
+
+fn unscale(p: Pixels, pct: u32) -> f32 {
+    f32::from(p) * 100.0 / pct as f32
 }
 
 /// Applies the UI scale `pct` (F17) to every window: the rem size changes
 /// and every window redraws, so [`ui_px`] sizes follow.
 pub fn apply_ui_scale(pct: u32, cx: &mut App) {
-    if set_ui_scale(pct) {
+    if UI_SCALE_PCT.swap(pct, Ordering::Relaxed) != pct {
         Theme::global_mut(cx).font_size = ui_px(BASE_REM_PX);
         cx.refresh_windows();
     }
 }
 
-/// Selectable accent colors for `ModernDark`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum AccentColor {
-    #[default]
-    Pink,
-    Blue,
-    Purple,
-    Red,
-    Amber,
-    Emerald,
-    Neutral,
+/// The appearance settings (F17, D33).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Appearance {
+    pub theme: AppTheme,
+    pub accent: AccentColor,
+    /// Percent, 10..=100.
+    pub glass_opacity: u32,
+    pub smooth_scrolling: bool,
 }
 
-impl AccentColor {
-    pub const ALL: [Self; 7] = [
-        Self::Pink,
-        Self::Blue,
-        Self::Purple,
-        Self::Red,
-        Self::Amber,
-        Self::Emerald,
-        Self::Neutral,
-    ];
-
-    /// The color's name in the locale resources.
-    pub fn message_key(self) -> MessageKey {
-        match self {
-            Self::Pink => MessageKey::SettingsAccentPink,
-            Self::Blue => MessageKey::SettingsAccentBlue,
-            Self::Purple => MessageKey::SettingsAccentPurple,
-            Self::Red => MessageKey::SettingsAccentRed,
-            Self::Amber => MessageKey::SettingsAccentAmber,
-            Self::Emerald => MessageKey::SettingsAccentEmerald,
-            Self::Neutral => MessageKey::SettingsAccentNeutral,
-        }
-    }
-
-    pub fn swatch(self) -> Hsla {
-        rgb(self.palette().2).into()
-    }
-
-    fn palette(self) -> (u32, u32, u32, u32, u32) {
-        match self {
-            Self::Pink => (
-                PRIMARY_MAIN_HEX,
-                PRIMARY_DARK_HEX,
-                PRIMARY_LIGHT_HEX,
-                PRIMARY_LIGHTER_HEX,
-                0xe91e6338,
-            ),
-            Self::Blue => (
-                MC_PRIMARY_MAIN_HEX,
-                MC_PRIMARY_DARK_HEX,
-                MC_PRIMARY_LIGHT_HEX,
-                MC_PRIMARY_LIGHTER_HEX,
-                0x4da3f538,
-            ),
-            Self::Purple => (0x7c4dff, 0x5c35cc, 0x9b72ff, 0xb799ff, 0x9b72ff38),
-            Self::Red => (0xd32f2f, 0x9a1f1f, 0xef5350, 0xf67c79, 0xef535038),
-            Self::Amber => (0xd97706, 0x9c5304, 0xf59e0b, 0xfbbf24, 0xf59e0b38),
-            Self::Emerald => (0x059669, 0x046c4e, 0x10b981, 0x34d399, 0x10b98138),
-            Self::Neutral => (0x52525b, 0x3f3f46, 0xa1a1aa, 0xe4e4e7, 0xa1a1aa30),
+impl Appearance {
+    pub fn of(settings: &Settings) -> Self {
+        Self {
+            theme: settings.theme,
+            accent: settings.accent_color,
+            glass_opacity: settings.glass_opacity,
+            smooth_scrolling: settings.smooth_scrolling,
         }
     }
 }
 
-/// Returns the active `ModernDark` accent color (default `Pink`).
-pub fn accent() -> AccentColor {
-    match MODERN_DARK_ACCENT.load(Ordering::Relaxed) {
-        1 => AccentColor::Blue,
-        2 => AccentColor::Purple,
-        3 => AccentColor::Red,
-        4 => AccentColor::Amber,
-        5 => AccentColor::Emerald,
-        6 => AccentColor::Neutral,
-        _ => AccentColor::Pink,
-    }
+/// The swatch of `accent` in the accent colour picker.
+pub fn accent_swatch(accent: AccentColor) -> Hsla {
+    rgb(accent_palette(accent).light).into()
 }
 
-/// Sets the active `ModernDark` accent color.
-pub fn set_accent(color: AccentColor) {
-    let code = match color {
-        AccentColor::Pink => 0,
-        AccentColor::Blue => 1,
-        AccentColor::Purple => 2,
-        AccentColor::Red => 3,
-        AccentColor::Amber => 4,
-        AccentColor::Emerald => 5,
-        AccentColor::Neutral => 6,
+/// An accent colour's shades.
+struct AccentPalette {
+    main: u32,
+    dark: u32,
+    light: u32,
+    lighter: u32,
+    /// With alpha: the active navigation item.
+    nav: u32,
+}
+
+fn accent_palette(accent: AccentColor) -> AccentPalette {
+    let (main, dark, light, lighter, nav) = match accent {
+        AccentColor::Pink => (
+            PRIMARY_MAIN_HEX,
+            PRIMARY_DARK_HEX,
+            PRIMARY_LIGHT_HEX,
+            PRIMARY_LIGHTER_HEX,
+            0xe91e6338,
+        ),
+        AccentColor::Blue => (
+            MC_PRIMARY_MAIN_HEX,
+            MC_PRIMARY_DARK_HEX,
+            MC_PRIMARY_LIGHT_HEX,
+            MC_PRIMARY_LIGHTER_HEX,
+            0x4da3f538,
+        ),
+        AccentColor::Purple => (0x7c4dff, 0x5c35cc, 0x9b72ff, 0xb799ff, 0x9b72ff38),
+        AccentColor::Red => (0xd32f2f, 0x9a1f1f, 0xef5350, 0xf67c79, 0xef535038),
+        AccentColor::Amber => (0xd97706, 0x9c5304, 0xf59e0b, 0xfbbf24, 0xf59e0b38),
+        AccentColor::Emerald => (0x059669, 0x046c4e, 0x10b981, 0x34d399, 0x10b98138),
+        AccentColor::Neutral => (0x52525b, 0x3f3f46, 0xa1a1aa, 0xe4e4e7, 0xa1a1aa30),
     };
-    MODERN_DARK_ACCENT.store(code, Ordering::Relaxed);
+    AccentPalette {
+        main,
+        dark,
+        light,
+        lighter,
+        nav,
+    }
 }
 
-/// Returns the Modern Dark glass opacity percentage (`10..=100`, default `40`).
-pub fn glass_opacity_pct() -> u8 {
-    MODERN_DARK_OPACITY.load(Ordering::Relaxed)
-}
-
-/// Sets the Modern Dark glass opacity percentage, clamped to `10..=100`.
-pub fn set_glass_opacity_pct(pct: u8) {
-    MODERN_DARK_OPACITY.store(pct.clamp(10, 100), Ordering::Relaxed);
-}
-
-fn glass_alpha(base_alpha: f32) -> f32 {
-    let pct = glass_opacity_pct();
-    if pct == DEFAULT_GLASS_OPACITY_PCT {
+/// The alpha of a glass surface whose alpha is `base_alpha` at the default
+/// glass opacity, at the glass opacity `pct`: lower below it, rising to
+/// opaque at 100 %.
+fn glass_alpha(base_alpha: f32, pct: u32) -> f32 {
+    if pct == DEFAULT_GLASS_OPACITY {
         return base_alpha;
     }
-    let p = f32::from(pct);
-    let def = f32::from(DEFAULT_GLASS_OPACITY_PCT);
+    let p = pct as f32;
+    let def = DEFAULT_GLASS_OPACITY as f32;
     if p < def {
         base_alpha * (p / def)
     } else {
@@ -186,36 +142,210 @@ fn glass_alpha(base_alpha: f32) -> f32 {
     }
 }
 
-fn glass(hex: u32, base_alpha: f32) -> Hsla {
+/// `hex` with the alpha `base_alpha` (of 255) has at the default glass
+/// opacity, at the glass opacity `pct`.
+fn glass(hex: u32, base_alpha: u8, pct: u32) -> Hsla {
     let mut c: Hsla = rgb(hex).into();
-    c.a = glass_alpha(base_alpha);
+    c.a = glass_alpha(f32::from(base_alpha) / 255.0, pct);
     c
 }
 
-/// Returns the active UI theme preset.
-pub fn current() -> AppTheme {
-    match ACTIVE_THEME.load(Ordering::Relaxed) {
-        1 => AppTheme::ModernDark,
-        _ => AppTheme::ExilenceDark,
+/// Every colour of one appearance.
+#[derive(Clone, Copy, PartialEq)]
+struct Palette {
+    theme: AppTheme,
+    foreground: Hsla,
+    title_bar: Hsla,
+    shell_bg: Hsla,
+    background: Hsla,
+    pane_bg: Hsla,
+    paper: Hsla,
+    popover_bg: Hsla,
+    modal_bg: Hsla,
+    modal_field_bg: Hsla,
+    input: Hsla,
+    input_bg: Option<Hsla>,
+    widget_bg: Hsla,
+    primary_main: Hsla,
+    primary_dark: Hsla,
+    primary_light: Hsla,
+    primary_lighter: Hsla,
+    toolbar_divider: Hsla,
+    toolbar_gradient: Background,
+    text_secondary: Hsla,
+    border_subtle: Hsla,
+    widget_divider: Hsla,
+    nav_active_bg: Hsla,
+}
+
+impl Palette {
+    fn new(appearance: Appearance) -> Self {
+        match appearance.theme {
+            AppTheme::ExilenceDark => {
+                let background = rgb(BACKGROUND_HEX).into();
+                Self {
+                    theme: AppTheme::ExilenceDark,
+                    foreground: rgb(0xdedede).into(),
+                    title_bar: rgb(TITLE_BAR_HEX).into(),
+                    shell_bg: background,
+                    background,
+                    pane_bg: background,
+                    paper: rgb(PAPER_HEX).into(),
+                    popover_bg: rgb(POPOVER_BG_HEX).into(),
+                    modal_bg: rgb(PAPER_HEX).into(),
+                    modal_field_bg: background,
+                    input: rgba(0xffffff38).into(),
+                    input_bg: Some(background),
+                    widget_bg: rgb(WIDGET_BG_HEX).into(),
+                    primary_main: rgb(PRIMARY_MAIN_HEX).into(),
+                    primary_dark: rgb(PRIMARY_DARK_HEX).into(),
+                    primary_light: rgb(PRIMARY_LIGHT_HEX).into(),
+                    primary_lighter: rgb(PRIMARY_LIGHTER_HEX).into(),
+                    toolbar_divider: rgb(TOOLBAR_DIVIDER_HEX).into(),
+                    toolbar_gradient: linear_gradient(
+                        90.0,
+                        linear_color_stop(rgb(PRIMARY_DARK_HEX), 0.0),
+                        linear_color_stop(rgb(TOOLBAR_END_HEX), 1.0),
+                    ),
+                    text_secondary: rgb(TEXT_SECONDARY_HEX).into(),
+                    border_subtle: rgba(0xffffff1f).into(),
+                    widget_divider: rgba(0xffffff33).into(),
+                    nav_active_bg: rgba(0xe91e634d).into(),
+                }
+            }
+            AppTheme::ModernDark => {
+                let pct = appearance.glass_opacity;
+                // On a glass platform, the glass colour; else the opaque one.
+                let glassy = |hex, alpha, opaque: u32| -> Hsla {
+                    if GLASS_PLATFORM {
+                        glass(hex, alpha, pct)
+                    } else {
+                        rgb(opaque).into()
+                    }
+                };
+                let accent = accent_palette(appearance.accent);
+                let background = glassy(0x0b0b0e, 0x47, MC_BACKGROUND_HEX);
+                Self {
+                    theme: AppTheme::ModernDark,
+                    foreground: rgb(MC_FOREGROUND_HEX).into(),
+                    title_bar: glassy(0x09090c, 0x5c, MC_TITLE_BAR_HEX),
+                    shell_bg: glassy(0x101014, 0x66, 0x181818),
+                    background,
+                    pane_bg: if GLASS_PLATFORM {
+                        rgba(0x00000000).into()
+                    } else {
+                        background
+                    },
+                    paper: glassy(0x18181e, 0x66, MC_PAPER_HEX),
+                    popover_bg: rgb(MC_POPOVER_BG_HEX).into(),
+                    modal_bg: rgb(0x1c1c21).into(),
+                    modal_field_bg: rgb(0x131317).into(),
+                    input: rgba(0xebebeb38).into(),
+                    input_bg: None,
+                    widget_bg: glassy(0x121216, 0x52, MC_WIDGET_BG_HEX),
+                    primary_main: rgb(accent.main).into(),
+                    primary_dark: rgb(accent.dark).into(),
+                    primary_light: rgb(accent.light).into(),
+                    primary_lighter: rgb(accent.lighter).into(),
+                    toolbar_divider: rgb(MC_TOOLBAR_DIVIDER_HEX).into(),
+                    toolbar_gradient: linear_gradient(
+                        90.0,
+                        linear_color_stop(glassy(0x181c24, 0x6e, MC_TOOLBAR_START_HEX), 0.0),
+                        linear_color_stop(glassy(0x101218, 0x52, MC_TOOLBAR_END_HEX), 1.0),
+                    ),
+                    text_secondary: rgb(MC_TEXT_SECONDARY_HEX).into(),
+                    border_subtle: rgba(0xebebeb1a).into(),
+                    widget_divider: rgba(0xebebeb2b).into(),
+                    nav_active_bg: rgba(accent.nav).into(),
+                }
+            }
+        }
+    }
+
+    /// The window backdrop: blurred behind Modern Dark on a glass platform.
+    fn backdrop(&self) -> WindowBackgroundAppearance {
+        if self.theme == AppTheme::ModernDark && GLASS_PLATFORM {
+            WindowBackgroundAppearance::Blurred
+        } else {
+            WindowBackgroundAppearance::Opaque
+        }
     }
 }
 
-/// Sets the active UI theme preset.
-pub fn set_current(preset: AppTheme) {
-    let code = match preset {
-        AppTheme::ExilenceDark => 0,
-        AppTheme::ModernDark => 1,
-    };
-    ACTIVE_THEME.store(code, Ordering::Relaxed);
+/// The palette [`apply`] set last; the default appearance's until then.
+static PALETTE: LazyLock<RwLock<Palette>> =
+    LazyLock::new(|| RwLock::new(Palette::new(Appearance::of(&Settings::default()))));
+
+fn active<T>(color: impl FnOnce(&Palette) -> T) -> T {
+    color(&PALETTE.read().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// Window backdrop matching the active theme preset.
+/// Applies `appearance` (F17, D33) to every window: the palette, the
+/// component theme, each window's backdrop and smooth scrolling.
+pub fn apply(appearance: Appearance, cx: &mut App) {
+    smooth_scroll::set_enabled(appearance.smooth_scrolling);
+    let p = Palette::new(appearance);
+    *PALETTE.write().unwrap_or_else(PoisonError::into_inner) = p;
+    Theme::change(ThemeMode::Dark, None, cx);
+    Theme::update(cx, |theme| {
+        theme.radius = px(4.0);
+        theme.window_radius = px(8.0);
+        theme.font_size = ui_px(BASE_REM_PX);
+        let c = &mut theme.colors;
+        c.window_border = p.border_subtle;
+        c.background = p.pane_bg;
+        c.group_box = p.paper;
+        c.group_box_foreground = p.foreground;
+        c.sidebar = p.shell_bg;
+        c.sidebar_foreground = p.foreground;
+        c.sidebar_border = p.border_subtle;
+        c.sidebar_accent = p.nav_active_bg;
+        c.sidebar_accent_foreground = p.foreground;
+        c.popover = p.popover_bg;
+        c.border = rgba(0xffffff21).into();
+        c.input = p.input;
+        c.foreground = p.foreground;
+        c.muted_foreground = p.text_secondary;
+        c.primary = p.primary_main;
+        c.primary_hover = p.primary_light;
+        c.primary_active = p.primary_dark;
+        c.primary_foreground = p.foreground;
+        c.button_primary = p.primary_main;
+        c.button_primary_hover = p.primary_light;
+        c.button_primary_active = p.primary_dark;
+        c.button_primary_foreground = p.foreground;
+        c.secondary = rgba(0xffffff14).into();
+        c.secondary_hover = rgba(0xffffff1f).into();
+        c.accent = p.nav_active_bg;
+        c.success = positive();
+        c.danger = negative();
+        c.danger_foreground = p.foreground;
+        c.button_danger_foreground = p.foreground;
+        c.switch = rgba(0xffffff1a).into();
+        c.switch_thumb = p.primary_lighter;
+        c.chart_1 = p.primary_light;
+        c.chart_2 = currency_gold();
+        c.table = p.widget_bg;
+        c.table_head = p.paper;
+        c.table_head_foreground = p.foreground;
+        c.table_even = rgba(0xffffff05).into();
+        c.table_hover = rgba(0xffffff0d).into();
+        c.table_active = p.nav_active_bg;
+        c.ring = p.primary_light;
+    });
+    let backdrop = p.backdrop();
+    for window in cx.windows() {
+        // A window that closed meanwhile has no backdrop to set.
+        let _ = window.update(cx, |_, window, _| {
+            window.set_background_appearance(backdrop)
+        });
+    }
+    cx.refresh_windows();
+}
+
+/// Window backdrop matching the active theme.
 pub fn window_backdrop() -> WindowBackgroundAppearance {
-    if current() == AppTheme::ModernDark && GLASS_PLATFORM {
-        WindowBackgroundAppearance::Blurred
-    } else {
-        WindowBackgroundAppearance::Opaque
-    }
+    active(Palette::backdrop)
 }
 
 pub const TITLE_BAR_HEX: u32 = 0x000000;
@@ -251,73 +381,42 @@ pub const MC_FOREGROUND_HEX: u32 = 0xdadada;
 pub const MC_TEXT_SECONDARY_HEX: u32 = 0x858585;
 
 pub fn title_bar() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => rgb(TITLE_BAR_HEX).into(),
-        AppTheme::ModernDark if GLASS_PLATFORM => glass(0x09090c, 0x5c as f32 / 255.0),
-        AppTheme::ModernDark => rgb(MC_TITLE_BAR_HEX).into(),
-    }
+    active(|p| p.title_bar)
 }
 
 pub fn shell_bg() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => background(),
-        AppTheme::ModernDark if GLASS_PLATFORM => glass(0x101014, 0x66 as f32 / 255.0),
-        AppTheme::ModernDark => rgb(0x181818).into(),
-    }
+    active(|p| p.shell_bg)
 }
 
 pub fn background() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => rgb(BACKGROUND_HEX).into(),
-        AppTheme::ModernDark if GLASS_PLATFORM => glass(0x0b0b0e, 0x47 as f32 / 255.0),
-        AppTheme::ModernDark => rgb(MC_BACKGROUND_HEX).into(),
-    }
+    active(|p| p.background)
 }
 
 pub fn pane_bg() -> Hsla {
-    match current() {
-        AppTheme::ModernDark if GLASS_PLATFORM => rgba(0x00000000).into(),
-        _ => background(),
-    }
+    active(|p| p.pane_bg)
 }
 
 pub fn paper() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => rgb(PAPER_HEX).into(),
-        AppTheme::ModernDark if GLASS_PLATFORM => glass(0x18181e, 0x66 as f32 / 255.0),
-        AppTheme::ModernDark => rgb(MC_PAPER_HEX).into(),
-    }
+    active(|p| p.paper)
 }
 
 pub fn popover_bg() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => rgb(POPOVER_BG_HEX).into(),
-        AppTheme::ModernDark => rgb(MC_POPOVER_BG_HEX).into(),
-    }
+    active(|p| p.popover_bg)
 }
 
 /// Opaque surface for floating modals, drawers, and toasts.
 pub fn modal_bg() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => rgb(PAPER_HEX).into(),
-        AppTheme::ModernDark => rgb(0x1c1c21).into(),
-    }
+    active(|p| p.modal_bg)
 }
 
 /// Opaque field-box surface inside modals so inputs and selects contrast clearly.
 pub fn modal_field_bg() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => rgb(BACKGROUND_HEX).into(),
-        AppTheme::ModernDark => rgb(0x131317).into(),
-    }
+    active(|p| p.modal_field_bg)
 }
 
 /// Darker recessed fill for text inputs in Exilence Dark; `None` keeps Modern Dark's default.
 pub fn input_bg() -> Option<Hsla> {
-    match current() {
-        AppTheme::ExilenceDark => Some(rgb(BACKGROUND_HEX).into()),
-        AppTheme::ModernDark => None,
-    }
+    active(|p| p.input_bg)
 }
 
 /// Dark scrim behind open modals.
@@ -326,39 +425,19 @@ pub fn modal_backdrop() -> Hsla {
 }
 
 pub fn widget_bg() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => rgb(WIDGET_BG_HEX).into(),
-        AppTheme::ModernDark if GLASS_PLATFORM => glass(0x121216, 0x52 as f32 / 255.0),
-        AppTheme::ModernDark => rgb(MC_WIDGET_BG_HEX).into(),
-    }
-}
-
-pub fn primary_main() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => rgb(PRIMARY_MAIN_HEX).into(),
-        AppTheme::ModernDark => rgb(accent().palette().0).into(),
-    }
+    active(|p| p.widget_bg)
 }
 
 pub fn primary_light() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => rgb(PRIMARY_LIGHT_HEX).into(),
-        AppTheme::ModernDark => rgb(accent().palette().2).into(),
-    }
+    active(|p| p.primary_light)
 }
 
 pub fn primary_lighter() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => rgb(PRIMARY_LIGHTER_HEX).into(),
-        AppTheme::ModernDark => rgb(accent().palette().3).into(),
-    }
+    active(|p| p.primary_lighter)
 }
 
 pub fn toolbar_divider() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => rgb(TOOLBAR_DIVIDER_HEX).into(),
-        AppTheme::ModernDark => rgb(MC_TOOLBAR_DIVIDER_HEX).into(),
-    }
+    active(|p| p.toolbar_divider)
 }
 
 pub fn currency_gold() -> Hsla {
@@ -374,52 +453,24 @@ pub fn negative() -> Hsla {
 }
 
 pub fn text_secondary() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => rgb(TEXT_SECONDARY_HEX).into(),
-        AppTheme::ModernDark => rgb(MC_TEXT_SECONDARY_HEX).into(),
-    }
+    active(|p| p.text_secondary)
 }
 
 pub fn border_subtle() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => rgba(0xffffff1f).into(),
-        AppTheme::ModernDark => rgba(0xebebeb1a).into(),
-    }
+    active(|p| p.border_subtle)
 }
 
 pub fn widget_divider() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => rgba(0xffffff33).into(),
-        AppTheme::ModernDark => rgba(0xebebeb2b).into(),
-    }
+    active(|p| p.widget_divider)
 }
 
 pub fn nav_active_bg() -> Hsla {
-    match current() {
-        AppTheme::ExilenceDark => rgba(0xe91e634d).into(),
-        AppTheme::ModernDark => rgba(accent().palette().4).into(),
-    }
+    active(|p| p.nav_active_bg)
 }
 
-/// Toolbar gradient matching the active theme preset.
+/// Toolbar gradient matching the active theme.
 pub fn toolbar_gradient() -> Background {
-    match current() {
-        AppTheme::ExilenceDark => linear_gradient(
-            90.0,
-            linear_color_stop(rgb(PRIMARY_DARK_HEX), 0.0),
-            linear_color_stop(rgb(TOOLBAR_END_HEX), 1.0),
-        ),
-        AppTheme::ModernDark if GLASS_PLATFORM => linear_gradient(
-            90.0,
-            linear_color_stop(glass(0x181c24, 0x6e as f32 / 255.0), 0.0),
-            linear_color_stop(glass(0x101218, 0x52 as f32 / 255.0), 1.0),
-        ),
-        AppTheme::ModernDark => linear_gradient(
-            90.0,
-            linear_color_stop(rgb(MC_TOOLBAR_START_HEX), 0.0),
-            linear_color_stop(rgb(MC_TOOLBAR_END_HEX), 1.0),
-        ),
-    }
+    active(|p| p.toolbar_gradient)
 }
 
 /// PoE item rarity color from `frame_type`.
@@ -440,135 +491,18 @@ pub fn rarity_color(frame_type: u32) -> Hsla {
     rgb(hex).into()
 }
 
-/// Applies the selected dark theme preset globally.
-pub fn apply(preset: AppTheme, window: Option<&mut Window>, cx: &mut App) {
-    set_current(preset);
-    if let Some(win) = window {
-        win.set_background_appearance(window_backdrop());
-    }
-    let (primary_dark, fg_hex) = match preset {
-        AppTheme::ExilenceDark => (PRIMARY_DARK_HEX, 0xdedede),
-        AppTheme::ModernDark => (accent().palette().1, MC_FOREGROUND_HEX),
-    };
-    Theme::change(ThemeMode::Dark, None, cx);
-    Theme::update(cx, |theme| {
-        theme.radius = px(4.0);
-        theme.window_radius = px(8.0);
-        theme.font_size = ui_px(BASE_REM_PX);
-        let c = &mut theme.colors;
-        c.window_border = border_subtle();
-        c.background = pane_bg();
-        c.group_box = paper();
-        c.group_box_foreground = rgb(fg_hex).into();
-        c.sidebar = shell_bg();
-        c.sidebar_foreground = rgb(fg_hex).into();
-        c.sidebar_border = border_subtle();
-        c.sidebar_accent = nav_active_bg();
-        c.sidebar_accent_foreground = rgb(fg_hex).into();
-        c.popover = popover_bg();
-        c.border = rgba(0xffffff21).into();
-        c.input = match preset {
-            AppTheme::ExilenceDark => rgba(0xffffff38).into(),
-            AppTheme::ModernDark => rgba(0xebebeb38).into(),
-        };
-        c.foreground = rgb(fg_hex).into();
-        c.muted_foreground = text_secondary();
-        c.primary = primary_main();
-        c.primary_hover = primary_light();
-        c.primary_active = rgb(primary_dark).into();
-        c.primary_foreground = rgb(fg_hex).into();
-        c.button_primary = primary_main();
-        c.button_primary_hover = primary_light();
-        c.button_primary_active = rgb(primary_dark).into();
-        c.button_primary_foreground = rgb(fg_hex).into();
-        c.secondary = rgba(0xffffff14).into();
-        c.secondary_hover = rgba(0xffffff1f).into();
-        c.accent = nav_active_bg();
-        c.success = positive();
-        c.danger = negative();
-        c.danger_foreground = rgb(fg_hex).into();
-        c.button_danger_foreground = rgb(fg_hex).into();
-        c.switch = rgba(0xffffff1a).into();
-        c.switch_thumb = primary_lighter();
-        c.chart_1 = primary_light();
-        c.chart_2 = currency_gold();
-        c.table = widget_bg();
-        c.table_head = paper();
-        c.table_head_foreground = rgb(fg_hex).into();
-        c.table_even = rgba(0xffffff05).into();
-        c.table_hover = rgba(0xffffff0d).into();
-        c.table_active = nav_active_bg();
-        c.ring = primary_light();
-    });
-}
-
-const PREFS_FILE: &str = "ui-prefs.json";
-
-/// Persisted GPUI appearance preferences stored alongside `window-state.json`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct UiPrefs {
-    pub theme: AppTheme,
-    pub accent: AccentColor,
-    pub glass_opacity_pct: u8,
-    pub smooth_scrolling: bool,
-}
-
-impl Default for UiPrefs {
-    fn default() -> Self {
-        Self {
-            theme: AppTheme::ExilenceDark,
-            accent: AccentColor::Pink,
-            glass_opacity_pct: DEFAULT_GLASS_OPACITY_PCT,
-            smooth_scrolling: true,
-        }
-    }
-}
-
-/// Loads `ui-prefs.json` from `data_dir`, falling back to defaults if missing or invalid.
-pub fn load_prefs(data_dir: &Path) -> UiPrefs {
-    let Ok(bytes) = fs::read(data_dir.join(PREFS_FILE)) else {
-        return UiPrefs::default();
-    };
-    let mut prefs = serde_json::from_slice::<UiPrefs>(&bytes).unwrap_or_default();
-    prefs.glass_opacity_pct = prefs.glass_opacity_pct.clamp(10, 100);
-    prefs
-}
-
-/// Saves `prefs` to `data_dir/ui-prefs.json`.
-pub fn save_prefs(data_dir: &Path, prefs: &UiPrefs) -> io::Result<()> {
-    fs::create_dir_all(data_dir)?;
-    let mut sanitized = prefs.clone();
-    sanitized.glass_opacity_pct = sanitized.glass_opacity_pct.clamp(10, 100);
-    let json = serde_json::to_vec_pretty(&sanitized).map_err(io::Error::other)?;
-    fs::write(data_dir.join(PREFS_FILE), json)
-}
-
-/// Saves the current in-memory appearance settings to `data_dir/ui-prefs.json`.
-pub fn save_current_prefs(data_dir: &Path) {
-    let prefs = UiPrefs {
-        theme: current(),
-        accent: accent(),
-        glass_opacity_pct: glass_opacity_pct(),
-        smooth_scrolling: crate::smooth_scroll::is_enabled(),
-    };
-    if let Err(err) = save_prefs(data_dir, &prefs) {
-        log::warn!("cannot save UI preferences: {err}");
-    }
-}
-
-/// Loads saved appearance preferences and applies them at startup.
-pub fn init_from_prefs(data_dir: &Path, cx: &mut App) {
-    let prefs = load_prefs(data_dir);
-    set_accent(prefs.accent);
-    set_glass_opacity_pct(prefs.glass_opacity_pct);
-    crate::smooth_scroll::set_enabled(prefs.smooth_scrolling);
-    apply(prefs.theme, None, cx);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn appearance(theme: AppTheme, accent: AccentColor, glass_opacity: u32) -> Appearance {
+        Appearance {
+            theme,
+            accent,
+            glass_opacity,
+            smooth_scrolling: true,
+        }
+    }
 
     #[test]
     fn rarity_color_maps_known_and_fallback_frame_types() {
@@ -578,80 +512,76 @@ mod tests {
     }
 
     #[test]
-    fn modern_dark_preset_switches_palette_and_backdrop() {
-        set_current(AppTheme::ModernDark);
+    fn d33_modern_dark_switches_palette_backdrop_and_accent() {
+        let modern = Palette::new(appearance(
+            AppTheme::ModernDark,
+            AccentColor::Pink,
+            DEFAULT_GLASS_OPACITY,
+        ));
         let expected_bg: Hsla = if GLASS_PLATFORM {
             rgba(0x0b0b0e47).into()
         } else {
             rgb(MC_BACKGROUND_HEX).into()
         };
-        let expected_pane: Hsla = if GLASS_PLATFORM {
-            rgba(0x00000000).into()
-        } else {
-            expected_bg
-        };
-        assert_eq!(background(), expected_bg);
-        assert_eq!(pane_bg(), expected_pane);
-        assert_eq!(modal_bg().a, 1.0);
-        assert_eq!(modal_field_bg().a, 1.0);
-        assert_eq!(input_bg(), None);
-        assert_eq!(accent(), AccentColor::Pink);
-        assert_eq!(primary_light(), rgb(PRIMARY_LIGHT_HEX).into());
-        set_accent(AccentColor::Blue);
-        assert_eq!(primary_light(), rgb(MC_PRIMARY_LIGHT_HEX).into());
-        set_accent(AccentColor::Pink);
+        assert_eq!(modern.background, expected_bg);
         assert_eq!(
-            window_backdrop(),
+            modern.pane_bg,
+            if GLASS_PLATFORM {
+                rgba(0x00000000).into()
+            } else {
+                expected_bg
+            }
+        );
+        assert_eq!(modern.modal_bg.a, 1.0);
+        assert_eq!(modern.modal_field_bg.a, 1.0);
+        assert_eq!(modern.input_bg, None);
+        assert_eq!(modern.primary_light, rgb(PRIMARY_LIGHT_HEX).into());
+        assert_eq!(
+            modern.backdrop(),
             if GLASS_PLATFORM {
                 WindowBackgroundAppearance::Blurred
             } else {
                 WindowBackgroundAppearance::Opaque
             }
         );
-        set_current(AppTheme::ExilenceDark);
-        assert_eq!(input_bg(), Some(rgb(BACKGROUND_HEX).into()));
+
+        let blue = Palette::new(appearance(
+            AppTheme::ModernDark,
+            AccentColor::Blue,
+            DEFAULT_GLASS_OPACITY,
+        ));
+        assert_eq!(blue.primary_light, rgb(MC_PRIMARY_LIGHT_HEX).into());
+
+        let dark = Palette::new(appearance(
+            AppTheme::ExilenceDark,
+            AccentColor::Blue,
+            DEFAULT_GLASS_OPACITY,
+        ));
+        assert_eq!(dark.input_bg, Some(rgb(BACKGROUND_HEX).into()));
+        assert_eq!(
+            dark.primary_light,
+            rgb(PRIMARY_LIGHT_HEX).into(),
+            "no accent"
+        );
+        assert_eq!(dark.backdrop(), WindowBackgroundAppearance::Opaque);
     }
 
     #[test]
-    fn glass_opacity_scales_default_low_and_opaque() {
-        assert_eq!(glass_opacity_pct(), DEFAULT_GLASS_OPACITY_PCT);
-        assert_eq!(glass_alpha(0.4), 0.4);
-        set_glass_opacity_pct(100);
-        assert_eq!(glass_alpha(0.4), 1.0);
-        set_glass_opacity_pct(20);
-        assert!((glass_alpha(0.4) - 0.2).abs() < 1e-6);
-        set_glass_opacity_pct(0);
-        assert_eq!(glass_opacity_pct(), 10);
-        set_glass_opacity_pct(DEFAULT_GLASS_OPACITY_PCT);
+    fn d33_glass_opacity_scales_default_low_and_opaque() {
+        assert_eq!(glass_alpha(0.4, DEFAULT_GLASS_OPACITY), 0.4);
+        assert_eq!(glass_alpha(0.4, 100), 1.0);
+        assert!((glass_alpha(0.4, 20) - 0.2).abs() < 1e-6);
+        if GLASS_PLATFORM {
+            let opaque = Palette::new(appearance(AppTheme::ModernDark, AccentColor::Pink, 100));
+            assert_eq!(opaque.background.a, 1.0);
+        }
     }
 
     #[test]
     fn f17_ui_scale_maps_to_rem_and_ui_px_sizes() {
-        assert!(!set_ui_scale(100));
-        assert!(set_ui_scale(120));
-        assert_eq!(ui_px(10.), px(12.));
-        assert_eq!(ui_px(BASE_REM_PX), px(19.2));
-        assert_eq!(unscaled(px(1200.)), 1000.);
-        assert!(set_ui_scale(50));
-        assert_eq!(ui_px(BASE_REM_PX), px(8.));
-        set_ui_scale(100);
-    }
-
-    #[test]
-    fn ui_prefs_round_trip_and_fallback_work() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(load_prefs(dir.path()), UiPrefs::default());
-
-        let prefs = UiPrefs {
-            theme: AppTheme::ModernDark,
-            accent: AccentColor::Purple,
-            glass_opacity_pct: 65,
-            smooth_scrolling: false,
-        };
-        save_prefs(dir.path(), &prefs).unwrap();
-        assert_eq!(load_prefs(dir.path()), prefs);
-
-        fs::write(dir.path().join(PREFS_FILE), b"{bad json").unwrap();
-        assert_eq!(load_prefs(dir.path()), UiPrefs::default());
+        assert_eq!(scaled(10., 120), px(12.));
+        assert_eq!(scaled(BASE_REM_PX, 120), px(19.2));
+        assert_eq!(unscale(px(1200.), 120), 1000.);
+        assert_eq!(scaled(BASE_REM_PX, 50), px(8.));
     }
 }

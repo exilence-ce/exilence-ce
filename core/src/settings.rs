@@ -1,7 +1,10 @@
 //! The `settings` table (`client-schema.sql`): one JSON value per key, read
 //! into the `settings` slice. A missing key means its default.
 
+use std::fs;
+use std::io;
 use std::ops::RangeInclusive;
+use std::path::Path;
 
 use domain::pricing::PricingOptions;
 use ipc::command::SettingsPatch;
@@ -55,6 +58,8 @@ pub const TOTAL_PRICE_THRESHOLD: RangeInclusive<f64> = 0.0..=5000.0;
 /// The UI scale in percent, in steps of [`UI_SCALE_STEP`] (F17).
 pub const UI_SCALE: RangeInclusive<u32> = 50..=150;
 pub const UI_SCALE_STEP: u32 = 10;
+/// Modern Dark's glass opacity in percent (F17).
+pub const GLASS_OPACITY: RangeInclusive<u32> = 10..=100;
 
 /// The pricing options (F5) the settings hold now.
 pub fn pricing_options(settings: &Settings) -> PricingOptions {
@@ -98,6 +103,12 @@ pub fn validate(patch: &SettingsPatch) -> Result<(), IpcError> {
         return Err(out_of_range(Field::UiScale));
     }
     if patch
+        .glass_opacity
+        .is_some_and(|o| !GLASS_OPACITY.contains(&o))
+    {
+        return Err(out_of_range(Field::GlassOpacity));
+    }
+    if patch
         .item_table_page_size
         .is_some_and(|s| !ITEM_TABLE_PAGE_SIZES.contains(&s))
     {
@@ -136,6 +147,93 @@ async fn store(pool: &SqlitePool, entries: &Map<String, Value>) -> sqlx::Result<
         sqlx::query(
             "INSERT INTO settings (key, value) VALUES (?1, ?2) \
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(key)
+        .bind(value.to_string())
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
+/// The file where earlier builds kept the appearance settings, in the app
+/// data directory, with each old key and the setting it becomes.
+const UI_PREFS_FILE: &str = "ui-prefs.json";
+const UI_PREFS_KEYS: [(&str, &str); 4] = [
+    ("theme", "theme"),
+    ("accent", "accent_color"),
+    ("glass_opacity_pct", "glass_opacity"),
+    ("smooth_scrolling", "smooth_scrolling"),
+];
+
+/// Carries the appearance settings an earlier build kept in `ui-prefs.json`
+/// in `data_dir` over into the settings, once: each value that fits its
+/// setting is stored unless the settings hold that key already, then the file
+/// is deleted. A file that is not a JSON object carries nothing over.
+/// Failures are logged: the start goes on with what the settings hold.
+pub async fn carry_over_ui_prefs(pool: &SqlitePool, data_dir: &Path) {
+    let path = data_dir.join(UI_PREFS_FILE);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+        Err(error) => {
+            log::warn!("cannot read {}: {error}", path.display());
+            return;
+        }
+    };
+    let mut entries = Map::new();
+    match serde_json::from_slice(&bytes) {
+        Ok(Value::Object(prefs)) => {
+            for (old, key) in UI_PREFS_KEYS {
+                let Some(value) = prefs.get(old) else {
+                    continue;
+                };
+                // Earlier builds wrote the variant names (`ModernDark`).
+                let value = match value {
+                    Value::String(name) => Value::String(snake_case(name)),
+                    value => value.clone(),
+                };
+                match check(key, &value) {
+                    Ok(()) => {
+                        entries.insert(key.to_owned(), value);
+                    }
+                    Err(error) => log::warn!("not carrying over {old} {value}: {error}"),
+                }
+            }
+        }
+        _ => log::warn!("{UI_PREFS_FILE} is not a JSON object; carrying nothing over"),
+    }
+    if let Err(error) = store_missing(pool, &entries).await {
+        log::warn!("cannot carry over {UI_PREFS_FILE}: {error}");
+        return;
+    }
+    if let Err(error) = fs::remove_file(&path) {
+        log::warn!("cannot delete {}: {error}", path.display());
+    }
+}
+
+/// `ModernDark` as `modern_dark`.
+fn snake_case(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 4);
+    for (i, c) in name.char_indices() {
+        if c.is_ascii_uppercase() {
+            if i > 0 {
+                out.push('_');
+            }
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Stores the settings in `entries` whose keys the settings do not hold yet.
+async fn store_missing(pool: &SqlitePool, entries: &Map<String, Value>) -> sqlx::Result<()> {
+    let mut tx = pool.begin().await?;
+    for (key, value) in entries {
+        sqlx::query(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO NOTHING",
         )
         .bind(key)
         .bind(value.to_string())
