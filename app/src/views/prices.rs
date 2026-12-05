@@ -18,13 +18,14 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, AsyncApp, Context, Entity, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Subscription, WeakEntity, Window, div, img,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ObjectFit,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Subscription, Window, div, img,
 };
 use ipc::command::{PriceKey, PriceTableRow};
 use ipc::{Locale, Message, MessageKey};
 
+use crate::core_call::CoreCall;
 use crate::smooth_scroll::{SmoothScroll, smooth_scroll_layer};
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
@@ -450,11 +451,11 @@ pub struct PricesView {
     custom_only: bool,
     selected_key: Option<PriceKey>,
     pending_custom_text: Option<String>,
-    loading: bool,
-    saving: bool,
+    loading: CoreCall,
+    /// Setting or clearing the selected item's custom price.
+    saving: CoreCall,
     last_table_width: f32,
     last_ui_scale: u32,
-    error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -501,7 +502,7 @@ impl PricesView {
                 let value = row.custom_price.unwrap_or(row.price);
                 this.selected_key = Some(row.key);
                 this.pending_custom_text = Some(format!("{value:.2}"));
-                this.error = None;
+                this.saving.clear_error();
                 cx.notify();
             }
         });
@@ -517,11 +518,10 @@ impl PricesView {
             custom_only: false,
             selected_key: None,
             pending_custom_text: None,
-            loading: false,
-            saving: false,
+            loading: CoreCall::default(),
+            saving: CoreCall::default(),
             last_table_width: 0.0,
             last_ui_scale: theme::ui_scale_pct(),
-            error: None,
             _subscriptions: vec![sub_state, sub_search, sub_table],
         };
         if !view.selected_league.is_empty() {
@@ -558,37 +558,18 @@ impl PricesView {
         if self.selected_league.is_empty() {
             return;
         }
-        self.loading = true;
-        self.error = None;
         let league = self.selected_league.clone();
         let core = Arc::clone(&self.app_state.read(cx).core);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        core.spawn({
-            let core = Arc::clone(&core);
-            async move {
-                let res = prices::price_table(&core, &league).await;
-                let _ = tx.send(res);
-            }
-        });
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let Ok(res) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |view, cx| {
-                view.loading = false;
-                match res {
-                    Ok(rows) => {
-                        view.all_rows = rows;
-                        view.sync_table(cx);
-                    }
-                    Err(err) => {
-                        view.error = Some(view.app_state.read(cx).locale.text(&err.message()));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.loading.start(
+            cx,
+            &core,
+            |view| &mut view.loading,
+            |core| async move { prices::price_table(&core, &league).await },
+            |view, rows, cx| {
+                view.all_rows = rows;
+                view.sync_table(cx);
+            },
+        );
     }
 
     fn set_custom(&mut self, cx: &mut Context<Self>) {
@@ -599,73 +580,35 @@ impl PricesView {
         let value = match parse_custom_price(&text) {
             Ok(v) => v,
             Err(key) => {
-                self.error = Some(self.app_state.read(cx).locale.key(key));
+                self.saving.fail(key);
                 cx.notify();
                 return;
             }
         };
-        self.saving = true;
-        self.error = None;
         let league = self.selected_league.clone();
         let core = Arc::clone(&self.app_state.read(cx).core);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        core.spawn({
-            let core = Arc::clone(&core);
-            async move {
-                let res = prices::set_custom_price(&core, &league, key, value).await;
-                let _ = tx.send(res);
-            }
-        });
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let Ok(res) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |view, cx| {
-                view.saving = false;
-                match res {
-                    Ok(()) => view.load(cx),
-                    Err(err) => {
-                        view.error = Some(view.app_state.read(cx).locale.text(&err.message()));
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
+        self.saving.start(
+            cx,
+            &core,
+            |view| &mut view.saving,
+            move |core| async move { prices::set_custom_price(&core, &league, key, value).await },
+            |view, (), cx| view.load(cx),
+        );
     }
 
     fn clear_custom(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.selected_key.clone() else {
             return;
         };
-        self.saving = true;
-        self.error = None;
         let league = self.selected_league.clone();
         let core = Arc::clone(&self.app_state.read(cx).core);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        core.spawn({
-            let core = Arc::clone(&core);
-            async move {
-                let res = prices::remove_custom_price(&core, &league, key).await;
-                let _ = tx.send(res);
-            }
-        });
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let Ok(res) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |view, cx| {
-                view.saving = false;
-                match res {
-                    Ok(()) => view.load(cx),
-                    Err(err) => {
-                        view.error = Some(view.app_state.read(cx).locale.text(&err.message()));
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
+        self.saving.start(
+            cx,
+            &core,
+            |view| &mut view.saving,
+            move |core| async move { prices::remove_custom_price(&core, &league, key).await },
+            |view, (), cx| view.load(cx),
+        );
     }
 }
 
@@ -738,6 +681,8 @@ impl Render for PricesView {
                 }));
             league_pills = league_pills.child(if active { btn.primary() } else { btn.outline() });
         }
+        let error = self.saving.error().or(self.loading.error());
+        let error = error.map(|error| self.app_state.read(cx).locale.text(error));
 
         v_flex()
             .size_full()
@@ -765,8 +710,10 @@ impl Render for PricesView {
                                     .small()
                                     .icon(IconName::RefreshCw)
                                     .label(refresh)
-                                    .disabled(self.loading || self.selected_league.is_empty())
-                                    .loading(self.loading)
+                                    .disabled(
+                                        self.loading.is_busy() || self.selected_league.is_empty(),
+                                    )
+                                    .loading(self.loading.is_busy())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.load(cx);
                                     })),
@@ -819,7 +766,7 @@ impl Render for PricesView {
                                 .primary()
                                 .small()
                                 .label(set_custom)
-                                .disabled(self.saving)
+                                .disabled(self.saving.is_busy())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.set_custom(cx);
                                 })),
@@ -829,14 +776,14 @@ impl Render for PricesView {
                                 .outline()
                                 .small()
                                 .label(clear_custom)
-                                .disabled(self.saving)
+                                .disabled(self.saving.is_busy())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.clear_custom(cx);
                                 })),
                         ),
                 )
             })
-            .when_some(self.error.clone(), |col, err| {
+            .when_some(error, |col, err| {
                 col.child(div().text_xs().text_color(cx.theme().danger).child(err))
             })
             .child(

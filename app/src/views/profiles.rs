@@ -15,14 +15,15 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AppContext as _, AsyncApp, Context, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription,
-    WeakEntity, Window, div, px, rgb, rgba,
+    Anchor, AppContext as _, Context, Entity, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, px, rgb, rgba,
 };
 use ipc::MessageKey;
 use ipc::command::{NewProfile, ProfileOptions};
 use ipc::slices::Profile;
 
+use crate::core_call::CoreCall;
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
 use crate::views::widgets::{Choice, dropdown, modal_card};
@@ -132,9 +133,8 @@ pub struct ProfilesView {
     selected_character: Option<String>,
     include_equipment: bool,
     include_inventory: bool,
-    loading_options: bool,
-    saving: bool,
-    error: Option<String>,
+    loading_options: CoreCall,
+    saving: CoreCall,
     _subscription: Subscription,
 }
 
@@ -159,9 +159,8 @@ impl ProfilesView {
             selected_character: None,
             include_equipment: false,
             include_inventory: false,
-            loading_options: false,
-            saving: false,
-            error: None,
+            loading_options: CoreCall::default(),
+            saving: CoreCall::default(),
             _subscription,
         }
     }
@@ -184,7 +183,7 @@ impl ProfilesView {
         self.selected_character = None;
         self.include_equipment = false;
         self.include_inventory = false;
-        self.error = None;
+        self.saving.clear_error();
         let initial_name = random_profile_name();
         self.name_input.update(cx, |input, cx| {
             input.set_value(initial_name, window, cx);
@@ -203,7 +202,7 @@ impl ProfilesView {
         self.selected_character = profile.character_name.clone();
         self.include_equipment = profile.include_equipment;
         self.include_inventory = profile.include_inventory;
-        self.error = None;
+        self.saving.clear_error();
         self.name_input.update(cx, |input, cx| {
             input.set_value(profile.name, window, cx);
         });
@@ -215,53 +214,31 @@ impl ProfilesView {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.creating = false;
         self.editing_id = None;
-        self.error = None;
+        self.loading_options.clear_error();
+        self.saving.clear_error();
         cx.notify();
     }
 
     fn load_options(&mut self, league: Option<String>, cx: &mut Context<Self>) {
-        self.loading_options = true;
-        self.error = None;
         let core = Arc::clone(&self.app_state.read(cx).core);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        core.spawn({
-            let core = Arc::clone(&core);
-            async move {
-                let res = profiles::options(&core, league).await;
-                let _ = tx.send(res);
-            }
-        });
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let Ok(res) = rx.await else {
-                let _ = this.update(cx, |view, cx| {
-                    view.loading_options = false;
-                    cx.notify();
-                });
-                return;
-            };
-            let _ = this.update(cx, |view, cx| {
-                view.loading_options = false;
-                match res {
-                    Ok(opts) => {
-                        if view.selected_league.is_empty()
-                            && let Some(league) = &opts.league
-                        {
-                            view.selected_league = league.clone();
-                        }
-                        view.selected_price_league = preselected_price_league(
-                            &view.selected_price_league,
-                            &view.app_state.read(cx).ui.slices.profiles.price_leagues,
-                        );
-                        view.options = Some(opts);
-                    }
-                    Err(err) => {
-                        view.error = Some(view.app_state.read(cx).locale.text(&err.message()));
-                    }
+        self.loading_options.start(
+            cx,
+            &core,
+            |view| &mut view.loading_options,
+            |core| async move { profiles::options(&core, league).await },
+            |view, opts, cx| {
+                if view.selected_league.is_empty()
+                    && let Some(league) = &opts.league
+                {
+                    view.selected_league = league.clone();
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                view.selected_price_league = preselected_price_league(
+                    &view.selected_price_league,
+                    &view.app_state.read(cx).ui.slices.profiles.price_leagues,
+                );
+                view.options = Some(opts);
+            },
+        );
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -277,46 +254,29 @@ impl ProfilesView {
         ) {
             Ok(p) => p,
             Err(key) => {
-                self.error = Some(self.app_state.read(cx).locale.key(key));
+                self.saving.fail(key);
                 cx.notify();
                 return;
             }
         };
 
-        self.saving = true;
-        self.error = None;
         let core = Arc::clone(&self.app_state.read(cx).core);
         let editing_id = self.editing_id.clone();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        core.spawn({
-            let core = Arc::clone(&core);
-            async move {
-                let res = match editing_id {
+        self.saving.start(
+            cx,
+            &core,
+            |view| &mut view.saving,
+            |core| async move {
+                match editing_id {
                     Some(id) => profiles::update(&core, new_profile.with_id(id)).await,
                     None => profiles::create(&core, new_profile).await,
-                };
-                let _ = tx.send(res);
-            }
-        });
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let Ok(res) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |view, cx| {
-                view.saving = false;
-                match res {
-                    Ok(()) => {
-                        view.creating = false;
-                        view.editing_id = None;
-                    }
-                    Err(err) => {
-                        view.error = Some(view.app_state.read(cx).locale.text(&err.message()));
-                    }
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+            |view, (), _| {
+                view.creating = false;
+                view.editing_id = None;
+            },
+        );
     }
 
     fn render_price_league_field(
@@ -625,6 +585,11 @@ impl Render for ProfilesView {
                     .to_uppercase(),
             )
         };
+        let error = self
+            .saving
+            .error()
+            .or(self.loading_options.error())
+            .map(|error| self.app_state.read(cx).locale.text(error));
         let leagues = self
             .options
             .as_ref()
@@ -654,7 +619,7 @@ impl Render for ProfilesView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .gap_4()
-                    .when(self.loading_options, |col| {
+                    .when(self.loading_options.is_busy(), |col| {
                         col.child(
                             h_flex()
                                 .gap_2()
@@ -723,7 +688,7 @@ impl Render for ProfilesView {
                                     })),
                             ),
                     )
-                    .when_some(self.error.clone(), |col, err| {
+                    .when_some(error, |col, err| {
                         col.child(div().text_xs().text_color(theme::negative()).child(err))
                     }),
             )
@@ -749,8 +714,8 @@ impl Render for ProfilesView {
                             .small()
                             .icon(IconName::Save)
                             .label(save)
-                            .disabled(self.saving || busy)
-                            .loading(self.saving)
+                            .disabled(self.saving.is_busy() || busy)
+                            .loading(self.saving.is_busy())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.save(cx);
                             })),

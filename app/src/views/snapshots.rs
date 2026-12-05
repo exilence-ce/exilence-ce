@@ -13,12 +13,13 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AsyncApp, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
+    Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
 };
 use ipc::command::SnapshotEntry;
 use ipc::{Message, MessageKey};
 
+use crate::core_call::CoreCall;
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
 
@@ -43,8 +44,8 @@ pub struct SnapshotsView {
     app_state: Entity<AppState>,
     entries: Vec<SnapshotEntry>,
     selected: HashSet<String>,
-    loading: bool,
-    removing: bool,
+    loading: CoreCall,
+    removing: CoreCall,
     last_key: (Option<String>, u32),
     _subscription: Subscription,
 }
@@ -66,8 +67,8 @@ impl SnapshotsView {
             app_state,
             entries: Vec::new(),
             selected: HashSet::new(),
-            loading: false,
-            removing: false,
+            loading: CoreCall::default(),
+            removing: CoreCall::default(),
             last_key,
             _subscription,
         };
@@ -76,31 +77,18 @@ impl SnapshotsView {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        self.loading = true;
         let core = Arc::clone(&self.app_state.read(cx).core);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        core.spawn({
-            let core = Arc::clone(&core);
-            async move {
-                let res = snapshot_removal::list(&core).await;
-                let _ = tx.send(res);
-            }
-        });
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let Ok(res) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |view, cx| {
-                view.loading = false;
-                if let Ok(entries) = res {
-                    let valid: HashSet<&str> = entries.iter().map(|e| e.id.as_str()).collect();
-                    view.selected.retain(|id| valid.contains(id.as_str()));
-                    view.entries = entries;
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.loading.start(
+            cx,
+            &core,
+            |view| &mut view.loading,
+            |core| async move { snapshot_removal::list(&core).await },
+            |view, entries, _| {
+                let valid: HashSet<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+                view.selected.retain(|id| valid.contains(id.as_str()));
+                view.entries = entries;
+            },
+        );
     }
 
     fn remove_selected(&mut self, cx: &mut Context<Self>) {
@@ -108,31 +96,17 @@ impl SnapshotsView {
         if ids.is_empty() {
             return;
         }
-        self.removing = true;
         let core = Arc::clone(&self.app_state.read(cx).core);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        core.spawn({
-            let core = Arc::clone(&core);
-            async move {
-                let res = snapshot_removal::remove(&core, ids).await;
-                let _ = tx.send(res);
-            }
-        });
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let Ok(res) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |view, cx| {
-                view.removing = false;
-                if res.is_ok() {
-                    view.selected.clear();
-                    view.reload(cx);
-                } else {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        self.removing.start(
+            cx,
+            &core,
+            |view| &mut view.removing,
+            |core| async move { snapshot_removal::remove(&core, ids).await },
+            |view, (), cx| {
+                view.selected.clear();
+                view.reload(cx);
+            },
+        );
     }
 }
 
@@ -219,7 +193,7 @@ impl Render for SnapshotsView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(if self.entries.is_empty() && !self.loading {
+                    .child(if self.entries.is_empty() && !self.loading.is_busy() {
                         div()
                             .py_8()
                             .text_sm()
@@ -256,8 +230,8 @@ impl Render for SnapshotsView {
                             .primary()
                             .small()
                             .label(remove_label)
-                            .disabled(selected_count == 0 || busy || self.removing)
-                            .loading(self.removing)
+                            .disabled(selected_count == 0 || busy || self.removing.is_busy())
+                            .loading(self.removing.is_busy())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.remove_selected(cx);
                             })),

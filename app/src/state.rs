@@ -14,6 +14,7 @@ use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 
+use crate::core_call;
 use crate::desktop::HostCommand;
 use crate::theme::{self, Appearance};
 use crate::updater::Updater;
@@ -124,11 +125,8 @@ impl AppState {
 
     /// Stores `patch` and applies it ([`settings::update`]).
     pub fn update_settings(&self, patch: SettingsPatch) {
-        let core = Arc::clone(&self.core);
-        self.core.spawn(async move {
-            if let Err(error) = settings::update(&core, patch).await {
-                log::warn!("updating settings failed: {error}");
-            }
+        core_call::fire(&self.core, "updating settings", |core| async move {
+            settings::update(&core, patch).await
         });
     }
 
@@ -139,10 +137,9 @@ impl AppState {
 
     /// Installs a downloaded update and restarts into it.
     pub fn install_update(&self) {
-        let core = Arc::clone(&self.core);
         let updater = Arc::clone(&self.updater);
         let host_tx = self.host_tx.clone();
-        self.core.spawn(async move {
+        core_call::fire(&self.core, "installing the update", |core| async move {
             if let Err(error) = updater.install(&core, &host_tx).await {
                 log::error!("installing update failed: {error}");
                 state::notify(

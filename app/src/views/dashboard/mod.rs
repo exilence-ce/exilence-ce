@@ -27,6 +27,7 @@ use ipc::links as allowed_links;
 use ipc::slices::{Currency, ITEM_TABLE_PAGE_SIZES, ItemColumn, Prices, TimeSpan};
 use ipc::{Locale, Message, MessageKey};
 
+use crate::core_call;
 use crate::smooth_scroll::{SmoothScroll, smooth_scroll_layer};
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
@@ -420,13 +421,14 @@ impl DashboardView {
                                                             let core = Arc::clone(
                                                                 &reset_state.read(cx).core,
                                                             );
-                                                            core.spawn({
-                                                                let core = Arc::clone(&core);
-                                                                async move {
+                                                            core_call::fire(
+                                                                &core,
+                                                                "resetting the income",
+                                                                |core| async move {
                                                                     net_worth::reset_income(&core)
                                                                         .await;
-                                                                }
-                                                            });
+                                                                },
+                                                            );
                                                         }),
                                                 ),
                                         )
@@ -1092,19 +1094,13 @@ impl DashboardView {
                                                     let core =
                                                         Arc::clone(&export_state.read(cx).core);
                                                     let keys = row_keys.clone();
-                                                    core.spawn({
-                                                        let core = Arc::clone(&core);
-                                                        async move {
-                                                            if let Err(error) =
-                                                                csv_export::export(&core, &keys)
-                                                                    .await
-                                                            {
-                                                                log::warn!(
-                                                                    "CSV export failed: {error}"
-                                                                );
-                                                            }
-                                                        }
-                                                    });
+                                                    core_call::fire(
+                                                        &core,
+                                                        "the CSV export",
+                                                        |core| async move {
+                                                            csv_export::export(&core, &keys).await
+                                                        },
+                                                    );
                                                 });
                                             if export_disabled {
                                                 btn.outline()

@@ -27,6 +27,7 @@ use ipc::links as allowed_links;
 use ipc::slices::{LoginState, NotificationKind, Toast, UpdateState};
 use ipc::{Locale, Message, MessageKey};
 
+use crate::core_call;
 use crate::state::{AppState, Route};
 use crate::theme::{self, ui_px};
 use crate::views::dashboard::DashboardView;
@@ -154,22 +155,16 @@ impl ShellView {
         self.info = Some((modal, InfoText::Loading));
         cx.notify();
         let core = Arc::clone(&self.app_state.read(cx).core);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        core.spawn({
-            let core = Arc::clone(&core);
-            async move {
-                let text = match modal {
+        core_call::run(
+            cx,
+            &core,
+            move |core| async move {
+                match modal {
                     InfoModal::WhatsNew => onboarding::changelog(&core).await,
                     InfoModal::Credits => onboarding::credits(&core).await,
-                };
-                let _ = tx.send(text);
-            }
-        });
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let Ok(text) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |view, cx| {
+                }
+            },
+            move |view, text, cx| {
                 if let Some((open, shown)) = &mut view.info
                     && *open == modal
                 {
@@ -182,9 +177,8 @@ impl ShellView {
                     };
                     cx.notify();
                 }
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     /// Starts the tour at its first step (F19).
@@ -207,23 +201,16 @@ impl ShellView {
         self.tour_ended = true;
         cx.notify();
         let core = Arc::clone(&self.app_state.read(cx).core);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        core.spawn({
-            let core = Arc::clone(&core);
-            async move {
-                let _ = tx.send(onboarding::complete_tour(&core).await);
-            }
-        });
-        cx.spawn(
-            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match rx.await {
-                Ok(Ok(true)) => {
-                    let _ = this.update(cx, |view, cx| view.open_info(InfoModal::WhatsNew, cx));
-                }
-                Ok(Ok(false)) | Err(_) => {}
-                Ok(Err(error)) => log::warn!("cannot complete the tour: {error:?}"),
+        core_call::run(
+            cx,
+            &core,
+            |core| async move { onboarding::complete_tour(&core).await },
+            |view, first, cx| match first {
+                Ok(true) => view.open_info(InfoModal::WhatsNew, cx),
+                Ok(false) => {}
+                Err(error) => log::warn!("cannot complete the tour: {error:?}"),
             },
-        )
-        .detach();
+        );
     }
 
     /// Shows every toast queued since the last render, each for six seconds.
@@ -500,12 +487,11 @@ impl ShellView {
                             .label(diag_label)
                             .on_click(move |_, window, cx| {
                                 let core = Arc::clone(&diag_state.read(cx).core);
-                                core.spawn({
-                                    let core = Arc::clone(&core);
-                                    async move {
-                                        let _ = diagnostics::export(&core).await;
-                                    }
-                                });
+                                core_call::fire(
+                                    &core,
+                                    "exporting diagnostics",
+                                    |core| async move { diagnostics::export(&core).await },
+                                );
                                 pop_diag.update(cx, |p, cx| p.dismiss(window, cx));
                             }),
                     )
@@ -811,13 +797,8 @@ impl ShellView {
                             .on_click(move |_, window, cx| {
                                 let core = Arc::clone(&state.read(cx).core);
                                 let id = id.clone();
-                                core.spawn({
-                                    let core = Arc::clone(&core);
-                                    async move {
-                                        if let Err(error) = profiles::set_active(&core, id).await {
-                                            log::warn!("set_active failed: {error}");
-                                        }
-                                    }
+                                core_call::fire(&core, "set_active", |core| async move {
+                                    profiles::set_active(&core, id).await
                                 });
                                 popover.update(cx, |p, cx| p.dismiss(window, cx));
                             }),
@@ -867,18 +848,13 @@ impl ShellView {
                                         .on_click(move |_, window, cx| {
                                             if let Some(id) = id.clone() {
                                                 let core = Arc::clone(&state.read(cx).core);
-                                                core.spawn({
-                                                    let core = Arc::clone(&core);
-                                                    async move {
-                                                        if let Err(error) =
-                                                            profiles::remove(&core, id).await
-                                                        {
-                                                            log::warn!(
-                                                                "remove profile failed: {error}"
-                                                            );
-                                                        }
-                                                    }
-                                                });
+                                                core_call::fire(
+                                                    &core,
+                                                    "removing the profile",
+                                                    |core| async move {
+                                                        profiles::remove(&core, id).await
+                                                    },
+                                                );
                                             }
                                             popover.update(cx, |p, cx| p.dismiss(window, cx));
                                         }),
@@ -977,13 +953,8 @@ impl ShellView {
                     .disabled(!can_snapshot)
                     .on_click(move |_, _, cx| {
                         let core = Arc::clone(&snap_state.read(cx).core);
-                        core.spawn({
-                            let core = Arc::clone(&core);
-                            async move {
-                                if let Err(error) = snapshot::start(&core).await {
-                                    log::warn!("snapshot start failed: {error}");
-                                }
-                            }
+                        core_call::fire(&core, "starting a snapshot", |core| async move {
+                            snapshot::start(&core).await
                         });
                     }),
             )
@@ -1166,13 +1137,8 @@ impl ShellView {
                                     })
                                     .on_click(move |_, window, cx| {
                                         let core = Arc::clone(&state.read(cx).core);
-                                        core.spawn({
-                                            let core = Arc::clone(&core);
-                                            async move {
-                                                if let Err(error) = auth::sign_out(&core).await {
-                                                    log::warn!("sign_out failed: {error}");
-                                                }
-                                            }
+                                        core_call::fire(&core, "sign_out", |core| async move {
+                                            auth::sign_out(&core).await
                                         });
                                         popover.update(cx, |p, cx| p.dismiss(window, cx));
                                     })
