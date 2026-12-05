@@ -143,50 +143,12 @@ impl<T, E: Display> Outcome for Result<T, E> {
 mod tests {
     use std::time::Duration;
 
-    use exilence_core::{Environment, clock, db, scheduler};
     use gpui::{AppContext as _, Entity, TestAppContext};
     use ipc::MessageKey;
-    use tokio::sync::{mpsc, oneshot};
+    use tokio::sync::oneshot;
 
     use super::*;
-    use crate::desktop::GpuiDesktop;
-
-    /// A core on a temporary directory that reaches no server, and the
-    /// runtime it runs on.
-    struct TestCore {
-        core: Arc<AppCore>,
-        _runtime: tokio::runtime::Runtime,
-        _dir: tempfile::TempDir,
-    }
-
-    fn test_core() -> TestCore {
-        let dir = tempfile::tempdir().unwrap();
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (host_tx, _) = mpsc::unbounded_channel();
-        let core = runtime.block_on(async {
-            let pool = db::open(dir.path()).await.unwrap();
-            let nowhere = "http://127.0.0.1:9".to_owned();
-            let environment = Environment {
-                backend_url: nowhere.clone(),
-                ggg_url: nowhere.clone(),
-                ninja_url: nowhere.clone(),
-                github_raw_url: nowhere,
-                clock: Arc::new(clock::SystemClock),
-                jitter: Arc::new(scheduler::OsJitter),
-                desktop: Arc::new(GpuiDesktop::new(host_tx)),
-                legacy_folders: Vec::new(),
-            };
-            let logs = dir.path().join("logs");
-            AppCore::open(pool, environment, dir.path().to_path_buf(), logs, true)
-                .await
-                .unwrap()
-        });
-        TestCore {
-            core,
-            _runtime: runtime,
-            _dir: dir,
-        }
-    }
+    use crate::test_support::test_core;
 
     #[derive(Default)]
     struct View {
@@ -295,7 +257,7 @@ mod tests {
 
         // The older call still runs to its end; its answer is ignored.
         older_tx.send(1).unwrap();
-        test._runtime.block_on(older_done_rx).unwrap();
+        test.runtime.block_on(older_done_rx).unwrap();
         for _ in 0..20 {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(2));

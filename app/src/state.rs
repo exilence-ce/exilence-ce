@@ -93,7 +93,7 @@ pub struct AppState {
 
 impl AppState {
     /// Creates `AppState` holding `ui`, the slices read by [`start`].
-    fn new(
+    pub(crate) fn new(
         core: Arc<AppCore>,
         updater: Arc<Updater>,
         host_tx: mpsc::UnboundedSender<HostCommand>,
