@@ -157,11 +157,12 @@ One row per item of the Manual column of the per-feature table.
 
 | # | Check | Win | mac | Linux |
 |---|---|---|---|---|
-| F15.1 | **Title bar**: title, version, update banner slot, ko-fi, support button, minimize, maximize/restore, close; main window size and position remembered (minimum 1150×800). | ☐ | ☐ | ☐ |
+| F15.1 | **Title bar**: title, version, update banner slot, ko-fi, support button, minimize, maximize/restore, close; main window size and position remembered (minimum 840×560, D32). | ☐ | ☐ | ☐ |
 | F15.2 | **Tray incl. sublabel (D13)**: tray menu Show, Check for Updates…, Donate, Discord / Help, Quit; left-click shows the window (where the OS supports it). The disabled item below Check for Updates… ("No updates available", "Update X available", "Downloading update…", "Update X ready to install") follows the real update state. The log shows `tray icon created`; on Windows also `dark tray menus: on`, and the menu is dark. | ☐ | ☐ | ☐ |
 | F15.3 | **Second instance**: starting the app again focuses the running window and opens no second one. The log shows `handed SHOW to the running instance on port …; exiting`, then `the running instance received SHOW`. | ☐ | ☐ | ☐ |
 | F15.4 | **Close action**: with "Minimize Exilence CE NG to the system tray" close hides to the tray; with "Exit Exilence CE NG completely" close quits. Closing to exit, or the tray's Quit, while a Snapshot runs cancels it: the log shows `Snapshot cancelled for another operation`, then `quitting: the operation slot is held until exit`. | ☐ | ☐ | ☐ |
 | F15.5 | **Linux matrix**: the window renders without user action in every required [Linux matrix](#linux-matrix) environment (when the matrix runs). | — | — | ☐ |
+| F15.6 | **Minimum size (D32)**: shrink the main window to 840×560; it shrinks no further. Net worth (navigation drawer open and closed), Settings (each page), Prices and every dialog (Profile, What's New, Credits, Remove snapshots, legacy import) are usable: nothing is cut off, and a dialog taller than the window keeps its title and buttons visible and scrolls its body. | ☐ | ☐ | ☐ |
 
 ### F16. Updates
 

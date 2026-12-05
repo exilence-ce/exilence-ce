@@ -726,7 +726,7 @@ impl ProfilesView {
 }
 
 impl Render for ProfilesView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.is_open() {
             return div().into_any_element();
         }
@@ -776,7 +776,7 @@ impl Render for ProfilesView {
 
         v_flex()
             .w(ui_px(460.))
-            .max_h(ui_px(680.))
+            .max_h(theme::dialog_height(680., window))
             .p_6()
             .gap_4()
             .rounded_sm()
@@ -789,78 +789,85 @@ impl Render for ProfilesView {
                 cx.stop_propagation();
             })
             .child(div().text_lg().font_semibold().child(title))
-            .when(self.loading_options, |col| {
-                col.child(
-                    h_flex()
-                        .gap_2()
-                        .px_3()
-                        .py_2()
-                        .rounded_sm()
-                        .items_center()
-                        .bg(theme::nav_active_bg())
-                        .border_1()
-                        .border_color(theme::primary_light())
-                        .child(Spinner::new().small().color(theme::primary_light()))
-                        .child(div().text_sm().font_medium().child(loading)),
-                )
-            })
-            .child(
-                field_box(&format!("{name_label} *")).child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            div().flex_1().child(
-                                Input::new(&self.name_input)
-                                    .border_color(theme::widget_divider())
-                                    .when_some(theme::input_bg(), |el, bg| el.bg(bg)),
-                            ),
-                        )
-                        .child(
-                            Button::new("prof-random-name")
-                                .ghost()
-                                .small()
-                                .icon(IconName::Dices)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    let name = random_profile_name();
-                                    this.name_input.update(cx, |input, cx| {
-                                        input.set_value(name, window, cx);
-                                    });
-                                })),
-                        ),
-                ),
-            )
-            .child(self.render_price_league_field(&price_leagues, cx))
-            .child(self.render_league_field(&leagues, cx))
-            .child(self.render_tabs_field(&tabs, cx))
-            .child(self.render_character_field(&characters, cx))
             .child(
                 v_flex()
-                    .gap_2()
+                    .id("prof-fields")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .gap_4()
+                    .when(self.loading_options, |col| {
+                        col.child(
+                            h_flex()
+                                .gap_2()
+                                .px_3()
+                                .py_2()
+                                .rounded_sm()
+                                .items_center()
+                                .bg(theme::nav_active_bg())
+                                .border_1()
+                                .border_color(theme::primary_light())
+                                .child(Spinner::new().small().color(theme::primary_light()))
+                                .child(div().text_sm().font_medium().child(loading)),
+                        )
+                    })
                     .child(
-                        Checkbox::new("prof-include-eq")
-                            .label(equipment)
-                            .checked(self.include_equipment)
-                            .disabled(!has_character)
-                            .on_change(cx.listener(|this, checked, _, cx| {
-                                this.include_equipment = *checked;
-                                cx.notify();
-                            })),
+                        field_box(&format!("{name_label} *")).child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div().flex_1().child(
+                                        Input::new(&self.name_input)
+                                            .border_color(theme::widget_divider())
+                                            .when_some(theme::input_bg(), |el, bg| el.bg(bg)),
+                                    ),
+                                )
+                                .child(
+                                    Button::new("prof-random-name")
+                                        .ghost()
+                                        .small()
+                                        .icon(IconName::Dices)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            let name = random_profile_name();
+                                            this.name_input.update(cx, |input, cx| {
+                                                input.set_value(name, window, cx);
+                                            });
+                                        })),
+                                ),
+                        ),
                     )
+                    .child(self.render_price_league_field(&price_leagues, cx))
+                    .child(self.render_league_field(&leagues, cx))
+                    .child(self.render_tabs_field(&tabs, cx))
+                    .child(self.render_character_field(&characters, cx))
                     .child(
-                        Checkbox::new("prof-include-inv")
-                            .label(inventory)
-                            .checked(self.include_inventory)
-                            .disabled(!has_character)
-                            .on_change(cx.listener(|this, checked, _, cx| {
-                                this.include_inventory = *checked;
-                                cx.notify();
-                            })),
-                    ),
+                        v_flex()
+                            .gap_2()
+                            .child(
+                                Checkbox::new("prof-include-eq")
+                                    .label(equipment)
+                                    .checked(self.include_equipment)
+                                    .disabled(!has_character)
+                                    .on_change(cx.listener(|this, checked, _, cx| {
+                                        this.include_equipment = *checked;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Checkbox::new("prof-include-inv")
+                                    .label(inventory)
+                                    .checked(self.include_inventory)
+                                    .disabled(!has_character)
+                                    .on_change(cx.listener(|this, checked, _, cx| {
+                                        this.include_inventory = *checked;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .when_some(self.error.clone(), |col, err| {
+                        col.child(div().text_xs().text_color(theme::negative()).child(err))
+                    }),
             )
-            .when_some(self.error.clone(), |col, err| {
-                col.child(div().text_xs().text_color(theme::negative()).child(err))
-            })
             .child(
                 h_flex()
                     .pt_2()

@@ -9,7 +9,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
     Context, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render,
-    Styled as _, Subscription, Window, div,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
 };
 use ipc::slices::LegacyImportOffer;
 use ipc::{Message, MessageKey};
@@ -67,7 +67,7 @@ impl LegacyImportView {
 }
 
 impl Render for LegacyImportView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (offer, running, title, intro, skip, import) = {
             let state = self.app_state.read(cx);
             (
@@ -125,7 +125,7 @@ impl Render for LegacyImportView {
 
         v_flex()
             .w(ui_px(500.))
-            .max_h(ui_px(620.))
+            .max_h(theme::dialog_height(620., window))
             .p_6()
             .gap_4()
             .rounded_sm()
@@ -139,12 +139,19 @@ impl Render for LegacyImportView {
             })
             .child(div().text_lg().font_semibold().child(title))
             .child(
-                div()
-                    .text_xs()
-                    .text_color(theme::text_secondary())
-                    .child(intro),
+                v_flex()
+                    .id("legacy-import-body")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .gap_4()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme::text_secondary())
+                            .child(intro),
+                    )
+                    .child(list),
             )
-            .child(list)
             .child(
                 h_flex()
                     .pt_2()

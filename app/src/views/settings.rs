@@ -16,9 +16,10 @@ use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue}
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, App, AppContext as _, AsyncApp, Context, Entity, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Subscription, WeakEntity, Window, div, img, rgb, rgba,
+    Anchor, App, AppContext as _, AsyncApp, Axis, Context, Entity, InteractiveElement as _,
+    IntoElement, ObjectFit, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, WeakEntity,
+    Window, div, img, rgb, rgba,
 };
 use ipc::MessageKey;
 use ipc::command::{IssueTemplate, SettingsPatch};
@@ -30,6 +31,10 @@ use crate::state::AppState;
 use crate::theme::{self, ui_px};
 use crate::views::dashboard::{CHAOS_ORB_ICON, DIVINE_ORB_ICON};
 use crate::views::prices::PricesView;
+
+/// The narrowest window, at 100 % UI scale, whose Settings rows fit the exit
+/// action and theme fields beside their titles.
+const WIDE_FIELDS_MIN_WINDOW_WIDTH: f32 = 1200.0;
 
 const EXALTED_ORB_ICON: &str =
     "https://web.poecdn.com/image/Art/2DItems/Currency/CurrencyAddModToRare.png";
@@ -188,7 +193,7 @@ impl SettingsView {
         .detach();
     }
 
-    fn general_page(&self, cx: &App) -> SettingPage {
+    fn general_page(&self, wide_fields: Axis, cx: &App) -> SettingPage {
         let s_auto = self.app_state.clone();
         let s_min = self.app_state.clone();
         let s_exit = self.app_state.clone();
@@ -301,7 +306,8 @@ impl SettingsView {
                             )
                             .default_value(SharedString::from("tray")),
                         )
-                        .description(t(MessageKey::SettingsExitActionHelp)),
+                        .description(t(MessageKey::SettingsExitActionHelp))
+                        .layout(wide_fields),
                     ),
             );
         if channel_choice {
@@ -460,7 +466,7 @@ impl SettingsView {
         )
     }
 
-    fn interface_page(&self, cx: &Context<Self>) -> SettingPage {
+    fn interface_page(&self, wide_fields: Axis, cx: &Context<Self>) -> SettingPage {
         let s_curr = self.app_state.clone();
         let s_scale = self.app_state.clone();
         let opacity_slider = self.opacity_slider.clone();
@@ -565,7 +571,8 @@ impl SettingsView {
                         },
                     ),
                 )
-                .description(t(MessageKey::SettingsThemeHelp)),
+                .description(t(MessageKey::SettingsThemeHelp))
+                .layout(wide_fields),
             );
 
         if theme_now == AppTheme::ModernDark {
@@ -1126,6 +1133,13 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A field wider than a row leaves it goes under its title in a narrow
+        // window, down to the minimum size (F15).
+        let wide_fields = if window.viewport_size().width < ui_px(WIDE_FIELDS_MIN_WINDOW_WIDTH) {
+            Axis::Vertical
+        } else {
+            Axis::Horizontal
+        };
         let locale = &self.app_state.read(cx).locale;
         let application = locale.key(MessageKey::SettingsSectionApplication);
         let system = locale.key(MessageKey::SettingsSectionSystem);
@@ -1135,8 +1149,8 @@ impl Render for SettingsView {
             .with_group_variant(GroupBoxVariant::Fill)
             .section(
                 SettingSection::new(application)
-                    .page(self.general_page(cx))
-                    .page(self.interface_page(cx))
+                    .page(self.general_page(wide_fields, cx))
+                    .page(self.interface_page(wide_fields, cx))
                     .page(self.prices_page(window, cx)),
             )
             .section(SettingSection::new(system).page(self.advanced_page(cx)));
