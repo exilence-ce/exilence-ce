@@ -17,6 +17,7 @@ pub mod legacy_import;
 pub mod links;
 pub mod logging;
 pub mod net_worth;
+pub mod onboarding;
 pub mod prices;
 pub mod process;
 pub mod profiles;

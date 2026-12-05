@@ -5,21 +5,22 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{Local, TimeZone as _};
-use exilence_core::{auth, diagnostics, github, links, profiles, snapshot};
+use exilence_core::{auth, diagnostics, github, links, onboarding, profiles, snapshot};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::text::TextView;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar, h_flex,
     v_flex, window_corner_radii,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyWindowHandle, AppContext as _, AsyncApp, Context, Entity, InteractiveElement as _,
-    IntoElement, MouseButton, ObjectFit, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, WeakEntity,
-    Window, div, img, px, rgb, rgba,
+    Anchor, AnyElement, AnyWindowHandle, AppContext as _, AsyncApp, Bounds, Context, Entity,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ObjectFit,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Subscription, WeakEntity, Window, anchored, div, img, px, rgb, rgba,
 };
 use ipc::command::{IssueTemplate, SettingsPatch};
 use ipc::links as allowed_links;
@@ -36,15 +37,20 @@ use crate::views::overlay;
 use crate::views::profiles::ProfilesView;
 use crate::views::settings::SettingsView;
 use crate::views::snapshots::SnapshotsView;
+use crate::views::tour::{self, TourStep};
 
-const CHANGELOG_MD: &str = include_str!("../../../CHANGELOG.md");
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What's New or Credits (F19).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InfoModal {
-    #[default]
-    None,
     WhatsNew,
     Credits,
+}
+
+/// The markdown an info dialog shows, read from the client repository.
+enum InfoText {
+    Loading,
+    Loaded(SharedString),
+    Unavailable,
 }
 
 /// Top-level window view coordinating auth routing, chrome, drawers, and toasts.
@@ -61,7 +67,12 @@ pub struct ShellView {
     group_progress: f32,
     group_anim_last: Option<Instant>,
     snapshots_open: bool,
-    info_modal: InfoModal,
+    info: Option<(InfoModal, InfoText)>,
+    /// The tour's step while it runs (F19).
+    tour: Option<usize>,
+    /// The tour ran this session, so it does not start again by itself.
+    tour_ended: bool,
+    tour_focus: FocusHandle,
     toasts: ToastStack,
     _subscription: Subscription,
 }
@@ -116,10 +127,91 @@ impl ShellView {
             group_progress: 0.0,
             group_anim_last: None,
             snapshots_open: false,
-            info_modal: InfoModal::None,
+            info: None,
+            tour: None,
+            tour_ended: false,
+            tour_focus: cx.focus_handle(),
             toasts: ToastStack::default(),
             _subscription,
         }
+    }
+
+    /// Opens What's New or Credits and reads its markdown from the client
+    /// repository (F19, D11).
+    fn open_info(&mut self, modal: InfoModal, cx: &mut Context<Self>) {
+        self.info = Some((modal, InfoText::Loading));
+        cx.notify();
+        let core = Arc::clone(&self.app_state.read(cx).core);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        core.spawn({
+            let core = Arc::clone(&core);
+            async move {
+                let text = match modal {
+                    InfoModal::WhatsNew => onboarding::changelog(&core).await,
+                    InfoModal::Credits => onboarding::credits(&core).await,
+                };
+                let _ = tx.send(text);
+            }
+        });
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let Ok(text) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                if let Some((open, shown)) = &mut view.info
+                    && *open == modal
+                {
+                    *shown = match text {
+                        Ok(text) => InfoText::Loaded(text.into()),
+                        Err(error) => {
+                            log::warn!("cannot read {modal:?}: {error:?}");
+                            InfoText::Unavailable
+                        }
+                    };
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Starts the tour at its first step (F19).
+    fn start_tour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tour = Some(0);
+        window.focus(&self.tour_focus, cx);
+    }
+
+    /// Shows step `ix` of the tour, if there is one.
+    fn show_tour_step(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix < TourStep::ALL.len() {
+            self.tour = Some(ix);
+            cx.notify();
+        }
+    }
+
+    /// Ends the tour; after the first one, What's New opens (F19).
+    fn end_tour(&mut self, cx: &mut Context<Self>) {
+        self.tour = None;
+        self.tour_ended = true;
+        cx.notify();
+        let core = Arc::clone(&self.app_state.read(cx).core);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        core.spawn({
+            let core = Arc::clone(&core);
+            async move {
+                let _ = tx.send(onboarding::complete_tour(&core).await);
+            }
+        });
+        cx.spawn(
+            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match rx.await {
+                Ok(Ok(true)) => {
+                    let _ = this.update(cx, |view, cx| view.open_info(InfoModal::WhatsNew, cx));
+                }
+                Ok(Ok(false)) | Err(_) => {}
+                Ok(Err(error)) => log::warn!("cannot complete the tour: {error:?}"),
+            },
+        )
+        .detach();
     }
 
     /// Shows every toast queued since the last render, each for six seconds.
@@ -291,16 +383,20 @@ impl ShellView {
                 let diag_state = diag_state.clone();
                 let pop_discord = popover.clone();
                 let pop_whats_new = popover.clone();
+                let pop_tour = popover.clone();
                 let pop_bug = popover.clone();
                 let pop_feat = popover.clone();
                 let pop_diag = popover.clone();
                 let pop_kofi = popover.clone();
                 let pop_credits = popover;
                 let view_wn = shell_view.clone();
+                let view_tour = shell_view.clone();
                 let view_cr = shell_view.clone();
+                let signed_in = diag_state.read(cx).ui.slices.session.login == LoginState::SignedIn;
                 let locale = &diag_state.read(cx).locale;
                 let discord_label = locale.key(MessageKey::SupportDiscord);
                 let whats_new_label = locale.key(MessageKey::SupportWhatsNew);
+                let tour_label = locale.key(MessageKey::SupportRetakeTour);
                 let bug_label = locale.key(MessageKey::SupportBugReport);
                 let feature_label = locale.key(MessageKey::SupportFeatureRequest);
                 let diag_label = locale.key(MessageKey::ExportDiagnostics);
@@ -329,12 +425,28 @@ impl ShellView {
                             .label(whats_new_label)
                             .on_click(move |_, window, cx| {
                                 view_wn.update(cx, |this, cx| {
-                                    this.info_modal = InfoModal::WhatsNew;
-                                    cx.notify();
+                                    this.open_info(InfoModal::WhatsNew, cx);
                                 });
                                 pop_whats_new.update(cx, |p, cx| p.dismiss(window, cx));
                             }),
                     )
+                    .when(signed_in, |menu| {
+                        menu.child(
+                            Button::new("sup-retake-tour")
+                                .ghost()
+                                .xsmall()
+                                .justify_start()
+                                .icon(IconName::Map)
+                                .label(tour_label)
+                                .on_click(move |_, window, cx| {
+                                    pop_tour.update(cx, |p, cx| p.dismiss(window, cx));
+                                    view_tour.update(cx, |this, cx| {
+                                        this.start_tour(window, cx);
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                    })
                     .child(
                         Button::new("sup-bug")
                             .ghost()
@@ -404,8 +516,7 @@ impl ShellView {
                             .label(credits_label)
                             .on_click(move |_, window, cx| {
                                 view_cr.update(cx, |this, cx| {
-                                    this.info_modal = InfoModal::Credits;
-                                    cx.notify();
+                                    this.open_info(InfoModal::Credits, cx);
                                 });
                                 pop_credits.update(cx, |p, cx| p.dismiss(window, cx));
                             }),
@@ -522,7 +633,12 @@ impl ShellView {
                                         let _ = links::open(allowed_links::KOFI);
                                     }),
                             )
-                            .child(support_popover),
+                            .child(
+                                div()
+                                    .relative()
+                                    .child(support_popover)
+                                    .child(tour::target(TourStep::SupportPanel)),
+                            ),
                     ),
             )
     }
@@ -593,8 +709,13 @@ impl ShellView {
                     });
                 });
             let row = div()
+                .relative()
                 .when(active, |el| el.bg(theme::nav_active_bg()))
-                .child(btn);
+                .child(btn)
+                .child(tour::target(match item {
+                    Route::NetWorth => TourStep::NetWorth,
+                    Route::Settings => TourStep::Settings,
+                }));
             sidebar = sidebar.child(row);
         }
         sidebar
@@ -1048,6 +1169,7 @@ impl ShellView {
                 div()
                     .relative()
                     .child(notifs_popover)
+                    .child(tour::target(TourStep::Notifications))
                     .when(unread > 0, |wrap| {
                         wrap.child(
                             div()
@@ -1186,57 +1308,276 @@ impl ShellView {
                     }),
             )
             .child(toolbar_divider())
-            .child(self.render_profile_controls(snap, cx))
-            .child(toolbar_divider())
-            .child(self.render_snapshot_controls(snap, cx))
-            .child(toolbar_divider())
             .child(
-                h_flex().px_2().items_center().child(
-                    Button::new("toggle-overlay")
-                        .ghost()
-                        .small()
-                        .icon(IconName::CopyPlus)
-                        .tooltip(overlay_label)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(handle) = this.overlay_window.take()
-                                && handle
-                                    .update(cx, |_, window, _| window.remove_window())
-                                    .is_ok()
-                            {
-                                return;
-                            }
-                            match overlay::open_overlay(this.app_state.clone(), cx) {
-                                Ok(handle) => this.overlay_window = Some(handle),
-                                Err(error) => log::warn!("cannot open overlay: {error}"),
-                            }
-                        })),
-                ),
+                self.render_profile_controls(snap, cx)
+                    .relative()
+                    .child(tour::target(TourStep::Profile)),
             )
             .child(toolbar_divider())
             .child(
-                h_flex().px_2().items_center().child(
-                    Button::new("drawer-group")
-                        .ghost()
-                        .small()
-                        .icon(IconName::Users)
-                        .tooltip(group_label)
-                        .when(in_group, |btn| btn.text_color(theme::primary_lighter()))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.group_open = !this.group_open;
-                            if this.group_open
-                                && this.app_state.read(cx).ui.slices.settings.nav_drawer_open
-                            {
-                                this.app_state.read(cx).update_settings(SettingsPatch {
-                                    nav_drawer_open: Some(false),
-                                    ..SettingsPatch::default()
-                                });
-                            }
-                            cx.notify();
-                        })),
-                ),
+                self.render_snapshot_controls(snap, cx)
+                    .relative()
+                    .child(tour::target(TourStep::Snapshot)),
+            )
+            .child(toolbar_divider())
+            .child(
+                h_flex()
+                    .relative()
+                    .px_2()
+                    .items_center()
+                    .child(tour::target(TourStep::Overlay))
+                    .child(
+                        Button::new("toggle-overlay")
+                            .ghost()
+                            .small()
+                            .icon(IconName::CopyPlus)
+                            .tooltip(overlay_label)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(handle) = this.overlay_window.take()
+                                    && handle
+                                        .update(cx, |_, window, _| window.remove_window())
+                                        .is_ok()
+                                {
+                                    return;
+                                }
+                                match overlay::open_overlay(this.app_state.clone(), cx) {
+                                    Ok(handle) => this.overlay_window = Some(handle),
+                                    Err(error) => log::warn!("cannot open overlay: {error}"),
+                                }
+                            })),
+                    ),
+            )
+            .child(toolbar_divider())
+            .child(
+                h_flex()
+                    .relative()
+                    .px_2()
+                    .items_center()
+                    .child(tour::target(TourStep::Group))
+                    .child(
+                        Button::new("drawer-group")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Users)
+                            .tooltip(group_label)
+                            .when(in_group, |btn| btn.text_color(theme::primary_lighter()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.group_open = !this.group_open;
+                                if this.group_open
+                                    && this.app_state.read(cx).ui.slices.settings.nav_drawer_open
+                                {
+                                    this.app_state.read(cx).update_settings(SettingsPatch {
+                                        nav_drawer_open: Some(false),
+                                        ..SettingsPatch::default()
+                                    });
+                                }
+                                cx.notify();
+                            })),
+                    ),
             )
             .child(toolbar_divider())
             .child(self.render_right_controls(snap, cx))
+    }
+
+    /// What's New or Credits over the window, while one is open: the client
+    /// repository's markdown, rendered (F19, D11).
+    fn render_info_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (modal, text) = self.info.as_ref()?;
+        let locale = &self.app_state.read(cx).locale;
+        let title = locale.key(match modal {
+            InfoModal::WhatsNew => MessageKey::WhatsNewTitle,
+            InfoModal::Credits => MessageKey::SupportCredits,
+        });
+        let body = match text {
+            InfoText::Loaded(markdown) => TextView::markdown("info-markdown", markdown.clone())
+                .text_sm()
+                .into_any_element(),
+            InfoText::Loading | InfoText::Unavailable => div()
+                .text_sm()
+                .text_color(theme::text_secondary())
+                .child(locale.key(if matches!(text, InfoText::Loading) {
+                    MessageKey::InfoDialogLoading
+                } else {
+                    MessageKey::InfoDialogUnavailable
+                }))
+                .into_any_element(),
+        };
+        let close_label = locale.key(MessageKey::InfoDialogClose);
+        Some(
+            div()
+                .id("info-modal-backdrop")
+                .occlude()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme::modal_backdrop())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.info = None;
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    v_flex()
+                        .w(ui_px(560.))
+                        .max_h(ui_px(600.))
+                        .p_5()
+                        .gap_3()
+                        .rounded_sm()
+                        .bg(theme::modal_bg())
+                        .border_1()
+                        .border_color(theme::widget_divider())
+                        .shadow_lg()
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .child(div().text_lg().font_semibold().child(title))
+                                .child(
+                                    Button::new("close-info-modal")
+                                        .ghost()
+                                        .small()
+                                        .icon(IconName::X)
+                                        .tooltip(close_label)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.info = None;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("info-modal-scroll")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .child(body),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The tour's step `ix` over the window: the window dimmed except
+    /// `target`, and the step's card beside it, or in the middle when the
+    /// step has no target in view (F19).
+    fn render_tour(
+        &self,
+        ix: usize,
+        target: Option<Bounds<Pixels>>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let step = TourStep::ALL[ix];
+        let last = ix + 1 == TourStep::ALL.len();
+        let locale = &self.app_state.read(cx).locale;
+        let (body, body2) = step.body();
+        let mut dots = h_flex().gap_1p5().items_center();
+        for dot in 0..TourStep::ALL.len() {
+            dots = dots.child(
+                div()
+                    .id(("tour-dot", dot))
+                    .size(ui_px(8.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(if dot == ix {
+                        theme::primary_light()
+                    } else {
+                        rgba(0xffffff40).into()
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_tour_step(dot, cx))),
+            );
+        }
+        let card = v_flex()
+            .w(ui_px(400.))
+            .p_4()
+            .gap_2()
+            .rounded_sm()
+            .bg(theme::modal_bg())
+            .border_1()
+            .border_color(theme::widget_divider())
+            .shadow_lg()
+            .child(
+                div()
+                    .text_lg()
+                    .font_semibold()
+                    .child(locale.key(step.title())),
+            )
+            .child(div().text_sm().child(locale.key(body)))
+            .when_some(body2, |card, body2| {
+                card.child(div().text_sm().child(locale.key(body2)))
+            })
+            .child(
+                h_flex()
+                    .pt_2()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        Button::new("tour-back")
+                            .ghost()
+                            .small()
+                            .label(locale.key(MessageKey::TourBack))
+                            .disabled(ix == 0)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.show_tour_step(ix.saturating_sub(1), cx);
+                            })),
+                    )
+                    .child(dots)
+                    .child(
+                        Button::new("tour-next")
+                            .primary()
+                            .small()
+                            .label(locale.key(if last {
+                                MessageKey::TourLetsBegin
+                            } else {
+                                MessageKey::TourNext
+                            }))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if last {
+                                    this.end_tour(cx);
+                                } else {
+                                    this.show_tour_step(ix + 1, cx);
+                                }
+                            })),
+                    ),
+            );
+        let layer = div()
+            .id("tour")
+            .track_focus(&self.tour_focus)
+            .occlude()
+            .absolute()
+            .inset_0()
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    "escape" => this.end_tour(cx),
+                    "right" => this.show_tour_step(ix + 1, cx),
+                    "left" => this.show_tour_step(ix.saturating_sub(1), cx),
+                    _ => {}
+                }
+            }))
+            .child(tour::mask(target));
+        match target {
+            Some(target) => {
+                let (position, anchor) =
+                    tour::card_position(target, window.viewport_size(), ui_px(12.));
+                layer.child(
+                    anchored()
+                        .position(position)
+                        .anchor(anchor)
+                        .snap_to_window_with_margin(ui_px(8.))
+                        .child(card),
+                )
+            }
+            None => layer.flex().items_center().justify_center().child(card),
+        }
+        .into_any_element()
     }
 }
 
@@ -1249,6 +1590,9 @@ impl Render for ShellView {
 
         let login_state = self.app_state.read(cx).ui.slices.session.login;
         if login_state != LoginState::SignedIn {
+            self.tour = None;
+            tour::begin_frame(None, cx);
+            let info_modal = self.render_info_modal(cx);
             return v_flex()
                 .relative()
                 .size_full()
@@ -1265,6 +1609,7 @@ impl Render for ShellView {
                         .min_h_0()
                         .child(login::render(&self.app_state, window, cx)),
                 )
+                .when_some(info_modal, |root, modal| root.child(modal))
                 .when(!self.toasts.shown.is_empty(), |root| {
                     root.child(self.render_toasts(cx))
                 })
@@ -1272,6 +1617,18 @@ impl Render for ShellView {
         }
 
         let snap = self.snapshot(cx);
+        if self.tour.is_none()
+            && !self.tour_ended
+            && !snap.has_legacy_offer
+            && !self.app_state.read(cx).ui.slices.settings.tour_completed
+        {
+            self.start_tour(window, cx);
+        }
+        let tour_target = tour::begin_frame(self.tour.map(|ix| TourStep::ALL[ix]), cx);
+        let tour_layer = self
+            .tour
+            .map(|ix| self.render_tour(ix, tour_target, window, cx));
+        let info_modal = self.render_info_modal(cx);
         let sidebar = self
             .render_sidebar(snap.route, snap.nav_open, cx)
             .rounded_bl(radii.bottom_left);
@@ -1323,7 +1680,6 @@ impl Render for ShellView {
         });
         let profile_modal_open = self.profiles.read(cx).is_open();
         let snapshots_modal_open = self.snapshots_open;
-        let info_modal = self.info_modal;
 
         v_flex()
             .relative()
@@ -1357,80 +1713,7 @@ impl Render for ShellView {
                         .child(self.legacy_import.clone()),
                 )
             })
-            .when(info_modal != InfoModal::None, |root| {
-                let locale = &self.app_state.read(cx).locale;
-                let (title, body) = match info_modal {
-                    InfoModal::WhatsNew => (
-                        locale.key(MessageKey::WhatsNewTitle),
-                        CHANGELOG_MD.to_owned(),
-                    ),
-                    InfoModal::Credits => (
-                        locale.key(MessageKey::SupportCredits),
-                        locale.key(MessageKey::ShellCreditsBody),
-                    ),
-                    InfoModal::None => (String::new(), String::new()),
-                };
-                root.child(
-                    div()
-                        .id("info-modal-backdrop")
-                        .occlude()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(theme::modal_backdrop())
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.info_modal = InfoModal::None;
-                                cx.notify();
-                            }),
-                        )
-                        .child(
-                            v_flex()
-                                .w(ui_px(560.))
-                                .max_h(ui_px(600.))
-                                .p_5()
-                                .gap_3()
-                                .rounded_sm()
-                                .bg(theme::modal_bg())
-                                .border_1()
-                                .border_color(theme::widget_divider())
-                                .shadow_lg()
-                                .occlude()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                    cx.stop_propagation();
-                                })
-                                .child(
-                                    h_flex()
-                                        .justify_between()
-                                        .items_center()
-                                        .child(div().text_lg().font_semibold().child(title))
-                                        .child(
-                                            Button::new("close-info-modal")
-                                                .ghost()
-                                                .small()
-                                                .icon(IconName::X)
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.info_modal = InfoModal::None;
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .id("info-modal-scroll")
-                                        .flex_1()
-                                        .min_h_0()
-                                        .overflow_y_scroll()
-                                        .text_xs()
-                                        .text_color(theme::text_secondary())
-                                        .child(body),
-                                ),
-                        ),
-                )
-            })
+            .when_some(info_modal, |root, modal| root.child(modal))
             .when(profile_modal_open, |root| {
                 root.child(
                     div()
@@ -1511,6 +1794,7 @@ impl Render for ShellView {
                         ),
                 )
             })
+            .when_some(tour_layer, |root, layer| root.child(layer))
             .when(!self.toasts.shown.is_empty(), |root| {
                 root.child(self.render_toasts(cx))
             })
