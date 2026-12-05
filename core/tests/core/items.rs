@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::block_on;
 use exilence_core::{csv_export, links, prices, profiles};
 use ipc::command::SettingsPatch;
-use ipc::slices::{ColumnPreset, ItemColumn, ItemTab, ItemTableSort, Items, PriceTrend, Settings};
+use ipc::slices::{ColumnPreset, ItemColumn, ItemTab, ItemTableSort, Items, Settings};
 use ipc::{Field, IpcError, MessageKey};
 use wiremock::Mock;
 use wiremock::matchers::{path, query_param};
@@ -79,13 +79,13 @@ fn f11_d3_items_hold_the_newest_snapshots_rows_with_tab_names_trends_and_pages()
         ("https://web.poecdn.com/Divine Orb.png", 5)
     );
     // D3: from the current price table of the Snapshot's price league.
-    assert_eq!(
-        divine.trend,
-        Some(PriceTrend {
-            points: vec![Some(0.0), None, Some(4.5)],
-            change: 4.5,
-        })
-    );
+    let trend = divine.trend.as_ref().expect("the Divine Orb has a trend");
+    let percents: Vec<_> = trend.points.iter().map(|p| p.map(|p| p.percent)).collect();
+    assert_eq!(percents, [Some(0.0), None, Some(4.5)]);
+    assert_eq!(trend.change, 4.5);
+    // F11: the newest day is priced at the row's price.
+    let newest = trend.points[2].map(|p| p.chaos).unwrap();
+    assert!((newest - 150.0).abs() < 1e-9, "{newest}");
     assert_eq!(divine.ninja_url.as_deref(), Some(DIVINE_PAGE));
     assert_eq!(
         (&items.rows[1].trend, &items.rows[1].ninja_url),

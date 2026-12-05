@@ -29,7 +29,8 @@ use ipc::{Locale, Message, MessageKey};
 
 use crate::state::{AppState, Route};
 use crate::theme::{self, ui_px};
-use crate::views::dashboard::{DashboardView, currency_tooltip};
+use crate::views::dashboard::DashboardView;
+use crate::views::dashboard::sparkline::currency_tooltip;
 use crate::views::group::GroupView;
 use crate::views::legacy_import::LegacyImportView;
 use crate::views::login;

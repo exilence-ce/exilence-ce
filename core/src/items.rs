@@ -388,7 +388,7 @@ impl<'a> Rows<'a> {
             price,
             total,
             tabs,
-            trend: entry.and_then(prices::trend),
+            trend: entry.and_then(|e| prices::trend(e, price)),
             ninja_url: entry
                 .and_then(|e| e.details_page.as_deref())
                 .map(|page| ninja::details_url(self.league, page)),

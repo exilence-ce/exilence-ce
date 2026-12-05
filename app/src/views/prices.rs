@@ -28,7 +28,9 @@ use ipc::{Locale, Message, MessageKey};
 use crate::smooth_scroll::{SmoothScroll, smooth_scroll_layer};
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
-use crate::views::dashboard::{currency_tooltip, sparkline_with_tooltip, trend_sparkline_data};
+use crate::views::dashboard::sparkline::{
+    currency_tooltip, sparkline_with_tooltip, trend_sparkline_data,
+};
 
 /// Filters `rows` by case-insensitive item name and optional custom-price presence.
 pub fn filter_price_rows(
@@ -354,11 +356,11 @@ impl TableDelegate for PriceTableDelegate {
             let (pts, color, data) = self
                 .rows
                 .get(row_ix)
-                .and_then(|r| r.trend.as_ref().map(|t| (r.price, t)))
+                .and_then(|r| r.trend.as_ref())
                 .map_or_else(
                     || (Vec::new(), theme::text_secondary(), None),
-                    |(price, t)| {
-                        let pts: Vec<f64> = t.points.iter().flatten().copied().collect();
+                    |t| {
+                        let pts: Vec<f64> = t.points.iter().flatten().map(|p| p.percent).collect();
                         let color = if t.change > 0.0 {
                             theme::positive()
                         } else if t.change < 0.0 {
@@ -367,9 +369,7 @@ impl TableDelegate for PriceTableDelegate {
                             theme::text_secondary()
                         };
                         let data = trend_sparkline_data(
-                            price,
-                            t.change,
-                            &pts,
+                            t,
                             self.divine_rate,
                             self.divine_icon.clone(),
                             &self.locale,
