@@ -10,6 +10,8 @@ mod auto_snapshot;
 mod charts;
 #[path = "core/custom_prices.rs"]
 mod custom_prices;
+#[path = "core/demo.rs"]
+mod demo;
 #[path = "core/diagnostics.rs"]
 mod diagnostics;
 #[path = "core/fake_backend.rs"]
@@ -432,7 +434,11 @@ impl WithLogin {
     }
 
     fn build(self) -> Harness {
-        let dir = tempfile::tempdir().unwrap();
+        self.build_in(tempfile::tempdir().unwrap())
+    }
+
+    /// As [`WithLogin::build`], on a new database in `dir`.
+    fn build_in(self, dir: TempDir) -> Harness {
         block_on(async {
             let pool = db::open(dir.path()).await?;
             sqlx::query("INSERT INTO accounts (id, name) VALUES (?1, ?2)")
