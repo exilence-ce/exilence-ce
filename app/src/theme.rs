@@ -385,7 +385,7 @@ pub fn toolbar_gradient() -> Background {
     }
 }
 
-/// PoE item rarity color from `frame_type` matching `ui/style.css`.
+/// PoE item rarity color from `frame_type`.
 pub fn rarity_color(frame_type: u32) -> Hsla {
     let hex = match frame_type {
         0 => 0xc0c0c0,

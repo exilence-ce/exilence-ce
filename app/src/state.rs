@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use crate::desktop::HostCommand;
 use crate::updater::Updater;
 
-/// Primary page route matching `ui/src/main.rs` (`Net worth` and `Settings`).
+/// The primary page: Net worth or Settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Route {
     #[default]

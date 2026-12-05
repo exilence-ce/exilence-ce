@@ -162,8 +162,8 @@ pub fn bundle_file_name(now: SystemTime) -> String {
 }
 
 /// The bundle's report: app version and channel, Debug mode, OS and
-/// architecture, runtime/webview version, the settings (which hold no secrets)
-/// and the rate-limit state, with every learnt policy.
+/// architecture, the settings (which hold no secrets) and the rate-limit
+/// state, with every learnt policy.
 pub fn report(core: &AppCore) -> Value {
     let channel = core.store.read(|u: &Update| u.channel);
     let settings = core.store.read(Settings::clone);
@@ -175,7 +175,7 @@ pub fn report(core: &AppCore) -> Value {
             "debug_mode": core.store.read(|s: &Status| s.debug_mode),
             "debug_from_launch": logging::debug_from_launch(),
         },
-        "system": system(&core.runtime_info),
+        "system": system(),
         "settings": settings,
         "rate_limit": {
             "cooldown_until": rate_limit.cooldown_until,
@@ -185,13 +185,12 @@ pub fn report(core: &AppCore) -> Value {
     })
 }
 
-fn system(runtime_info: &str) -> Value {
+fn system() -> Value {
     #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut system = json!({
         "os": std::env::consts::OS,
         "os_version": os_info::get().to_string(),
         "arch": std::env::consts::ARCH,
-        "webview": runtime_info,
     });
     #[cfg(target_os = "linux")]
     {
@@ -200,16 +199,12 @@ fn system(runtime_info: &str) -> Value {
     system
 }
 
-/// The session type, the GPUs with their drivers and the effective
-/// `GDK_BACKEND` and `WEBKIT_*` values.
+/// The session type, the Wayland and X11 displays, the kernel, the GPUs with
+/// their drivers and the effective `GDK_BACKEND`.
 #[cfg(target_os = "linux")]
 fn linux() -> Value {
-    use std::collections::BTreeMap;
     use std::env;
 
-    let webkit: BTreeMap<String, String> = env::vars()
-        .filter(|(name, _)| name.starts_with("WEBKIT_"))
-        .collect();
     json!({
         "session_type": env::var("XDG_SESSION_TYPE").ok(),
         "wayland_display": env::var("WAYLAND_DISPLAY").ok(),
@@ -217,7 +212,6 @@ fn linux() -> Value {
         "kernel": read_trimmed(Path::new("/proc/sys/kernel/osrelease")),
         "gpus": gpus(Path::new("/sys/class/drm")),
         "gdk_backend": env::var("GDK_BACKEND").ok(),
-        "webkit": webkit,
     })
 }
 

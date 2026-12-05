@@ -2,9 +2,9 @@ name: OS tests
 
 # The tests on Windows and macOS; Linux is tested on every PR (ci.yml). Run it
 # by hand (workflow_dispatch, any branch: `gh workflow run os-tests.yml --ref
-# <branch>`) before merging anything platform-specific; release.yml calls it
-# before building. With `rounds` set, it stress-runs the core tests instead
-# (tools/stress.sh) and names every test that failed.
+# <branch>`) before merging anything platform-specific; release.yml runs the
+# same tests before building. With `rounds` set, it stress-runs the core tests
+# instead (tools/stress.sh) and names every test that failed.
 
 on:
   workflow_dispatch:

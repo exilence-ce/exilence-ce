@@ -1,5 +1,4 @@
-//! Commands: name, arguments and output. The arguments serialize to the
-//! object Tauri maps onto the handler's parameters; every command fails with
+//! Commands: name, arguments and output. Every command fails with
 //! [`crate::IpcError`].
 
 use std::collections::BTreeMap;
@@ -117,9 +116,6 @@ pub struct SettingsPatch {
     /// Percent, 50..=150 in steps of 10; applies at once (F17).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ui_scale: Option<u32>,
-    /// Takes effect at the next start (D7).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hardware_acceleration: Option<bool>,
     /// Applies at once (F20).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub debug_mode: Option<bool>,

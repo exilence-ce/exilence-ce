@@ -353,7 +353,6 @@ pub struct Settings {
     pub release_channel: ReleaseChannel,
     /// Percent, 50..=150 in steps of 10.
     pub ui_scale: u32,
-    pub hardware_acceleration: bool,
     pub tour_completed: bool,
     pub whats_new_shown: bool,
     pub debug_mode: bool,
@@ -383,7 +382,6 @@ impl Default for Settings {
             nav_drawer_open: false,
             release_channel: ReleaseChannel::Latest,
             ui_scale: 100,
-            hardware_acceleration: true,
             tour_completed: false,
             whats_new_shown: false,
             debug_mode: false,

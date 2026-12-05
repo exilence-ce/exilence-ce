@@ -1,6 +1,5 @@
 //! Opening external links in the system browser (F15). Only the core opens
-//! links, and only to allowlisted hosts; the webview has no shell or opener
-//! plugin.
+//! links, and only to allowlisted hosts.
 
 use url::Url;
 
