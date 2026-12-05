@@ -17,10 +17,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, AnyWindowHandle, AppContext as _, AsyncApp, Bounds, Context, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ObjectFit,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Subscription, WeakEntity, Window, anchored, div, img, px, rgb, rgba,
+    Anchor, AnyElement, AnyWindowHandle, AppContext as _, AsyncApp, Context, Entity,
+    InteractiveElement as _, IntoElement, MouseButton, ObjectFit, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
+    WeakEntity, Window, div, img, px, rgb, rgba,
 };
 use ipc::command::{IssueTemplate, SettingsPatch};
 use ipc::links as allowed_links;
@@ -39,7 +39,7 @@ use crate::views::overlay;
 use crate::views::profiles::ProfilesView;
 use crate::views::settings::SettingsView;
 use crate::views::snapshots::SnapshotsView;
-use crate::views::tour::{self, TourStep};
+use crate::views::tour::{self, TourEvent, TourStep, TourView};
 use crate::views::widgets::{modal_backdrop, modal_card};
 
 /// The navigation drawer's width, open and closed, and the Group drawer's,
@@ -81,13 +81,11 @@ pub struct ShellView {
     group_anim_last: Option<Instant>,
     snapshots_open: bool,
     info: Option<(InfoModal, InfoText)>,
-    /// The tour's step while it runs (F19).
-    tour: Option<usize>,
-    /// The tour ran this session, so it does not start again by itself.
-    tour_ended: bool,
-    tour_focus: FocusHandle,
+    tour: Entity<TourView>,
     toasts: ToastStack,
     _subscription: Subscription,
+    /// What's New after the first tour.
+    _tour_events: Subscription,
 }
 
 struct ShellSnapshot {
@@ -126,6 +124,10 @@ impl ShellView {
         let snapshots = cx.new(|cx| SnapshotsView::new(app_state.clone(), cx));
         let settings = cx.new(|cx| SettingsView::new(app_state.clone(), window, cx));
         let legacy_import = cx.new(|cx| LegacyImportView::new(app_state.clone(), cx));
+        let tour = cx.new(|cx| TourView::new(app_state.clone(), window, cx));
+        let _tour_events = cx.subscribe(&tour, |this, _, event: &TourEvent, cx| match event {
+            TourEvent::FirstEnded => this.open_info(InfoModal::WhatsNew, cx),
+        });
         let _subscription = cx.observe(&app_state, |_, _, cx| cx.notify());
         Self {
             app_state,
@@ -141,11 +143,10 @@ impl ShellView {
             group_anim_last: None,
             snapshots_open: false,
             info: None,
-            tour: None,
-            tour_ended: false,
-            tour_focus: cx.focus_handle(),
+            tour,
             toasts: ToastStack::default(),
             _subscription,
+            _tour_events,
         }
     }
 
@@ -177,38 +178,6 @@ impl ShellView {
                     };
                     cx.notify();
                 }
-            },
-        );
-    }
-
-    /// Starts the tour at its first step (F19).
-    fn start_tour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.tour = Some(0);
-        window.focus(&self.tour_focus, cx);
-    }
-
-    /// Shows step `ix` of the tour, if there is one.
-    fn show_tour_step(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix < TourStep::ALL.len() {
-            self.tour = Some(ix);
-            cx.notify();
-        }
-    }
-
-    /// Ends the tour; after the first one, What's New opens (F19).
-    fn end_tour(&mut self, cx: &mut Context<Self>) {
-        self.tour = None;
-        self.tour_ended = true;
-        cx.notify();
-        let core = Arc::clone(&self.app_state.read(cx).core);
-        core_call::run(
-            cx,
-            &core,
-            |core| async move { onboarding::complete_tour(&core).await },
-            |view, first, cx| match first {
-                Ok(true) => view.open_info(InfoModal::WhatsNew, cx),
-                Ok(false) => {}
-                Err(error) => log::warn!("cannot complete the tour: {error:?}"),
             },
         );
     }
@@ -369,6 +338,7 @@ impl ShellView {
     fn render_top_bar(&self, cx: &mut Context<Self>) -> TitleBar {
         let diag_state = self.app_state.clone();
         let shell_view = cx.entity();
+        let tour = self.tour.clone();
         let support_popover = Popover::new("support-popover")
             .anchor(Anchor::TopRight)
             .trigger(
@@ -391,7 +361,7 @@ impl ShellView {
                 let core_bug = Arc::clone(&diag_state.read(cx).core);
                 let core_feat = Arc::clone(&core_bug);
                 let view_wn = shell_view.clone();
-                let view_tour = shell_view.clone();
+                let tour = tour.clone();
                 let view_cr = shell_view.clone();
                 let signed_in = diag_state.read(cx).ui.slices.session.login == LoginState::SignedIn;
                 let locale = &diag_state.read(cx).locale;
@@ -441,10 +411,7 @@ impl ShellView {
                                 .label(tour_label)
                                 .on_click(move |_, window, cx| {
                                     pop_tour.update(cx, |p, cx| p.dismiss(window, cx));
-                                    view_tour.update(cx, |this, cx| {
-                                        this.start_tour(window, cx);
-                                        cx.notify();
-                                    });
+                                    tour.update(cx, |tour, cx| tour.start(window, cx));
                                 }),
                         )
                     })
@@ -1435,121 +1402,6 @@ impl ShellView {
                 .into_any_element(),
         )
     }
-
-    /// The tour's step `ix` over the window: the window dimmed except
-    /// `target`, and the step's card beside it, or in the middle when the
-    /// step has no target in view (F19).
-    fn render_tour(
-        &self,
-        ix: usize,
-        target: Option<Bounds<Pixels>>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let step = TourStep::ALL[ix];
-        let last = ix + 1 == TourStep::ALL.len();
-        let locale = &self.app_state.read(cx).locale;
-        let (body, body2) = step.body();
-        let mut dots = h_flex().gap_1p5().items_center();
-        for dot in 0..TourStep::ALL.len() {
-            dots = dots.child(
-                div()
-                    .id(("tour-dot", dot))
-                    .size(ui_px(8.))
-                    .rounded_full()
-                    .cursor_pointer()
-                    .bg(if dot == ix {
-                        theme::primary_light()
-                    } else {
-                        rgba(0xffffff40).into()
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.show_tour_step(dot, cx))),
-            );
-        }
-        let card = v_flex()
-            .w(ui_px(400.))
-            .p_4()
-            .gap_2()
-            .rounded_sm()
-            .bg(theme::modal_bg())
-            .border_1()
-            .border_color(theme::widget_divider())
-            .shadow_lg()
-            .child(
-                div()
-                    .text_lg()
-                    .font_semibold()
-                    .child(locale.key(step.title())),
-            )
-            .child(div().text_sm().child(locale.key(body)))
-            .when_some(body2, |card, body2| {
-                card.child(div().text_sm().child(locale.key(body2)))
-            })
-            .child(
-                h_flex()
-                    .pt_2()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        Button::new("tour-back")
-                            .ghost()
-                            .small()
-                            .label(locale.key(MessageKey::TourBack))
-                            .disabled(ix == 0)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.show_tour_step(ix.saturating_sub(1), cx);
-                            })),
-                    )
-                    .child(dots)
-                    .child(
-                        Button::new("tour-next")
-                            .primary()
-                            .small()
-                            .label(locale.key(if last {
-                                MessageKey::TourLetsBegin
-                            } else {
-                                MessageKey::TourNext
-                            }))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if last {
-                                    this.end_tour(cx);
-                                } else {
-                                    this.show_tour_step(ix + 1, cx);
-                                }
-                            })),
-                    ),
-            );
-        let layer = div()
-            .id("tour")
-            .track_focus(&self.tour_focus)
-            .occlude()
-            .absolute()
-            .inset_0()
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                match event.keystroke.key.as_str() {
-                    "escape" => this.end_tour(cx),
-                    "right" => this.show_tour_step(ix + 1, cx),
-                    "left" => this.show_tour_step(ix.saturating_sub(1), cx),
-                    _ => {}
-                }
-            }))
-            .child(tour::mask(target));
-        match target {
-            Some(target) => {
-                let (position, anchor) =
-                    tour::card_position(target, window.viewport_size(), ui_px(12.));
-                layer.child(
-                    anchored()
-                        .position(position)
-                        .anchor(anchor)
-                        .snap_to_window_with_margin(ui_px(8.))
-                        .child(card),
-                )
-            }
-            None => layer.flex().items_center().justify_center().child(card),
-        }
-        .into_any_element()
-    }
 }
 
 impl Render for ShellView {
@@ -1561,8 +1413,7 @@ impl Render for ShellView {
 
         let login_state = self.app_state.read(cx).ui.slices.session.login;
         if login_state != LoginState::SignedIn {
-            self.tour = None;
-            tour::begin_frame(None, cx);
+            let tour = self.tour.clone();
             let info_modal = self.render_info_modal(window, cx);
             return v_flex()
                 .relative()
@@ -1581,6 +1432,7 @@ impl Render for ShellView {
                         .child(login::render(&self.app_state, window, cx)),
                 )
                 .when_some(info_modal, |root, modal| root.child(modal))
+                .child(tour)
                 .when(!self.toasts.shown.is_empty(), |root| {
                     root.child(self.render_toasts(cx))
                 })
@@ -1588,17 +1440,6 @@ impl Render for ShellView {
         }
 
         let snap = self.snapshot(cx);
-        if self.tour.is_none()
-            && !self.tour_ended
-            && !snap.has_legacy_offer
-            && !self.app_state.read(cx).ui.slices.settings.tour_completed
-        {
-            self.start_tour(window, cx);
-        }
-        let tour_target = tour::begin_frame(self.tour.map(|ix| TourStep::ALL[ix]), cx);
-        let tour_layer = self
-            .tour
-            .map(|ix| self.render_tour(ix, tour_target, window, cx));
         let info_modal = self.render_info_modal(window, cx);
         let sidebar = self
             .render_sidebar(snap.route, snap.nav_open, cx)
@@ -1753,7 +1594,7 @@ impl Render for ShellView {
                         ),
                 )
             })
-            .when_some(tour_layer, |root, layer| root.child(layer))
+            .child(self.tour.clone())
             .when(!self.toasts.shown.is_empty(), |root| {
                 root.child(self.render_toasts(cx))
             })
