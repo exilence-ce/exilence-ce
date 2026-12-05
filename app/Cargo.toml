@@ -38,6 +38,10 @@ tray-icon = { version = "0.25", default-features = false, features = ["ksni"] }
 winreg = "0.56"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Pinned to the version vendor/gpui-pre-linux patches, so that a GPUI update
+# needing another one fails to resolve instead of dropping the patch (see its
+# README). Not used directly.
+gpui-pre-linux = { version = "=0.3.15", default-features = false }
 tempfile = "3"
 
 [build-dependencies]
