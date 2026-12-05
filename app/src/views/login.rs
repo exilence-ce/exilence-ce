@@ -18,6 +18,7 @@ use gpui_kit::{
 use ipc::MessageKey;
 use ipc::slices::{LoginState, Platform};
 
+use crate::core_call;
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
 
@@ -211,13 +212,8 @@ pub fn render(
                                 let state = auth_state.read(cx);
                                 (Arc::clone(&state.core), state.selected_platform)
                             };
-                            core.spawn({
-                                let core = Arc::clone(&core);
-                                async move {
-                                    if let Err(error) = auth::start_login(&core, platform).await {
-                                        log::warn!("start_login failed: {error}");
-                                    }
-                                }
+                            core_call::fire(&core, "start_login", move |core| async move {
+                                auth::start_login(&core, platform).await
                             });
                         }),
                 )

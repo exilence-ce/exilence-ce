@@ -16,10 +16,9 @@ use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue}
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, App, AppContext as _, AsyncApp, Axis, Context, Entity, InteractiveElement as _,
-    IntoElement, ObjectFit, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, WeakEntity,
-    Window, div, img, rgb, rgba,
+    Anchor, App, AppContext as _, Axis, Context, Entity, InteractiveElement as _, IntoElement,
+    ObjectFit, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Subscription, Window, div, img, rgb, rgba,
 };
 use ipc::MessageKey;
 use ipc::command::{IssueTemplate, SettingsPatch};
@@ -27,6 +26,7 @@ use ipc::slices::{
     AccentColor, AppTheme, Currency, DEFAULT_GLASS_OPACITY, ExitAction, ReleaseChannel,
 };
 
+use crate::core_call::{self, CoreCall};
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
 use crate::views::dashboard::sparkline::{CHAOS_ORB_ICON, DIVINE_ORB_ICON};
@@ -108,8 +108,7 @@ pub struct SettingsView {
     prices_view: Entity<PricesView>,
     opacity_slider: Entity<SliderState>,
     reset_armed: bool,
-    resetting: bool,
-    error: Option<String>,
+    resetting: CoreCall,
     _subscription: Subscription,
     _opacity_sub: Subscription,
 }
@@ -149,48 +148,31 @@ impl SettingsView {
             prices_view,
             opacity_slider,
             reset_armed: false,
-            resetting: false,
-            error: None,
+            resetting: CoreCall::default(),
             _subscription,
             _opacity_sub,
         }
     }
 
     fn reset_data(&mut self, cx: &mut Context<Self>) {
-        self.resetting = true;
         let core = Arc::clone(&self.app_state.read(cx).core);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        core.spawn({
-            let core = Arc::clone(&core);
-            async move {
+        self.resetting.start(
+            cx,
+            &core,
+            |view| &mut view.resetting,
+            |core| async move {
                 let data_dir = core.data_dir.clone();
-                let res = reset::prepare(&core, &data_dir).await;
-                let _ = tx.send(res);
-            }
-        });
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let Ok(res) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |view, cx| {
-                view.resetting = false;
-                match res {
-                    Ok(()) => {
-                        if let Err(error) = crate::restart::this_app()
-                            .and_then(|app| crate::restart::after_exit(&app))
-                        {
-                            log::warn!("cannot restart after Reset data: {error}");
-                        }
-                        cx.quit();
-                    }
-                    Err(err) => {
-                        view.error = Some(view.app_state.read(cx).locale.text(&err.message()));
-                        cx.notify();
-                    }
+                reset::prepare(&core, &data_dir).await
+            },
+            |_, (), cx| {
+                if let Err(error) =
+                    crate::restart::this_app().and_then(|app| crate::restart::after_exit(&app))
+                {
+                    log::warn!("cannot restart after Reset data: {error}");
                 }
-            });
-        })
-        .detach();
+                cx.quit();
+            },
+        );
     }
 
     fn general_page(&self, wide_fields: Axis, cx: &App) -> SettingPage {
@@ -905,9 +887,9 @@ impl SettingsView {
         let feature_state = self.app_state.clone();
         let view_reset = cx.entity();
         let reset_armed = self.reset_armed;
-        let resetting = self.resetting;
-        let error = self.error.clone();
+        let resetting = self.resetting.is_busy();
         let locale = &self.app_state.read(cx).locale;
+        let error = self.resetting.error().map(|error| locale.text(error));
         let t = |key| SharedString::from(locale.key(key));
         let export_label = t(MessageKey::ExportDiagnostics);
         let log_folder_label = t(MessageKey::OpenLogFolder);
@@ -958,12 +940,11 @@ impl SettingsView {
                                     .label(export_label.clone())
                                     .on_click(move |_, _, cx| {
                                         let core = Arc::clone(&st.read(cx).core);
-                                        core.spawn({
-                                            let core = Arc::clone(&core);
-                                            async move {
-                                                let _ = diagnostics::export(&core).await;
-                                            }
-                                        });
+                                        core_call::fire(
+                                            &core,
+                                            "exporting diagnostics",
+                                            |core| async move { diagnostics::export(&core).await },
+                                        );
                                     })
                             }),
                         )
@@ -1001,12 +982,13 @@ impl SettingsView {
                                     .label(legacy_label.clone())
                                     .on_click(move |_, _, cx| {
                                         let core = Arc::clone(&st.read(cx).core);
-                                        core.spawn({
-                                            let core = Arc::clone(&core);
-                                            async move {
-                                                let _ = legacy_import::scan_command(&core).await;
-                                            }
-                                        });
+                                        core_call::fire(
+                                            &core,
+                                            "scanning for legacy data",
+                                            |core| async move {
+                                                legacy_import::scan_command(&core).await
+                                            },
+                                        );
                                     })
                             }),
                         )

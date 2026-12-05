@@ -48,4 +48,6 @@ tempfile = "3"
 tauri-winres = "0.3"
 
 [dev-dependencies]
+# GPUI's test app context, for tests of code that runs in views.
+gpui = { package = "gpui-pre", version = "=0.3.15", features = ["test-support"] }
 tempfile = "3"

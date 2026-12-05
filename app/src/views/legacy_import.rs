@@ -14,6 +14,7 @@ use gpui_kit::{
 use ipc::slices::LegacyImportOffer;
 use ipc::{Message, MessageKey};
 
+use crate::core_call;
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
 use crate::views::widgets::modal_card;
@@ -158,12 +159,11 @@ impl Render for LegacyImportView {
                             .disabled(running)
                             .on_click(move |_, _, cx| {
                                 let core = Arc::clone(&skip_state.read(cx).core);
-                                core.spawn({
-                                    let core = Arc::clone(&core);
-                                    async move {
-                                        let _ = legacy_import::skip(&core).await;
-                                    }
-                                });
+                                core_call::fire(
+                                    &core,
+                                    "skipping the legacy import",
+                                    |core| async move { legacy_import::skip(&core).await },
+                                );
                             }),
                     )
                     .child(
@@ -176,11 +176,8 @@ impl Render for LegacyImportView {
                             .on_click(move |_, _, cx| {
                                 let core = Arc::clone(&import_state.read(cx).core);
                                 let names = import_names.clone();
-                                core.spawn({
-                                    let core = Arc::clone(&core);
-                                    async move {
-                                        let _ = legacy_import::run(&core, names).await;
-                                    }
+                                core_call::fire(&core, "the legacy import", |core| async move {
+                                    legacy_import::run(&core, names).await
                                 });
                             }),
                     ),

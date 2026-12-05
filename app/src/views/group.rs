@@ -13,12 +13,13 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AppContext as _, AsyncApp, Context, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, WeakEntity, Window, div,
+    Anchor, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    Subscription, Window, div,
 };
 use ipc::command::GroupForm;
 use ipc::{Message, MessageKey};
 
+use crate::core_call::{self, CoreCall};
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
 use crate::views::profiles::random_profile_name;
@@ -29,8 +30,7 @@ pub struct GroupView {
     name_input: Entity<InputState>,
     password_input: Entity<InputState>,
     creating: bool,
-    submitting: bool,
-    error: Option<String>,
+    enter: CoreCall,
     _subscription: Subscription,
 }
 
@@ -53,8 +53,7 @@ impl GroupView {
             name_input,
             password_input,
             creating: false,
-            submitting: false,
-            error: None,
+            enter: CoreCall::default(),
             _subscription,
         }
     }
@@ -69,30 +68,14 @@ impl GroupView {
         } else {
             Entry::Join
         };
-        self.submitting = true;
-        self.error = None;
         let core = Arc::clone(&self.app_state.read(cx).core);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        core.spawn({
-            let core = Arc::clone(&core);
-            async move {
-                let res = group::enter(&core, entry, form).await;
-                let _ = tx.send(res);
-            }
-        });
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let Ok(res) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |view, cx| {
-                view.submitting = false;
-                if let Err(err) = res {
-                    view.error = Some(view.app_state.read(cx).locale.text(&err.message()));
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.enter.start(
+            cx,
+            &core,
+            |view| &mut view.enter,
+            move |core| async move { group::enter(&core, entry, form).await },
+            |_, (), _| {},
+        );
     }
 }
 
@@ -142,11 +125,8 @@ impl Render for GroupView {
                             let core = Arc::clone(&member_state.read(cx).core);
                             let id = account_id.clone();
                             let selected = *checked;
-                            core.spawn({
-                                let core = Arc::clone(&core);
-                                async move {
-                                    group::set_player_selected(&core, &id, selected).await;
-                                }
+                            core_call::fire(&core, "selecting a player", move |core| async move {
+                                group::set_player_selected(&core, &id, selected).await;
                             });
                         }),
                 );
@@ -215,18 +195,13 @@ impl Render for GroupView {
                                                         .on_click(move |_, window, cx| {
                                                             let core =
                                                                 Arc::clone(&state.read(cx).core);
-                                                            core.spawn({
-                                                                let core = Arc::clone(&core);
-                                                                async move {
-                                                                    if let Err(err) =
-                                                                        group::leave(&core).await
-                                                                    {
-                                                                        log::warn!(
-                                                                            "leave group failed: {err}"
-                                                                        );
-                                                                    }
-                                                                }
-                                                            });
+                                                            core_call::fire(
+                                                                &core,
+                                                                "leaving the group",
+                                                                |core| async move {
+                                                                    group::leave(&core).await
+                                                                },
+                                                            );
                                                             popover.update(cx, |p, cx| {
                                                                 p.dismiss(window, cx)
                                                             });
@@ -263,12 +238,16 @@ impl Render for GroupView {
         } else {
             join_label.clone()
         };
+        let error = self
+            .enter
+            .error()
+            .map(|error| self.app_state.read(cx).locale.text(error));
         let join_btn = Button::new("group-mode-join")
             .small()
             .label(join_label)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.creating = false;
-                this.error = None;
+                this.enter.clear_error();
                 cx.notify();
             }));
         let create_btn = Button::new("group-mode-create")
@@ -276,7 +255,7 @@ impl Render for GroupView {
             .label(create_label)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.creating = true;
-                this.error = None;
+                this.enter.clear_error();
                 cx.notify();
             }));
 
@@ -339,15 +318,15 @@ impl Render for GroupView {
                             .border_color(theme::widget_divider())
                             .when_some(theme::input_bg(), |el, bg| el.bg(bg)),
                     )
-                    .when_some(self.error.clone(), |col, err| {
+                    .when_some(error, |col, err| {
                         col.child(div().text_xs().text_color(cx.theme().danger).child(err))
                     })
                     .child(
                         Button::new("group-submit")
                             .primary()
                             .label(submit_label)
-                            .disabled(self.submitting || busy)
-                            .loading(self.submitting)
+                            .disabled(self.enter.is_busy() || busy)
+                            .loading(self.enter.is_busy())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.submit(cx);
                             })),
