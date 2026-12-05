@@ -14,13 +14,13 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AsyncApp, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
 };
 use ipc::command::SnapshotEntry;
 use ipc::{Message, MessageKey};
 
 use crate::state::AppState;
-use crate::theme;
+use crate::theme::{self, ui_px};
 
 /// Toggles `id` in `set`.
 pub fn toggle_selected(set: &mut HashSet<String>, id: &str) {
@@ -201,7 +201,7 @@ impl Render for SnapshotsView {
                             .when(!entry.item_detail, |row| {
                                 row.child(
                                     Icon::new(IconName::TriangleAlert)
-                                        .size(px(14.))
+                                        .size(ui_px(14.))
                                         .text_color(cx.theme().warning),
                                 )
                             }),

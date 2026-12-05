@@ -15,6 +15,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 
 use crate::desktop::HostCommand;
+use crate::theme;
 use crate::updater::Updater;
 
 /// The primary page: Net worth or Settings.
@@ -194,6 +195,7 @@ pub fn start(
     cx: &mut App,
 ) -> Entity<AppState> {
     let (ui, mut rx) = read_and_subscribe(&core.store);
+    theme::apply_ui_scale(ui.slices.settings.ui_scale, cx);
     let app_state = cx.new(|_| AppState::new(Arc::clone(&core), updater, host_tx, ui));
     let (tx, mut gpui_rx) = mpsc::unbounded_channel::<Vec<Event>>();
     core.spawn({
@@ -223,12 +225,14 @@ pub fn start(
         async move |cx: &mut AsyncApp| {
             while let Some(events) = gpui_rx.recv().await {
                 cx.update(|cx| {
-                    app_state.update(cx, |state, cx| {
+                    let ui_scale = app_state.update(cx, |state, cx| {
                         for event in events {
                             state.ui.apply(event);
                         }
                         cx.notify();
+                        state.ui.slices.settings.ui_scale
                     });
+                    theme::apply_ui_scale(ui_scale, cx);
                 });
             }
         }

@@ -27,7 +27,7 @@ use ipc::slices::{LoginState, NotificationKind, Toast, UpdateState};
 use ipc::{Locale, Message, MessageKey};
 
 use crate::state::{AppState, Route};
-use crate::theme;
+use crate::theme::{self, ui_px};
 use crate::views::dashboard::{DashboardView, currency_tooltip};
 use crate::views::group::GroupView;
 use crate::views::legacy_import::LegacyImportView;
@@ -145,7 +145,12 @@ impl ShellView {
 
     /// The toasts on screen, stacked bottom-left, newest at the bottom.
     fn render_toasts(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
-        let mut stack = v_flex().absolute().bottom_4().left_4().w(px(340.)).gap_2();
+        let mut stack = v_flex()
+            .absolute()
+            .bottom_4()
+            .left_4()
+            .w(ui_px(340.))
+            .gap_2();
         for toast in &self.toasts.shown {
             let (accent, icon) = match toast.kind {
                 NotificationKind::Info => (theme::primary_light(), IconName::Info),
@@ -167,7 +172,7 @@ impl ShellView {
                     .border_color(theme::border_subtle())
                     .border_l_4()
                     .border_color(accent)
-                    .child(Icon::new(icon).size(px(16.)).text_color(accent))
+                    .child(Icon::new(icon).size(ui_px(16.)).text_color(accent))
                     .child(
                         v_flex()
                             .flex_1()
@@ -302,7 +307,7 @@ impl ShellView {
                 let support_label = locale.key(MessageKey::SupportUs);
                 let credits_label = locale.key(MessageKey::SupportCredits);
                 v_flex()
-                    .w(px(210.))
+                    .w(ui_px(210.))
                     .gap_1()
                     .child(
                         Button::new("sup-discord")
@@ -414,7 +419,7 @@ impl ShellView {
         );
         let kofi_label = locale.key(MessageKey::TitleBarKofi);
         TitleBar::new()
-            .h(px(35.))
+            .h(ui_px(35.))
             .bg(theme::title_bar())
             .border_b_0()
             .child(
@@ -455,7 +460,7 @@ impl ShellView {
                                             .gap_1p5()
                                             .items_center()
                                             .px_2()
-                                            .h(px(23.))
+                                            .h(ui_px(23.))
                                             .rounded_sm()
                                             .bg(rgba(0xffffff12))
                                             .child(
@@ -484,7 +489,7 @@ impl ShellView {
                                             Button::new("update-ready-btn")
                                                 .primary()
                                                 .xsmall()
-                                                .h(px(23.))
+                                                .h(ui_px(23.))
                                                 .px_2()
                                                 .rounded_sm()
                                                 .icon(IconName::ArrowUp)
@@ -506,7 +511,7 @@ impl ShellView {
                                 Button::new("kofi-top")
                                     .ghost()
                                     .xsmall()
-                                    .h(px(23.))
+                                    .h(ui_px(23.))
                                     .px_2()
                                     .rounded_sm()
                                     .bg(rgb(0xffffff))
@@ -523,7 +528,7 @@ impl ShellView {
     }
 
     fn render_sidebar(&self, route: Route, nav_open: bool, cx: &gpui_kit::App) -> gpui_kit::Div {
-        let nav_width = if nav_open { px(240.) } else { px(57.) };
+        let nav_width = if nav_open { ui_px(240.) } else { ui_px(57.) };
         let nav_toggle_state = self.app_state.clone();
         let mut sidebar = v_flex()
             .w(nav_width)
@@ -533,7 +538,7 @@ impl ShellView {
             .border_color(theme::border_subtle())
             .child(
                 h_flex()
-                    .h(px(50.))
+                    .h(ui_px(50.))
                     .px_2()
                     .when(nav_open, |el| el.justify_end())
                     .when(!nav_open, |el| el.justify_center())
@@ -568,7 +573,7 @@ impl ShellView {
             let btn = Button::new(("nav", item as usize))
                 .ghost()
                 .w_full()
-                .h(px(48.))
+                .h(ui_px(48.))
                 .when(nav_open, |b| {
                     b.justify_start().child(
                         h_flex()
@@ -617,12 +622,12 @@ impl ShellView {
 
         let switcher = Popover::new("profile-switcher-popover")
             .anchor(Anchor::TopCenter)
-            .offset(px(8.))
+            .offset(ui_px(8.))
             .trigger(
                 Button::new("profile-switcher-trigger")
                     .ghost()
                     .small()
-                    .min_w(px(150.))
+                    .min_w(ui_px(150.))
                     .tooltip(locale.key(MessageKey::ProfileSwitcher))
                     .disabled(busy || profile_items.is_empty())
                     .border_b_1()
@@ -640,7 +645,7 @@ impl ShellView {
             )
             .content(move |_, _, cx| {
                 let popover = cx.entity();
-                let mut list = v_flex().min_w(px(180.)).gap_1();
+                let mut list = v_flex().min_w(ui_px(180.)).gap_1();
                 for (idx, (id, name)) in profile_items.iter().enumerate() {
                     let is_active = active_id.as_deref() == Some(id.as_str());
                     let id = id.clone();
@@ -698,7 +703,7 @@ impl ShellView {
                     let state = remove_state.clone();
                     let id = remove_id.clone();
                     v_flex()
-                        .w(px(220.))
+                        .w(ui_px(220.))
                         .gap_2()
                         .child(div().text_xs().child(remove_body.clone()))
                         .child(
@@ -898,7 +903,7 @@ impl ShellView {
                     .tooltip(locale.key(MessageKey::Notifications)),
             )
             .content(move |_, _, _| {
-                let mut list = v_flex().w(px(340.)).gap_2();
+                let mut list = v_flex().w(ui_px(340.)).gap_2();
                 if notification_items.is_empty() {
                     list = list.child(
                         div()
@@ -961,7 +966,7 @@ impl ShellView {
                 }
                 div()
                     .id("notifs-pop-scroll")
-                    .max_h(px(400.))
+                    .max_h(ui_px(400.))
                     .overflow_y_scroll()
                     .child(list)
             });
@@ -987,7 +992,7 @@ impl ShellView {
                 let popover = cx.entity();
                 let state = sign_out_state.clone();
                 v_flex()
-                    .min_w(px(160.))
+                    .min_w(ui_px(160.))
                     .gap_2()
                     .when(!account_name.is_empty(), |col| {
                         col.child(
@@ -1030,7 +1035,7 @@ impl ShellView {
                                         popover.update(cx, |p, cx| p.dismiss(window, cx));
                                     })
                             })
-                            .child(Icon::new(IconName::LogOut).size(px(14.)))
+                            .child(Icon::new(IconName::LogOut).size(ui_px(14.)))
                             .child(div().text_sm().child(sign_out_label.clone())),
                     )
             });
@@ -1047,10 +1052,10 @@ impl ShellView {
                         wrap.child(
                             div()
                                 .absolute()
-                                .top(px(-2.))
-                                .right(px(-2.))
-                                .min_w(px(16.))
-                                .h(px(16.))
+                                .top(ui_px(-2.))
+                                .right(ui_px(-2.))
+                                .min_w(ui_px(16.))
+                                .h(ui_px(16.))
                                 .px_1()
                                 .flex()
                                 .items_center()
@@ -1087,7 +1092,7 @@ impl ShellView {
         let group_label = locale.key(MessageKey::GroupOpen);
 
         h_flex()
-            .h(px(50.))
+            .h(ui_px(50.))
             .px_2()
             .items_center()
             .bg(theme::toolbar_gradient())
@@ -1155,7 +1160,7 @@ impl ShellView {
                                 .text_xs()
                                 .font_medium()
                                 .text_color(cx.theme().warning)
-                                .child(Icon::new(IconName::TriangleAlert).size(px(13.)))
+                                .child(Icon::new(IconName::TriangleAlert).size(ui_px(13.)))
                                 .child(rate_limited_label),
                         )
                     })
@@ -1167,7 +1172,7 @@ impl ShellView {
                                 .text_xs()
                                 .font_medium()
                                 .text_color(cx.theme().warning)
-                                .child(Icon::new(IconName::TriangleAlert).size(px(13.)))
+                                .child(Icon::new(IconName::TriangleAlert).size(ui_px(13.)))
                                 .child(offline_label),
                         )
                     })
@@ -1270,7 +1275,7 @@ impl Render for ShellView {
         let sidebar = self
             .render_sidebar(snap.route, snap.nav_open, cx)
             .rounded_bl(radii.bottom_left);
-        let viewport_w = f32::from(window.viewport_size().width);
+        let viewport_w = theme::unscaled(window.viewport_size().width);
         let toolbar = self.render_toolbar(&snap, viewport_w, cx);
         let route_view = match snap.route {
             Route::NetWorth => div()
@@ -1307,12 +1312,12 @@ impl Render for ShellView {
         let group_title = self.app_state.read(cx).locale.key(MessageKey::GroupOpen);
         let group_drawer = (self.group_progress > 0.005).then(|| {
             div()
-                .w(px(460.0 * self.group_progress))
+                .w(ui_px(460.0 * self.group_progress))
                 .h_full()
                 .overflow_hidden()
                 .flex_shrink_0()
                 .child(
-                    drawer_shell(px(460.), &group_title, cx)
+                    drawer_shell(ui_px(460.), &group_title, cx)
                         .child(div().flex_1().min_h_0().child(self.group.clone())),
                 )
         });
@@ -1384,8 +1389,8 @@ impl Render for ShellView {
                         )
                         .child(
                             v_flex()
-                                .w(px(560.))
-                                .max_h(px(600.))
+                                .w(ui_px(560.))
+                                .max_h(ui_px(600.))
                                 .p_5()
                                 .gap_3()
                                 .rounded_sm()
@@ -1466,8 +1471,8 @@ impl Render for ShellView {
                         )
                         .child(
                             v_flex()
-                                .w(px(480.))
-                                .h(px(540.))
+                                .w(ui_px(480.))
+                                .h(ui_px(540.))
                                 .p_5()
                                 .gap_3()
                                 .rounded_sm()
@@ -1584,7 +1589,7 @@ fn rate_pill(
         .items_center()
         .tooltip(tip)
         .when_some(icon_url, |el, url| {
-            el.child(img(url).size(px(18.)).object_fit(ObjectFit::Contain))
+            el.child(img(url).size(ui_px(18.)).object_fit(ObjectFit::Contain))
         })
         .child(
             div()

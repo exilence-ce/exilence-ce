@@ -14,13 +14,13 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AppContext as _, AsyncApp, Context, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, WeakEntity, Window, div, px,
+    Styled as _, Subscription, WeakEntity, Window, div,
 };
 use ipc::command::GroupForm;
 use ipc::{Message, MessageKey};
 
 use crate::state::AppState;
-use crate::theme;
+use crate::theme::{self, ui_px};
 use crate::views::profiles::random_profile_name;
 
 /// Group collaboration view.
@@ -189,7 +189,7 @@ impl Render for GroupView {
                                     let pop_cancel = popover.clone();
                                     let state = leave_state.clone();
                                     v_flex()
-                                        .w(px(200.))
+                                        .w(ui_px(200.))
                                         .gap_2()
                                         .child(div().text_xs().child(leave_body.clone()))
                                         .child(
@@ -285,7 +285,7 @@ impl Render for GroupView {
             .p_4()
             .child(
                 v_flex()
-                    .w(px(420.))
+                    .w(ui_px(420.))
                     .gap_4()
                     .p_6()
                     .rounded_lg()

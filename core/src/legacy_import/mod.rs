@@ -332,11 +332,7 @@ fn profile(legacy: &mapping::Profile, position: i64) -> Profile {
 async fn push(core: &std::sync::Arc<AppCore>) {
     profiles::push(core).await;
     match settings::load(&core.pool).await {
-        Ok(loaded) => {
-            let ui_scale = loaded.ui_scale;
-            core.store.update::<Settings>(|s| *s = loaded);
-            core.desktop.apply_ui_scale(ui_scale);
-        }
+        Ok(loaded) => core.store.update::<Settings>(|s| *s = loaded),
         Err(error) => log::error!("cannot load the settings: {error}"),
     }
     prices::push(core).await;

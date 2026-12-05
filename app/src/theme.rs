@@ -3,12 +3,12 @@
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{
-    App, Background, Hsla, Window, WindowBackgroundAppearance, linear_color_stop, linear_gradient,
-    px, rgb, rgba,
+    App, Background, Hsla, Pixels, Window, WindowBackgroundAppearance, linear_color_stop,
+    linear_gradient, px, rgb, rgba,
 };
 use ipc::MessageKey;
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,41 @@ pub const DEFAULT_GLASS_OPACITY_PCT: u8 = 40;
 static ACTIVE_THEME: AtomicU8 = AtomicU8::new(0);
 static MODERN_DARK_OPACITY: AtomicU8 = AtomicU8::new(DEFAULT_GLASS_OPACITY_PCT);
 static MODERN_DARK_ACCENT: AtomicU8 = AtomicU8::new(0);
+/// The UI scale percentage (F17); the `settings` slice sets it.
+static UI_SCALE_PCT: AtomicU32 = AtomicU32::new(100);
+/// The rem size at 100 % UI scale, gpui-component's default font size.
+const BASE_REM_PX: f32 = 16.0;
+
+/// The UI scale percentage (F17), `100` by default.
+pub fn ui_scale_pct() -> u32 {
+    UI_SCALE_PCT.load(Ordering::Relaxed)
+}
+
+/// `n` pixels at 100 % UI scale, scaled by the UI scale (F17). Sizes that
+/// follow the UI scale use it in place of `px`; rem sizes (`h_8`, `text_sm`,
+/// …) follow it through the rem size.
+pub fn ui_px(n: f32) -> Pixels {
+    px(n * ui_scale_pct() as f32 / 100.0)
+}
+
+/// `p` in the units [`ui_px`] takes: pixels at 100 % UI scale.
+pub fn unscaled(p: Pixels) -> f32 {
+    f32::from(p) * 100.0 / ui_scale_pct() as f32
+}
+
+/// Sets the UI scale percentage; `true` when it changed.
+fn set_ui_scale(pct: u32) -> bool {
+    UI_SCALE_PCT.swap(pct, Ordering::Relaxed) != pct
+}
+
+/// Applies the UI scale `pct` (F17) to every window: the rem size changes
+/// and every window redraws, so [`ui_px`] sizes follow.
+pub fn apply_ui_scale(pct: u32, cx: &mut App) {
+    if set_ui_scale(pct) {
+        Theme::global_mut(cx).font_size = ui_px(BASE_REM_PX);
+        cx.refresh_windows();
+    }
+}
 
 /// Selectable accent colors for `ModernDark`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -419,6 +454,7 @@ pub fn apply(preset: AppTheme, window: Option<&mut Window>, cx: &mut App) {
     Theme::update(cx, |theme| {
         theme.radius = px(4.0);
         theme.window_radius = px(8.0);
+        theme.font_size = ui_px(BASE_REM_PX);
         let c = &mut theme.colors;
         c.window_border = border_subtle();
         c.background = pane_bg();
@@ -587,6 +623,18 @@ mod tests {
         set_glass_opacity_pct(0);
         assert_eq!(glass_opacity_pct(), 10);
         set_glass_opacity_pct(DEFAULT_GLASS_OPACITY_PCT);
+    }
+
+    #[test]
+    fn f17_ui_scale_maps_to_rem_and_ui_px_sizes() {
+        assert!(!set_ui_scale(100));
+        assert!(set_ui_scale(120));
+        assert_eq!(ui_px(10.), px(12.));
+        assert_eq!(ui_px(BASE_REM_PX), px(19.2));
+        assert_eq!(unscaled(px(1200.)), 1000.);
+        assert!(set_ui_scale(50));
+        assert_eq!(ui_px(BASE_REM_PX), px(8.));
+        set_ui_scale(100);
     }
 
     #[test]

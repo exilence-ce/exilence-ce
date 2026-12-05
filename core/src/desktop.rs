@@ -24,7 +24,4 @@ pub trait Desktop: Send + Sync {
 
     /// Triggers an update check when `Deadline::UpdateCheck` fires.
     fn check_for_updates(&self) {}
-
-    /// Applies the UI scale setting to any windows that support zoom.
-    fn apply_ui_scale(&self, _scale: u32) {}
 }

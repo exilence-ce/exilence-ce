@@ -19,7 +19,7 @@ use ipc::MessageKey;
 use ipc::slices::{LoginState, Platform};
 
 use crate::state::AppState;
-use crate::theme;
+use crate::theme::{self, ui_px};
 
 const APP_ICON_PNG: &[u8] = include_bytes!("../../icons/128x128.png");
 
@@ -93,7 +93,7 @@ pub fn render(
             h_flex()
                 .id(id)
                 .flex_1()
-                .h(px(30.))
+                .h(ui_px(30.))
                 .gap_1p5()
                 .px_2()
                 .rounded(px(4.))
@@ -124,7 +124,7 @@ pub fn render(
                             });
                         })
                 })
-                .child(Icon::new(icon).size(px(14.)))
+                .child(Icon::new(icon).size(ui_px(14.)))
                 .child(label),
         );
     }
@@ -140,7 +140,7 @@ pub fn render(
         .bg(theme::pane_bg())
         .child(
             v_flex()
-                .w(px(400.))
+                .w(ui_px(400.))
                 .gap_5()
                 .p_6()
                 .rounded_lg()
@@ -154,7 +154,7 @@ pub fn render(
                         .items_center()
                         .child(
                             img(app_logo())
-                                .size(px(36.))
+                                .size(ui_px(36.))
                                 .rounded(px(6.))
                                 .object_fit(ObjectFit::Contain),
                         )
@@ -256,7 +256,7 @@ pub fn render(
                                 .justify_center()
                                 .text_xs()
                                 .text_color(theme::text_secondary())
-                                .child(Icon::new(IconName::ShieldCheck).size(px(13.)))
+                                .child(Icon::new(IconName::ShieldCheck).size(ui_px(13.)))
                                 .child(oauth_footer),
                         ),
                 ),

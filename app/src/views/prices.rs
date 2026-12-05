@@ -13,20 +13,20 @@ use gpui_kit::component::table::{
     Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState,
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Sizable as _, Size, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Context, Entity, InteractiveElement as _, IntoElement,
     ObjectFit, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Subscription, WeakEntity, Window, div, img, px,
+    Styled as _, StyledImage as _, Subscription, WeakEntity, Window, div, img,
 };
 use ipc::command::{PriceKey, PriceTableRow};
 use ipc::{Locale, Message, MessageKey};
 
 use crate::smooth_scroll::{SmoothScroll, smooth_scroll_layer};
 use crate::state::AppState;
-use crate::theme;
+use crate::theme::{self, ui_px};
 use crate::views::dashboard::{currency_tooltip, sparkline_with_tooltip, trend_sparkline_data};
 
 /// Filters `rows` by case-insensitive item name and optional custom-price presence.
@@ -147,27 +147,27 @@ impl PriceTableDelegate {
         col_order
             .iter()
             .filter_map(|&idx| match idx {
-                0 => Some(Column::new("icon", labels[0].clone()).width(px(icon_w))),
+                0 => Some(Column::new("icon", labels[0].clone()).width(ui_px(icon_w))),
                 1 => Some(
                     Column::new("name", labels[1].clone())
-                        .width(px(name_w))
+                        .width(ui_px(name_w))
                         .sort(sort_for(PriceSortCol::Name)),
                 ),
                 2 => Some(
                     Column::new("ninja", labels[2].clone())
-                        .width(px(ninja_w))
+                        .width(ui_px(ninja_w))
                         .text_right()
                         .sort(sort_for(PriceSortCol::Price)),
                 ),
                 3 => Some(
                     Column::new("custom", labels[3].clone())
-                        .width(px(custom_w))
+                        .width(ui_px(custom_w))
                         .text_right()
                         .sort(sort_for(PriceSortCol::Custom)),
                 ),
                 4 => Some(
                     Column::new("trend", labels[4].clone())
-                        .width(px(trend_w))
+                        .width(ui_px(trend_w))
                         .text_right()
                         .sort(sort_for(PriceSortCol::Trend)),
                 ),
@@ -299,7 +299,7 @@ impl TableDelegate for PriceTableDelegate {
             return h_flex()
                 .size_full()
                 .items_center()
-                .child(div().w(px(4.)).h_full().bg(rarity))
+                .child(div().w(ui_px(4.)).h_full().bg(rarity))
                 .child(
                     div()
                         .flex_1()
@@ -308,7 +308,11 @@ impl TableDelegate for PriceTableDelegate {
                         .items_center()
                         .justify_center()
                         .when(!icon_url.is_empty(), |cell| {
-                            cell.child(img(icon_url).size(px(28.)).object_fit(ObjectFit::Contain))
+                            cell.child(
+                                img(icon_url)
+                                    .size(ui_px(28.))
+                                    .object_fit(ObjectFit::Contain),
+                            )
                         }),
                 )
                 .into_any_element();
@@ -416,6 +420,7 @@ pub struct PricesView {
     loading: bool,
     saving: bool,
     last_table_width: f32,
+    last_ui_scale: u32,
     error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -492,6 +497,7 @@ impl PricesView {
             loading: false,
             saving: false,
             last_table_width: 0.0,
+            last_ui_scale: theme::ui_scale_pct(),
             error: None,
             _subscriptions: vec![sub_state, sub_search, sub_table],
         };
@@ -671,9 +677,11 @@ impl Render for PricesView {
         };
         let app_rail_w = if nav_open { 240.0 } else { 57.0 };
         let avail_w =
-            (f32::from(window.viewport_size().width) - app_rail_w - 220.0 - 64.0).max(700.0);
-        if (avail_w - self.last_table_width).abs() > 8.0 {
+            (theme::unscaled(window.viewport_size().width) - app_rail_w - 220.0 - 64.0).max(700.0);
+        let ui_scale = theme::ui_scale_pct();
+        if (avail_w - self.last_table_width).abs() > 8.0 || ui_scale != self.last_ui_scale {
             self.last_table_width = avail_w;
+            self.last_ui_scale = ui_scale;
             self.table_state.update(cx, |table, cx| {
                 table.delegate_mut().set_table_width(avail_w);
                 table.refresh(cx);
@@ -747,7 +755,7 @@ impl Render for PricesView {
                     .gap_3()
                     .items_center()
                     .child(
-                        div().w(px(320.)).child(
+                        div().w(ui_px(320.)).child(
                             Input::new(&self.search_input)
                                 .cleanable(true)
                                 .border_color(theme::widget_divider())
@@ -777,7 +785,7 @@ impl Render for PricesView {
                         .bg(cx.theme().group_box)
                         .child(div().font_semibold().child(key.name))
                         .child(
-                            div().w(px(160.)).child(
+                            div().w(ui_px(160.)).child(
                                 Input::new(&self.custom_input)
                                     .border_color(theme::widget_divider())
                                     .when_some(theme::input_bg(), |el, bg| el.bg(bg)),
@@ -818,8 +826,10 @@ impl Render for PricesView {
                         self.smooth_scroll.clone(),
                         self.table_state.read(cx).vertical_scroll_handle.clone(),
                     ))
+                    .text_sm()
                     .child(
                         DataTable::new(&self.table_state)
+                            .with_size(Size::Size(ui_px(32.)))
                             .stripe(true)
                             .bordered(true),
                     ),
