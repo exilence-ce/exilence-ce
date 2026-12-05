@@ -569,10 +569,76 @@ fn apply_platform_install(_ready: &Ready) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use exilence_core::{Environment, clock, db, scheduler};
+
     use super::*;
+    use crate::desktop::GpuiDesktop;
+
+    /// A minisign public key made for these tests, as the update files hold
+    /// it: the key file's text in base64.
+    const TEST_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVGQ0RBQjg5Njc0NTIzMDEKUldRQkkwVm5pYXZONzcySlh4RUMyak40aTRtejJxM05wQmhyM1VQWmZpUTZoNEM2MkxhVGswLzYK";
+    /// What [`TEST_SIGNATURE`] signs.
+    const TEST_UPDATE: &[u8] = b"an update installer";
+    /// [`TEST_PUBKEY`]'s signature of [`TEST_UPDATE`], trusted comment
+    /// `timestamp:1700000000\tfile:update.bin\tversion:2.0.0`.
+    const TEST_SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIG1pbmlzaWduIHNlY3JldCBrZXkKUlVRQkkwVm5pYXZONzJhREl3cjlZano2YklLVkFNMjZIeXo1cmNRRTdxaEp6aGd0M0VkSENJR1QxK0ZKVzlPbTFlbmxWazBWTlk5bXlxbDdjcmhoTW03Rms0dkxjdzhSdkFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzAwMDAwMDAwCWZpbGU6dXBkYXRlLmJpbgl2ZXJzaW9uOjIuMC4wCnJ6amE3QnUwNzQzcElpa1dRUERGS09keUVkNjVmZnpPRFVQeTBOdzR3dFJqM1gwdzBwa1ZnRmhCSW8vMkpQbVk2TVBjYk1oTE8zSlJkM2JpM3JiZEN3PT0K";
 
     fn v(version: &str) -> Version {
         Version::parse(version).unwrap()
+    }
+
+    #[test]
+    fn f16_a_signature_binds_the_update_bytes_and_version() {
+        verify_signature(TEST_UPDATE, TEST_SIGNATURE, TEST_PUBKEY, "2.0.0").unwrap();
+
+        let mut changed = TEST_UPDATE.to_vec();
+        changed[0] ^= 1;
+        assert!(verify_signature(&changed, TEST_SIGNATURE, TEST_PUBKEY, "2.0.0").is_err());
+
+        // An update file announcing another version than the signed one.
+        assert!(verify_signature(TEST_UPDATE, TEST_SIGNATURE, TEST_PUBKEY, "2.0.1").is_err());
+
+        // The trusted comment rewritten to match it: its signature fails.
+        let text = String::from_utf8(BASE64.decode(TEST_SIGNATURE).unwrap()).unwrap();
+        let rewritten = BASE64.encode(text.replace("version:2.0.0", "version:2.0.1"));
+        assert!(verify_signature(TEST_UPDATE, &rewritten, TEST_PUBKEY, "2.0.1").is_err());
+
+        // The release key did not sign it.
+        assert!(verify_signature(TEST_UPDATE, TEST_SIGNATURE, PUBKEY, "2.0.0").is_err());
+    }
+
+    #[test]
+    fn f16_install_update_without_a_downloaded_update_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (host_tx, mut host_rx) = mpsc::unbounded_channel();
+        let installed = runtime.block_on(async {
+            let pool = db::open(dir.path()).await.unwrap();
+            // Nothing listens there: the test reaches no server.
+            let nowhere = "http://127.0.0.1:9".to_owned();
+            let environment = Environment {
+                backend_url: nowhere.clone(),
+                ggg_url: nowhere.clone(),
+                ninja_url: nowhere.clone(),
+                github_raw_url: nowhere,
+                clock: Arc::new(clock::SystemClock),
+                jitter: Arc::new(scheduler::OsJitter),
+                desktop: Arc::new(GpuiDesktop::new(host_tx.clone())),
+                legacy_folders: Vec::new(),
+            };
+            let core = AppCore::open(
+                pool,
+                environment,
+                dir.path().to_path_buf(),
+                dir.path().join("logs"),
+                true,
+            )
+            .await
+            .unwrap();
+            Arc::new(Updater::default()).install(&core, &host_tx).await
+        });
+        assert!(installed.is_err());
+        assert!(host_rx.try_recv().is_err(), "the app quit");
     }
 
     #[test]

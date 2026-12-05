@@ -3,7 +3,7 @@
 
 use super::block_on;
 use exilence_core::profiles;
-use ipc::command::{SettingsPatch, UpdateSettings, UpdateSettingsArgs};
+use ipc::command::SettingsPatch;
 use ipc::slices::{Charts, Point, Series, TimeSpan};
 use sqlx::SqlitePool;
 
@@ -124,14 +124,14 @@ fn f10_charts_follow_the_active_profile_and_the_remembered_time_span() {
         "selected tabs in selection order, no Character line"
     );
 
-    harness
-        .invoke::<UpdateSettings>(&UpdateSettingsArgs {
-            patch: SettingsPatch {
-                chart_time_span: Some(TimeSpan::Day),
-                ..SettingsPatch::default()
-            },
-        })
-        .unwrap();
+    block_on(exilence_core::settings::update(
+        &harness.core,
+        SettingsPatch {
+            chart_time_span: Some(TimeSpan::Day),
+            ..SettingsPatch::default()
+        },
+    ))
+    .unwrap();
 
     let day = charts(&harness);
     assert_eq!(day.time_span, TimeSpan::Day);

@@ -6,7 +6,6 @@ use std::time::Duration;
 use super::block_on;
 use exilence_core::scheduler::Deadline;
 use exilence_core::{auth, slot};
-use ipc::command::{NoArgs, SignOut};
 use ipc::slices::{LoginState, NotificationKind, Status};
 use ipc::{IpcError, MessageKey};
 use wiremock::MockServer;
@@ -78,7 +77,7 @@ fn f1_d19_sign_out_stops_background_work_calls_sign_out_then_forgets_the_login()
     assert_eq!(harness.session_slice().login, LoginState::SignedIn);
     assert!(status(&harness).operation_running);
     assert_eq!(
-        harness.invoke::<SignOut>(&NoArgs {}).unwrap_err(),
+        block_on(exilence_core::auth::sign_out(&harness.core)).unwrap_err(),
         IpcError::Busy
     );
 
@@ -119,7 +118,7 @@ fn d19_sign_out_completes_when_the_backend_call_fails() {
     let harness = signed_in_with_history(&backend, &ggg);
     let before = history(&harness);
 
-    harness.invoke::<SignOut>(&NoArgs {}).unwrap();
+    block_on(exilence_core::auth::sign_out(&harness.core)).unwrap();
 
     assert_eq!(backend.sign_outs().len(), 1);
     assert_eq!(logins(&harness), 0);
@@ -144,7 +143,7 @@ fn f1_sign_out_is_refused_while_the_operation_slot_is_taken() {
     );
 
     assert_eq!(
-        harness.invoke::<SignOut>(&NoArgs {}).unwrap_err(),
+        block_on(exilence_core::auth::sign_out(&harness.core)).unwrap_err(),
         IpcError::Busy
     );
     assert!(backend.sign_outs().is_empty());
@@ -153,6 +152,6 @@ fn f1_sign_out_is_refused_while_the_operation_slot_is_taken() {
 
     drop(held);
     assert!(!status(&harness).operation_running);
-    harness.invoke::<SignOut>(&NoArgs {}).unwrap();
+    block_on(exilence_core::auth::sign_out(&harness.core)).unwrap();
     assert_eq!(harness.session_slice().login, LoginState::SignedOut);
 }

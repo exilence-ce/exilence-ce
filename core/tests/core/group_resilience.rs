@@ -11,10 +11,7 @@ use exilence_core::clock::Clock;
 use exilence_core::group_connection::SILENCE_MS;
 use exilence_core::scheduler::Deadline;
 use exilence_core::{group_upload_queue, session_start};
-use ipc::command::{
-    LeaveGroup, NoArgs, RemoveSnapshots, RemoveSnapshotsArgs, SettingsPatch, UpdateSettings,
-    UpdateSettingsArgs,
-};
+use ipc::command::SettingsPatch;
 use ipc::slices::{Group, LoginState, NotificationKind};
 use ipc::{IpcError, MessageKey};
 use tonic::{Code, Status};
@@ -136,7 +133,7 @@ fn d22_a_stream_error_or_an_end_without_superseded_takes_the_client_offline_a_le
     let backend = FakeBackend::start(signed_in());
     let harness = signed_in_harness(&backend);
     join(&harness, NAME, "").unwrap();
-    harness.invoke::<LeaveGroup>(&NoArgs {}).unwrap();
+    block_on(exilence_core::group::leave(&harness.core)).unwrap();
     // The leave forgot the Group before it answered: an end of its stream
     // read since or later takes nothing offline.
     assert!(!harness.session_slice().offline);
@@ -149,14 +146,14 @@ fn d22_the_reconnect_backs_off_to_60_s_and_rejoins_with_cursors_keeping_the_sele
     let backend = FakeBackend::start(signed_in());
     backend.script_group_syncs([Ok(group_sync(NAME, vec![bar(Vec::new())]))]);
     let harness = signed_in_harness(&backend);
-    harness
-        .invoke::<UpdateSettings>(&UpdateSettingsArgs {
-            patch: SettingsPatch {
-                auto_snapshot: Some(true),
-                ..SettingsPatch::default()
-            },
-        })
-        .unwrap();
+    block_on(exilence_core::settings::update(
+        &harness.core,
+        SettingsPatch {
+            auto_snapshot: Some(true),
+            ..SettingsPatch::default()
+        },
+    ))
+    .unwrap();
     join(&harness, NAME, "").unwrap();
     select(&harness, BAR_ID, false);
 
@@ -481,11 +478,11 @@ fn d27_a_queued_upload_leaves_on_refusal_removal_leave_and_superseded_and_solo_n
     backend.script_upload_failures([unavailable()]);
     let id = take_and_upload(&setup, &backend, 2);
     poll(|| harness.due(Deadline::GroupUploadRetry));
-    harness
-        .invoke::<RemoveSnapshots>(&RemoveSnapshotsArgs {
-            snapshot_ids: vec![id],
-        })
-        .unwrap();
+    block_on(exilence_core::snapshot_removal::remove(
+        &harness.core,
+        vec![id],
+    ))
+    .unwrap();
     assert_eq!(harness.due(Deadline::GroupUploadRetry), None);
 
     // A retry refused.
@@ -499,7 +496,7 @@ fn d27_a_queued_upload_leaves_on_refusal_removal_leave_and_superseded_and_solo_n
     backend.script_upload_failures([unavailable()]);
     take_and_upload(&setup, &backend, 5);
     poll(|| harness.due(Deadline::GroupUploadRetry));
-    harness.invoke::<LeaveGroup>(&NoArgs {}).unwrap();
+    block_on(exilence_core::group::leave(&harness.core)).unwrap();
     assert_eq!(harness.due(Deadline::GroupUploadRetry), None);
 
     // Solo: never queued, also not on a later join.
@@ -540,11 +537,11 @@ fn d5_d27_a_removal_while_its_queued_upload_is_in_flight_leaves_no_backend_copy(
     fire_upload_retry(harness);
     poll(|| (backend.uploads().len() == 2).then_some(()));
 
-    harness
-        .invoke::<RemoveSnapshots>(&RemoveSnapshotsArgs {
-            snapshot_ids: vec![id.clone()],
-        })
-        .unwrap();
+    block_on(exilence_core::snapshot_removal::remove(
+        &harness.core,
+        vec![id.clone()],
+    ))
+    .unwrap();
     // The removal reaches the backend before the upload lands.
     let removal = ProfileCall::RemoveSnapshots(PROFILE_ID.to_owned(), vec![id.clone()]);
     poll(|| backend.profile_calls().contains(&removal).then_some(()));
@@ -571,11 +568,11 @@ fn d27_a_removal_during_a_send_never_starts_a_second_send() {
     fire_upload_retry(harness);
     poll(|| (backend.uploads().len() == 3).then_some(()));
 
-    harness
-        .invoke::<RemoveSnapshots>(&RemoveSnapshotsArgs {
-            snapshot_ids: vec![sending.clone()],
-        })
-        .unwrap();
+    block_on(exilence_core::snapshot_removal::remove(
+        &harness.core,
+        vec![sending.clone()],
+    ))
+    .unwrap();
     // A retry or a rejoin drains meanwhile.
     block_on(group_upload_queue::drain(&harness.core()));
 
@@ -600,7 +597,7 @@ fn d27_clearing_the_queue_during_a_send_never_starts_a_second_send() {
     poll(|| (backend.uploads().len() == 2).then_some(()));
 
     // Leaving clears the queue; joined again, a new failed upload queues.
-    harness.invoke::<LeaveGroup>(&NoArgs {}).unwrap();
+    block_on(exilence_core::group::leave(&harness.core)).unwrap();
     join(harness, NAME, "").unwrap();
     backend.script_upload_failures([Status::unavailable("down")]);
     let waiting = take_and_upload(&setup, &backend, 3);

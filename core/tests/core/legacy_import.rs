@@ -8,9 +8,6 @@ use super::block_on;
 use domain::pricing::{CustomPrice, PriceKey};
 use exilence_core::legacy_import::folders::{AppDataEnv, Os, legacy_folders};
 use exilence_core::session_start;
-use ipc::command::{
-    NoArgs, RunLegacyImport, RunLegacyImportArgs, ScanLegacyImport, SkipLegacyImport,
-};
 use ipc::slices::{
     Currency, ExitAction, LegacyAccount, LegacyImport, LegacyImportOffer, LegacyProfile, NetWorth,
     NotificationKind, Notifications, Profiles, Settings, Status, TimeSpan, Toast,
@@ -62,13 +59,14 @@ impl Harness {
     }
 
     fn scan_legacy(&self) -> Result<(), IpcError> {
-        self.invoke::<ScanLegacyImport>(&NoArgs {})
+        block_on(exilence_core::legacy_import::scan_command(&self.core))
     }
 
     fn import_legacy(&self, names: &[&str]) -> Result<(), IpcError> {
-        self.invoke::<RunLegacyImport>(&RunLegacyImportArgs {
-            account_names: names.iter().map(|n| (*n).to_owned()).collect(),
-        })
+        block_on(exilence_core::legacy_import::run(
+            &self.core,
+            names.iter().map(|n| (*n).to_owned()).collect(),
+        ))
     }
 
     fn count(&self, sql: &str) -> i64 {
@@ -622,7 +620,7 @@ fn f21_f2_the_first_session_start_offers_the_import_and_skip_creates_profile_1()
     harness.wait_for_characters();
     assert!(backend.profile_calls().is_empty());
 
-    harness.invoke::<SkipLegacyImport>(&NoArgs {}).unwrap();
+    block_on(exilence_core::legacy_import::skip(&harness.core)).unwrap();
     harness.wait_for_ready();
 
     let profiles = poll(|| {

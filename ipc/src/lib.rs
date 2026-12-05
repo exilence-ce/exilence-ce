@@ -1,6 +1,6 @@
-//! The contract between the core and the GPUI app: command arguments,
-//! results and errors, the event enum, the state slice types, message keys,
-//! the locale resources and the currency format helper.
+//! The contract between the core and the GPUI app: the arguments and
+//! results of the core's calls, errors, the event enum, the state slice
+//! types, message keys, the locale resources and the currency format helper.
 //!
 //! No English text crosses IPC (D10): user-facing text travels as
 //! [`Message`]s, which the UI resolves through [`Locale`].

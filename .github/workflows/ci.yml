@@ -31,12 +31,36 @@ jobs:
       # os-tests.yml runs tools/stress.sh only on Windows and macOS: run it
       # here once, under this job's env, so a broken script shows on every PR.
       - run: tools/stress.sh settings_page::f17_reset_data 1 1
+      # The theme tests once shared state and failed when run in parallel;
+      # 320 runs of them take seconds.
+      - run: tools/stress.sh --app theme::tests 16 20
       - name: Released changelog entries are unchanged
         # `--tags`, not a `v*` refspec: a refspec that matches no tag fails
         # the fetch, as before the first release.
         run: |
           git fetch --quiet --depth=1 --tags origin
           tools/check-changelog.sh
+
+  # No test drives the UI: this starts the release build on a virtual display
+  # (Mesa's software Vulkan) and fails unless its main window opens
+  # (tools/startup-smoke.sh).
+  startup-smoke:
+    name: Start-up smoke (release build)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install GPUI Linux dependencies, a virtual display and software Vulkan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfontconfig1-dev libfreetype-dev libwayland-dev \
+            xvfb dbus mesa-vulkan-drivers
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: startup-smoke
+      - run: cargo build -p exilence-gpui --release --locked
+      - run: dbus-run-session -- xvfb-run -a tools/startup-smoke.sh target/release/exilence-gpui
 
   # Windows and macOS code (paths, tray, deep links) must compile on every PR;
   # their tests run only in os-tests.yml. Windows cross-checks on Ubuntu with a

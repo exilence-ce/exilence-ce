@@ -5,11 +5,7 @@
 use super::{block_on, spawn};
 use exilence_core::scheduler::Deadline;
 use exilence_core::session_start;
-use ipc::command::{
-    CreateProfile, CreateProfileArgs, GetProfileOptions, GetProfileOptionsArgs, NewProfile,
-    ProfileOptions, RemoveProfile, RemoveProfileArgs, SetActiveProfile, SetActiveProfileArgs,
-    StashTab, UpdateProfile, UpdateProfileArgs,
-};
+use ipc::command::{NewProfile, ProfileOptions, StashTab};
 use ipc::slices::{NotificationKind, Notifications, Profile, Profiles, Session};
 use ipc::{Field, IpcError, MessageKey, TOAST_EVENT};
 use tonic::{Code, Status};
@@ -294,14 +290,14 @@ fn f2_create_profile_creates_it_without_tabs_and_switches_to_it() {
         .build();
     let toasts = harness.events(TOAST_EVENT);
 
-    harness
-        .invoke::<CreateProfile>(&CreateProfileArgs {
-            profile: NewProfile {
-                name: "  Divine Exile ".to_owned(),
-                ..new_profile("")
-            },
-        })
-        .unwrap();
+    block_on(exilence_core::profiles::create(
+        &harness.core,
+        NewProfile {
+            name: "  Divine Exile ".to_owned(),
+            ..new_profile("")
+        },
+    ))
+    .unwrap();
 
     let slice = harness.profiles_slice();
     assert_eq!(slice.profiles.len(), 2);
@@ -345,11 +341,11 @@ fn f2_a_blank_profile_name_is_an_inline_error() {
     let harness = Harness::with_login().backend(&backend.url).build();
     let toasts = harness.events(TOAST_EVENT);
 
-    let error = harness
-        .invoke::<CreateProfile>(&CreateProfileArgs {
-            profile: new_profile("   "),
-        })
-        .unwrap_err();
+    let error = block_on(exilence_core::profiles::create(
+        &harness.core,
+        new_profile("   "),
+    ))
+    .unwrap_err();
 
     assert_eq!(
         error,
@@ -379,16 +375,16 @@ fn f2_update_and_switch_go_to_the_backend_first() {
         ..ipc_profile("p2", "Settlers")
     };
 
-    harness
-        .invoke::<UpdateProfile>(&UpdateProfileArgs {
-            profile: edited.clone(),
-        })
-        .unwrap();
-    harness
-        .invoke::<SetActiveProfile>(&SetActiveProfileArgs {
-            profile_id: "p2".to_owned(),
-        })
-        .unwrap();
+    block_on(exilence_core::profiles::update(
+        &harness.core,
+        edited.clone(),
+    ))
+    .unwrap();
+    block_on(exilence_core::profiles::set_active(
+        &harness.core,
+        "p2".to_owned(),
+    ))
+    .unwrap();
 
     let calls = backend.profile_calls();
     assert!(matches!(&calls[0], ProfileCall::Update(p) if p.name == "Rich Trader" && p.id == "p2"));
@@ -441,11 +437,11 @@ fn f2_remove_switches_to_another_profile_first_and_deletes_its_snapshots() {
         .unwrap();
     });
 
-    harness
-        .invoke::<RemoveProfile>(&RemoveProfileArgs {
-            profile_id: "p1".to_owned(),
-        })
-        .unwrap();
+    block_on(exilence_core::profiles::remove(
+        &harness.core,
+        "p1".to_owned(),
+    ))
+    .unwrap();
 
     assert_eq!(
         backend.profile_calls(),
@@ -475,11 +471,11 @@ fn f2_remove_switches_to_another_profile_first_and_deletes_its_snapshots() {
     );
 
     // The only Profile stays, without asking the backend.
-    let error = harness
-        .invoke::<RemoveProfile>(&RemoveProfileArgs {
-            profile_id: "p2".to_owned(),
-        })
-        .unwrap_err();
+    let error = block_on(exilence_core::profiles::remove(
+        &harness.core,
+        "p2".to_owned(),
+    ))
+    .unwrap_err();
     assert!(matches!(error, IpcError::Internal { .. }), "{error:?}");
     assert_eq!(backend.profile_calls().len(), 2);
     assert_eq!(harness.stored_profiles().len(), 1);
@@ -493,11 +489,11 @@ fn f2_removing_an_inactive_profile_keeps_the_active_one() {
         .profiles(&p1_and_p2(), "p1")
         .build();
 
-    harness
-        .invoke::<RemoveProfile>(&RemoveProfileArgs {
-            profile_id: "p2".to_owned(),
-        })
-        .unwrap();
+    block_on(exilence_core::profiles::remove(
+        &harness.core,
+        "p2".to_owned(),
+    ))
+    .unwrap();
 
     assert_eq!(
         backend.profile_calls(),
@@ -514,27 +510,31 @@ fn every_profile_change(harness: &Harness) -> Vec<(MessageKey, Result<(), IpcErr
     vec![
         (
             MessageKey::NotificationProfileCreateFailed,
-            harness.invoke::<CreateProfile>(&CreateProfileArgs {
-                profile: new_profile("Swift Slayer"),
-            }),
+            block_on(exilence_core::profiles::create(
+                &harness.core,
+                new_profile("Swift Slayer"),
+            )),
         ),
         (
             MessageKey::NotificationProfileUpdateFailed,
-            harness.invoke::<UpdateProfile>(&UpdateProfileArgs {
-                profile: ipc_profile("p1", "Standard"),
-            }),
+            block_on(exilence_core::profiles::update(
+                &harness.core,
+                ipc_profile("p1", "Standard"),
+            )),
         ),
         (
             MessageKey::NotificationProfileChangeFailed,
-            harness.invoke::<SetActiveProfile>(&SetActiveProfileArgs {
-                profile_id: "p2".to_owned(),
-            }),
+            block_on(exilence_core::profiles::set_active(
+                &harness.core,
+                "p2".to_owned(),
+            )),
         ),
         (
             MessageKey::NotificationProfileRemoveFailed,
-            harness.invoke::<RemoveProfile>(&RemoveProfileArgs {
-                profile_id: "p2".to_owned(),
-            }),
+            block_on(exilence_core::profiles::remove(
+                &harness.core,
+                "p2".to_owned(),
+            )),
         ),
     ]
 }
@@ -584,11 +584,11 @@ fn f2_profile_changes_are_busy_while_a_snapshot_runs() {
 
     assert!(backend.profile_calls().is_empty());
     drop(snapshot);
-    harness
-        .invoke::<SetActiveProfile>(&SetActiveProfileArgs {
-            profile_id: "p2".to_owned(),
-        })
-        .unwrap();
+    block_on(exilence_core::profiles::set_active(
+        &harness.core,
+        "p2".to_owned(),
+    ))
+    .unwrap();
 }
 
 #[test]
@@ -638,14 +638,12 @@ fn f2_profile_options_list_the_leagues_and_the_tabs_and_characters_of_one() {
     let (ggg, ninja) = (ggg(), ninja());
     let harness = with_ggg_and_ninja(&backend, &ggg, &ninja);
 
-    let first = harness
-        .invoke::<GetProfileOptions>(&GetProfileOptionsArgs { league: None })
-        .unwrap();
-    let standard = harness
-        .invoke::<GetProfileOptions>(&GetProfileOptionsArgs {
-            league: Some("Standard".to_owned()),
-        })
-        .unwrap();
+    let first = block_on(exilence_core::profiles::options(&harness.core, None)).unwrap();
+    let standard = block_on(exilence_core::profiles::options(
+        &harness.core,
+        Some("Standard".to_owned()),
+    ))
+    .unwrap();
 
     let tab = |id: &str, name: &str, index: u32, colour: Option<&str>| StashTab {
         id: id.to_owned(),
@@ -703,7 +701,7 @@ fn f2_f7_profile_options_are_rate_limited_during_a_cooldown() {
     let ninja = ninja();
     let harness = with_ggg_and_ninja(&backend, &ggg, &ninja);
     let toasts = harness.events(TOAST_EVENT);
-    let options = || harness.invoke::<GetProfileOptions>(&GetProfileOptionsArgs { league: None });
+    let options = || block_on(exilence_core::profiles::options(&harness.core, None));
 
     assert_eq!(options(), Err(IpcError::RateLimited { seconds_left: 300 }));
     assert_eq!(options(), Err(IpcError::RateLimited { seconds_left: 300 }));
@@ -734,7 +732,7 @@ fn d21_profile_options_fail_with_a_toast_without_poe_ninja() {
         .build();
     let toasts = harness.events(TOAST_EVENT);
 
-    let options = harness.invoke::<GetProfileOptions>(&GetProfileOptionsArgs { league: None });
+    let options = block_on(exilence_core::profiles::options(&harness.core, None));
 
     assert!(
         matches!(options, Err(IpcError::Internal { .. })),
@@ -768,7 +766,7 @@ fn d21_profile_options_fail_while_poe_ninja_rate_limits_and_load_once_it_answers
     );
     let harness = with_ggg_and_ninja(&backend, &ggg, &ninja);
     let toasts = harness.events(TOAST_EVENT);
-    let options = || harness.invoke::<GetProfileOptions>(&GetProfileOptionsArgs { league: None });
+    let options = || block_on(exilence_core::profiles::options(&harness.core, None));
 
     assert_eq!(options(), Err(IpcError::NinjaRateLimited));
     let toast = next_toast(&toasts);

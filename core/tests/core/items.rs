@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use super::block_on;
 use exilence_core::{csv_export, links, prices, profiles};
-use ipc::command::{ExportCsv, ExportCsvArgs, SettingsPatch, UpdateSettings, UpdateSettingsArgs};
+use ipc::command::SettingsPatch;
 use ipc::slices::{ColumnPreset, ItemColumn, ItemTab, ItemTableSort, Items, PriceTrend, Settings};
 use ipc::{Field, IpcError, MessageKey};
 use wiremock::Mock;
@@ -304,12 +304,11 @@ fn f11_csv_export_saves_the_given_rows_with_title_bom_and_file_name() {
             row.key.clone()
         })
     });
-    setup
-        .harness
-        .invoke::<ExportCsv>(&ExportCsvArgs {
-            row_keys: keys.to_vec(),
-        })
-        .unwrap();
+    block_on(exilence_core::csv_export::export(
+        &setup.harness.core,
+        &keys,
+    ))
+    .unwrap();
 
     let at = csv_export::local(setup.harness.core().scheduler.now());
     assert_eq!(
@@ -330,12 +329,11 @@ fn f11_csv_export_saves_the_given_rows_with_title_bom_and_file_name() {
     // Cancelling the dialog saves nothing.
     std::fs::remove_file(&file).unwrap();
     *setup.harness.desktop.save_to.lock().unwrap() = None;
-    setup
-        .harness
-        .invoke::<ExportCsv>(&ExportCsvArgs {
-            row_keys: keys.to_vec(),
-        })
-        .unwrap();
+    block_on(exilence_core::csv_export::export(
+        &setup.harness.core,
+        &keys,
+    ))
+    .unwrap();
     assert!(!file.exists());
 }
 
@@ -370,12 +368,13 @@ fn f11_item_table_layout_is_stored_and_survives_a_restart() {
     assert_eq!(settings_slice(&harness), expected);
 
     for size in [0, 7, 100] {
-        let refused = harness.invoke::<UpdateSettings>(&UpdateSettingsArgs {
-            patch: SettingsPatch {
+        let refused = block_on(exilence_core::settings::update(
+            &harness.core,
+            SettingsPatch {
                 item_table_page_size: Some(size),
                 ..SettingsPatch::default()
             },
-        });
+        ));
         assert_eq!(
             refused,
             Err(IpcError::Validation {

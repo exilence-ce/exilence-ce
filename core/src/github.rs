@@ -2,7 +2,12 @@
 //! URL the client builds in (update files, What's New and Credits, issue
 //! templates, download page) derives from [`REPOSITORY`].
 
+use std::sync::Arc;
+
+use ipc::IpcError;
 use ipc::command::IssueTemplate;
+
+use crate::{AppCore, internal, links};
 
 /// `owner/name` of the client's GitHub repository.
 pub const REPOSITORY: &str = "exilence-ce/exilence-ce";
@@ -43,6 +48,15 @@ pub fn issue_template_url(repository: &str, template: IssueTemplate) -> String {
         "https://github.com/{repository}/issues/new?template={}",
         issue_template_file(template)
     )
+}
+
+/// Opens the new-issue page of the client repository with `template` filled
+/// in, in the system browser (F19, D11).
+pub fn open_issue_template(core: &Arc<AppCore>, template: IssueTemplate) -> Result<(), IpcError> {
+    let target = issue_template_url(REPOSITORY, template);
+    let url = links::allowed(&target)
+        .ok_or_else(|| internal(format!("link not allowlisted: {target}")))?;
+    core.desktop.open_url(url.as_str()).map_err(internal)
 }
 
 /// Reads the client repository's files raw (F19, D11).

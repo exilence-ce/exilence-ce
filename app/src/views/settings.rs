@@ -1026,11 +1026,12 @@ impl SettingsView {
                                     .small()
                                     .label(bug_label.clone())
                                     .on_click(move |_, _, cx| {
-                                        let url = github::issue_template_url(
-                                            github::REPOSITORY,
+                                        if let Err(error) = github::open_issue_template(
+                                            &st.read(cx).core,
                                             IssueTemplate::BugReport,
-                                        );
-                                        let _ = st.read(cx).core.desktop.open_url(&url);
+                                        ) {
+                                            log::warn!("cannot open the issue template: {error}");
+                                        }
                                     })
                             }),
                         )
@@ -1046,11 +1047,12 @@ impl SettingsView {
                                     .small()
                                     .label(feature_label.clone())
                                     .on_click(move |_, _, cx| {
-                                        let url = github::issue_template_url(
-                                            github::REPOSITORY,
+                                        if let Err(error) = github::open_issue_template(
+                                            &st.read(cx).core,
                                             IssueTemplate::FeatureRequest,
-                                        );
-                                        let _ = st.read(cx).core.desktop.open_url(&url);
+                                        ) {
+                                            log::warn!("cannot open the issue template: {error}");
+                                        }
                                     })
                             }),
                         )

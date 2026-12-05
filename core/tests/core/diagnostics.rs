@@ -11,9 +11,7 @@ use std::time::Duration;
 
 use super::block_on;
 use exilence_core::{db, diagnostics, logging};
-use ipc::command::{
-    ExportDiagnostics, Log, LogArgs, LogLevel, NoArgs, OpenLogFolder, SettingsPatch, SignOut,
-};
+use ipc::command::SettingsPatch;
 use ipc::slices::{LoginState, NotificationKind, Notifications, Platform, Status};
 use ipc::{Message, MessageKey, SliceName};
 use serde_json::Value;
@@ -67,14 +65,9 @@ fn log_text() -> String {
     text
 }
 
-/// A UI line for the log at `level`.
-fn ui_log(harness: &Harness, level: LogLevel, message: &str) {
-    harness
-        .invoke::<Log>(&LogArgs {
-            level,
-            message: message.to_owned(),
-        })
-        .unwrap();
+/// A UI-side line for the log at `level`, under the app's target.
+fn ui_log(level: log::Level, message: &str) {
+    log::log!(target: "exilence_gpui", level, "{message}");
 }
 
 /// Every entry of the zip at `path`: name → text.
@@ -97,7 +90,7 @@ impl Harness {
         let out = tempfile::tempdir().unwrap();
         let path = out.path().join("bundle.zip");
         *self.desktop.save_to.lock().unwrap() = Some(path.clone());
-        self.invoke::<ExportDiagnostics>(&NoArgs {}).unwrap();
+        block_on(exilence_core::diagnostics::export(&self.core)).unwrap();
         bundle_entries(&path)
     }
 
@@ -143,7 +136,7 @@ fn f20_debug_mode_toggles_at_once_and_stays_on_across_a_restart() {
     assert!(!harness.status().debug_mode);
     let id = uuid::Uuid::now_v7();
 
-    ui_log(&harness, LogLevel::Debug, &format!("{id} before"));
+    ui_log(log::Level::Debug, &format!("{id} before"));
     debug_mode(&harness, true);
     assert!(harness.status().debug_mode, "the toolbar's debug marker");
     assert!(matches!(
@@ -154,7 +147,7 @@ fn f20_debug_mode_toggles_at_once_and_stays_on_across_a_restart() {
         }))
     ));
     assert_eq!(log::max_level(), log::LevelFilter::Debug);
-    ui_log(&harness, LogLevel::Debug, &format!("{id} while on"));
+    ui_log(log::Level::Debug, &format!("{id} while on"));
 
     // Stays on until turned off, restarts included.
     let harness = harness.restart();
@@ -164,7 +157,7 @@ fn f20_debug_mode_toggles_at_once_and_stays_on_across_a_restart() {
     debug_mode(&harness, false);
     assert!(!harness.status().debug_mode);
     assert_eq!(log::max_level(), log::LevelFilter::Info);
-    ui_log(&harness, LogLevel::Debug, &format!("{id} after"));
+    ui_log(log::Level::Debug, &format!("{id} after"));
 
     let log = log_text();
     assert!(log.contains(&format!("{id} while on")), "{log}");
@@ -206,7 +199,7 @@ fn f20_debug_mode_logs_every_ggg_ninja_and_backend_request() {
     let core = harness.core();
     assert!(block_on(core.ggg.characters(&core)).is_err());
     assert!(block_on(core.ninja.price_leagues()).is_err());
-    harness.invoke::<SignOut>(&NoArgs {}).unwrap();
+    block_on(exilence_core::auth::sign_out(&harness.core)).unwrap();
 
     let log = log_text();
     let lines: Vec<&str> = log.lines().filter(|l| l.contains(" DEBUG ")).collect();
@@ -302,7 +295,7 @@ fn f20_correlation_id_of_a_backend_request_is_in_the_client_log_and_at_the_backe
     let backend = FakeBackend::start(signed_in());
     let harness = Harness::with_login().backend(&backend.url).build();
 
-    harness.invoke::<SignOut>(&NoArgs {}).unwrap();
+    block_on(exilence_core::auth::sign_out(&harness.core)).unwrap();
 
     let received = backend.calls.lock().unwrap().correlation_ids.clone();
     assert_eq!(received.len(), 1, "one SignOut");
@@ -357,13 +350,11 @@ fn f20_tokens_code_state_authorization_and_group_passwords_never_reach_the_log_o
         assert!(block_on(core.ggg.characters(&core)).is_err());
         // UI-side lines and the forms a secret may take.
         ui_log(
-            &harness,
-            LogLevel::Error,
+            log::Level::Error,
             "JoinGroupRequest { name: \"Mappers\", password: \"hunter2-group-pw\" }",
         );
         ui_log(
-            &harness,
-            LogLevel::Debug,
+            log::Level::Debug,
             "join failed for password=hunter2-group-pw",
         );
         log::info!("request headers: Authorization: Bearer {SESSION_TOKEN}");
@@ -425,14 +416,10 @@ fn f20_diagnostics_bundle_holds_logs_versions_system_settings_and_rate_limits() 
         },
     );
     let marker = uuid::Uuid::now_v7().to_string();
-    ui_log(
-        &harness,
-        LogLevel::Error,
-        &format!("{marker} before the export"),
-    );
+    ui_log(log::Level::Error, &format!("{marker} before the export"));
 
     // Cancelling the dialog saves nothing.
-    harness.invoke::<ExportDiagnostics>(&NoArgs {}).unwrap();
+    block_on(exilence_core::diagnostics::export(&harness.core)).unwrap();
     assert!(harness.notification_list().newest.is_empty());
 
     let bundle = harness.export_bundle();
@@ -561,7 +548,7 @@ fn f20_a_core_panic_is_logged() {
 #[test]
 fn f20_open_log_folder_opens_the_log_directory() {
     let harness = Harness::new();
-    harness.invoke::<OpenLogFolder>(&NoArgs {}).unwrap();
+    exilence_core::diagnostics::open_log_folder(&harness.core).unwrap();
     assert_eq!(
         *harness.desktop.opened_dirs.lock().unwrap(),
         [log_dir().to_owned()]

@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::ops::RangeInclusive;
 use std::path::Path;
+use std::sync::Arc;
 
 use domain::pricing::PricingOptions;
 use ipc::command::SettingsPatch;
@@ -12,6 +13,8 @@ use ipc::slices::{ITEM_TABLE_PAGE_SIZES, Settings};
 use ipc::{Field, IpcError, MessageKey};
 use serde_json::{Map, Value};
 use sqlx::SqlitePool;
+
+use crate::AppCore;
 
 /// The stored settings. A stored value that does not fit its setting (written
 /// by a newer version, or hand-edited) is logged and leaves the default; keys
@@ -128,6 +131,26 @@ pub async fn save(
     let entries = entries(patch);
     store(pool, &entries).await.map_err(crate::internal)?;
     Ok(entries)
+}
+
+/// Stores the settings `patch` sets and pushes the `settings` slice; the
+/// auto-snapshot timer, the log level and the charts follow (F4, F5, F9–F11,
+/// F14, F15, F17, F20).
+pub async fn update(core: &Arc<AppCore>, patch: SettingsPatch) -> Result<(), IpcError> {
+    let entries = save(&core.pool, &patch).await?;
+    let old = core.store.read(Settings::clone);
+    let mut merged = Ok(());
+    core.store
+        .update::<Settings>(|s| merged = merge(s, entries));
+    merged.map_err(crate::internal)?;
+    crate::auto_snapshot::settings_changed(core, &old);
+    if let Some(on) = patch.debug_mode {
+        crate::diagnostics::set_debug_mode(core, on);
+    }
+    if patch.chart_time_span.is_some() {
+        crate::charts::push(core).await;
+    }
+    Ok(())
 }
 
 /// Stores that the tour ended and What's New opened by itself (F19), and

@@ -101,16 +101,15 @@ fn apply_level() {
 }
 
 /// Whether an event at `level` from `target` is logged while the level is
-/// `max`: up to Info from anyone, Debug from the app only (its crates, the
-/// `ninja` crate with the request lines of [`ninja::http::send`], and the
-/// UI's `log` command), so other crates' detail never floods the log.
+/// `max`: up to Info from anyone, Debug from the app only (its crates and
+/// the `ninja` crate with the request lines of [`ninja::http::send`]), so
+/// other crates' detail never floods the log.
 fn wanted(level: Level, target: &str, max: LevelFilter) -> bool {
     let app = target.starts_with("exilence_ce_ng")
         || target.starts_with("exilence_core")
         || target.starts_with("exilence_gpui")
         || target == "ninja"
-        || target.starts_with("ninja::")
-        || target == "ui";
+        || target.starts_with("ninja::");
     level <= max && (level <= Level::Info || app)
 }
 
@@ -306,7 +305,11 @@ mod tests {
         assert!(wanted(Level::Info, "hyper", LevelFilter::Info));
         assert!(!wanted(Level::Debug, app, LevelFilter::Info));
         assert!(wanted(Level::Debug, app, LevelFilter::Debug));
-        assert!(wanted(Level::Debug, "ui", LevelFilter::Debug));
+        assert!(wanted(
+            Level::Debug,
+            "exilence_gpui::views",
+            LevelFilter::Debug
+        ));
         assert!(wanted(Level::Debug, "ninja::http", LevelFilter::Debug));
         assert!(!wanted(Level::Debug, "ninja_other", LevelFilter::Debug));
         assert!(!wanted(

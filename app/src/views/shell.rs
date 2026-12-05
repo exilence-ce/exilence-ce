@@ -399,6 +399,8 @@ impl ShellView {
                 let pop_diag = popover.clone();
                 let pop_kofi = popover.clone();
                 let pop_credits = popover;
+                let core_bug = Arc::clone(&diag_state.read(cx).core);
+                let core_feat = Arc::clone(&core_bug);
                 let view_wn = shell_view.clone();
                 let view_tour = shell_view.clone();
                 let view_cr = shell_view.clone();
@@ -464,11 +466,11 @@ impl ShellView {
                             .justify_start()
                             .label(bug_label)
                             .on_click(move |_, window, cx| {
-                                let url = github::issue_template_url(
-                                    github::REPOSITORY,
-                                    IssueTemplate::BugReport,
-                                );
-                                let _ = links::open(&url);
+                                if let Err(error) =
+                                    github::open_issue_template(&core_bug, IssueTemplate::BugReport)
+                                {
+                                    log::warn!("cannot open the issue template: {error}");
+                                }
                                 pop_bug.update(cx, |p, cx| p.dismiss(window, cx));
                             }),
                     )
@@ -479,11 +481,12 @@ impl ShellView {
                             .justify_start()
                             .label(feature_label)
                             .on_click(move |_, window, cx| {
-                                let url = github::issue_template_url(
-                                    github::REPOSITORY,
+                                if let Err(error) = github::open_issue_template(
+                                    &core_feat,
                                     IssueTemplate::FeatureRequest,
-                                );
-                                let _ = links::open(&url);
+                                ) {
+                                    log::warn!("cannot open the issue template: {error}");
+                                }
                                 pop_feat.update(cx, |p, cx| p.dismiss(window, cx));
                             }),
                     )
