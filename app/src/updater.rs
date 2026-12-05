@@ -433,6 +433,7 @@ fn apply_platform_install(ready: &Ready) -> Result<(), String> {
         .arg("/S")
         .spawn()
         .map_err(|e| format!("cannot launch installer {}: {e}", path.display()))?;
+    log::info!("started the installer {} /S", path.display());
     Ok(())
 }
 
@@ -470,6 +471,7 @@ fn apply_platform_install(ready: &Ready) -> Result<(), String> {
         .map(|entry| entry.path())
         .find(|p| p.extension().is_some_and(|ext| ext == "app"))
         .ok_or_else(|| "extracted archive did not contain a .app bundle".to_owned())?;
+    log::info!("extracted {}", extracted_app.display());
 
     let backup_app = stage_dir.join("previous.app");
     std::fs::rename(&current_app, &backup_app)
@@ -478,6 +480,7 @@ fn apply_platform_install(ready: &Ready) -> Result<(), String> {
         let _ = std::fs::rename(&backup_app, &current_app);
         return Err(format!("cannot install new app bundle: {err}"));
     }
+    log::info!("replaced {}", current_app.display());
     let _ = std::fs::remove_dir_all(&stage_dir);
 
     restart_after_exit(&current_app)

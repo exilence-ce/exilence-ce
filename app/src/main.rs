@@ -144,6 +144,9 @@ fn main() {
         Ok(core) => core,
         Err(error) => {
             log::error!("cannot initialize application core: {error}");
+            eprintln!("cannot initialize application core: {error}");
+            #[cfg(any(windows, target_os = "macos"))]
+            show_start_failure(&error.to_string());
             return;
         }
     };
@@ -257,6 +260,19 @@ fn main() {
     });
 
     runtime.block_on(diagnostics::mark_clean_exit(&core.pool));
+}
+
+/// Shows why the start failed: started from the desktop, Windows and macOS
+/// show stderr nowhere.
+#[cfg(any(windows, target_os = "macos"))]
+fn show_start_failure(message: &str) {
+    let _ = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("Exilence CE NG cannot start")
+        .set_description(message)
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
+    log::info!("showed the start failure in a message box");
 }
 
 async fn open_core(

@@ -42,6 +42,7 @@ pub fn register_scheme() -> io::Result<()> {
     let (cmd_key, _) = scheme_key.create_subkey(r"shell\open\command")?;
     let command = format!("\"{}\" \"%1\"", exe.display());
     cmd_key.set_value("", &command)?;
+    log::info!(r"registered HKCU\{base_path} to run {command}");
     Ok(())
 }
 
@@ -60,13 +61,23 @@ pub fn register_scheme() -> io::Result<()> {
 
     let desktop_name = format!("{}-handler.desktop", auth::DEEP_LINK_SCHEME);
     let mime = format!("x-scheme-handler/{}", auth::DEEP_LINK_SCHEME);
+    let desktop_path = apps_dir.join(&desktop_name);
     match std::process::Command::new("xdg-mime")
         .args(["default", &desktop_name, &mime])
         .status()
     {
-        Ok(status) if status.success() => Ok(()),
+        Ok(status) if status.success() => {
+            log::info!("registered {} for {mime}", desktop_path.display());
+            Ok(())
+        }
         Ok(status) => Err(io::Error::other(format!("xdg-mime exited with {status}"))),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            log::info!(
+                "wrote {}; no xdg-mime to make it the {mime} default",
+                desktop_path.display()
+            );
+            Ok(())
+        }
         Err(error) => Err(error),
     }
 }
@@ -115,7 +126,18 @@ pub fn try_forward_to_existing(data_dir: &Path, deep_link: Option<&str>) -> bool
         return false;
     };
     let payload = deep_link.unwrap_or(SHOW_COMMAND);
-    writeln!(stream, "{payload}").is_ok() && stream.flush().is_ok()
+    let handed = writeln!(stream, "{payload}").and_then(|()| stream.flush());
+    match &handed {
+        Ok(()) => log::info!(
+            "handed {} to the running instance on port {port}; exiting",
+            without_query(payload)
+        ),
+        Err(error) => log::warn!(
+            "cannot hand {} to the running instance on port {port}: {error}",
+            without_query(payload)
+        ),
+    }
+    handed.is_ok()
 }
 
 /// Binds a loopback listener, writes `data_dir/instance.port`, and dispatches
@@ -123,6 +145,7 @@ pub fn try_forward_to_existing(data_dir: &Path, deep_link: Option<&str>) -> bool
 pub fn start_listener(data_dir: &Path, core: Arc<AppCore>) -> io::Result<()> {
     let runtime = core.runtime.clone();
     start_listener_with(data_dir, &runtime, move |line| {
+        log::info!("the running instance received {}", without_query(&line));
         if line == SHOW_COMMAND {
             core.desktop.show_main_window();
         } else {
