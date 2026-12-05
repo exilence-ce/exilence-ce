@@ -302,7 +302,6 @@ impl Harness {
             environment,
             dir.path().to_path_buf(),
             log_dir().to_path_buf(),
-            "gpui-test".to_owned(),
             fakes.channel_choice,
         ))
         .unwrap();

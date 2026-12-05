@@ -94,7 +94,6 @@ fn f17_settings_accept_their_bounds_and_refuse_values_outside() {
             auto_snapshot: Some(true),
             low_confidence_pricing: Some(true),
             exempt_lifeforce_and_markers: Some(true),
-            hardware_acceleration: Some(false),
             ..SettingsPatch::default()
         },
     )
@@ -107,7 +106,6 @@ fn f17_settings_accept_their_bounds_and_refuse_values_outside() {
         total_price_threshold: 5000.0,
         exempt_lifeforce_and_markers: true,
         ui_scale: 150,
-        hardware_acceleration: false,
         ..Settings::default()
     };
     assert_eq!(settings_slice(&harness), expected);
@@ -155,6 +153,30 @@ fn f17_stored_out_of_range_settings_load_as_their_default() {
             ..Settings::default()
         }
     );
+}
+
+#[test]
+fn d7_a_stored_hardware_acceleration_setting_is_ignored() {
+    let harness = Harness::new();
+    block_on(
+        sqlx::query(
+            "INSERT INTO settings (key, value) VALUES \
+             ('hardware_acceleration', 'false'), ('ui_scale', '120')",
+        )
+        .execute(&harness.pool()),
+    )
+    .unwrap();
+    let harness = harness.restart();
+    let settings = settings_slice(&harness);
+    assert_eq!(
+        settings,
+        Settings {
+            ui_scale: 120,
+            ..Settings::default()
+        }
+    );
+    let slice = serde_json::to_value(&settings).unwrap();
+    assert!(slice.get("hardware_acceleration").is_none(), "{slice}");
 }
 
 #[test]

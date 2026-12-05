@@ -182,7 +182,7 @@ One row per item of the Manual column of the per-feature table.
 |---|---|---|---|---|
 | F17.1 | **Tabs**: Net worth, Interface, Custom prices, Advanced. | ☐ | ☐ | ☐ |
 | F17.2 | **UI scale**: Interface scale 50–150 % in steps of 10 applies at once, Reset to default restores 100, kept after a restart. | ☐ | ☐ | ☐ |
-| F17.3 | **Hardware acceleration (D7, D16)**: Settings → Advanced shows the stored value (D16); turning it off applies after a restart, on Windows (no GPU in WebView2) and Linux; hidden on macOS. | ☐ | ☐ | ☐ |
+| F17.3 | **No hardware acceleration (D7, D16)**: no tab of Settings has a hardware-acceleration setting. | ☐ | ☐ | ☐ |
 | F17.4 | **Reset data**: Settings → Advanced → Reset data asks for confirmation, then restarts signed out with default settings; legacy Exilence CE data and the logs stay. Also run the [Reset data check](#reset-data-check). | ☐ | ☐ | ☐ |
 
 #### Reset data check
@@ -226,7 +226,7 @@ Run Reset data and wait for the login screen. Then no `before-reset.txt` and no 
 
 | # | Check | Win | mac | Linux |
 |---|---|---|---|---|
-| F20.1 | **Export dialog**: **Export diagnostics** (Settings and support panel) opens a save dialog; the zip holds logs, version and channel, OS, webview version, settings without secrets, rate-limit state; on Linux also session type, GPU and the `GDK_BACKEND`/`WEBKIT_*` values. No token or password in it. | ☐ | ☐ | ☐ |
+| F20.1 | **Export dialog**: **Export diagnostics** (Settings and support panel) opens a save dialog; the zip holds logs, version and channel, Debug mode, OS and architecture, settings without secrets, rate-limit state; on Linux also session type, Wayland and X11 displays, kernel, GPU and `GDK_BACKEND`. No token or password in it. | ☐ | ☐ | ☐ |
 | F20.2 | **Open log folder**: opens the log directory in the file manager. | ☐ | ☐ | ☐ |
 | F20.3 | **Debug marker**: turning on Debug mode shows `DEBUG` in the toolbar at once; starting with `--debug` or `EXILENCE_LOG` shows it from launch. | ☐ | ☐ | ☐ |
 | F20.4 | **Bug template**: the Bug report link opens this repo's bug form asking for the Diagnostics bundle. | ☐ | ☐ | ☐ |
@@ -248,7 +248,7 @@ Run Reset data and wait for the login screen. Then no `before-reset.txt` and no 
 
 F14 (overlay) and the Linux part of F15 (window rendering, tray, close action) in each environment, with the AppImage of the draft and the [README](../README.md#linux-troubleshooting) rules where named.
 
-Runs before `2.0.0-beta.1`, before `2.0.0`, and in any release that changes the Tauri, wry or WebKitGTK version, the overlay window code, or the `GDK_BACKEND`/`WEBKIT_*` defaults. Desktop environments run in VMs; the NVIDIA row runs on the maintainer's NVIDIA machine.
+Runs before `2.0.0-beta.1`, before `2.0.0`, and in any release that changes the GPUI version or its vendored Linux platform (`vendor/gpui-pre-linux`), the overlay window code, or how the app chooses between Wayland and X11. Desktop environments run in VMs; the NVIDIA row runs on the maintainer's NVIDIA machine.
 
 | Environment | Where | Required | Window renders | Tray | Overlay on top of the game |
 |---|---|---|---|---|---|

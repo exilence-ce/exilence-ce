@@ -3,7 +3,7 @@ Exilence CE NG
 [![Become a Ko-fi](https://shields.io/badge/ko--fi-Buy_me_a_coffee-ff5f5f?logo=ko-fi&style=for-the-badge)](https://ko-fi.com/ExilenceCE)
 ===
 
-Desktop client of Exilence CE: tracks the net worth of your Path of Exile stash, alone or in a Group. Tauri 2 core with a Leptos UI.
+Desktop client of Exilence CE: tracks the net worth of your Path of Exile stash, alone or in a Group. A GPUI app over a Rust core.
 
 ## Contents
 
@@ -43,24 +43,9 @@ The AppImage, `.deb` and `.rpm` run on Linux x64 with glibc 2.39 or newer: Ubunt
 
 ## Linux troubleshooting
 
-### Blank or white window
-
-Exilence CE NG starts with `WEBKIT_DISABLE_DMABUF_RENDERER=1`, which fixes most blank windows on NVIDIA and Mesa drivers; a value you set yourself is kept. If the window is still blank, start the app with compositing off:
-
-```sh
-WEBKIT_DISABLE_COMPOSITING_MODE=1 ./Exilence-CE-NG.AppImage
-```
-
-This has the same effect as turning off **Settings → Advanced → Hardware acceleration**. To keep it off without the variable, store the setting while the app is closed:
-
-```sh
-sqlite3 ~/.local/share/com.exilence.exilence-ce-ng/exilence-ce-ng.db \
-  "INSERT OR REPLACE INTO settings (key, value) VALUES ('hardware_acceleration', 'false')"
-```
-
 ### Net worth overlay on Wayland and tiling window managers
 
-Exilence CE NG starts with `GDK_BACKEND=x11`, so on Wayland it runs through XWayland, where the Net worth overlay can stay on top of the game; a value you set yourself is kept (`GDK_BACKEND=wayland` runs it natively, without an always-on-top overlay). The overlay's window title is always `Exilence CE NG Overlay`. Tiling window managers need rules matched on it:
+On a Wayland session Exilence CE NG runs natively, where the Net worth overlay cannot keep itself on top of the game. Started without `WAYLAND_DISPLAY` it runs through XWayland instead: `env -u WAYLAND_DISPLAY ./Exilence-CE-NG.AppImage`. The overlay's window title is always `Exilence CE NG Overlay`. Tiling window managers need rules matched on it:
 
 Hyprland (0.53 or newer, `hyprland.conf`; adjust `move` to where the overlay should sit):
 

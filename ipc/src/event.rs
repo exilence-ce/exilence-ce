@@ -25,7 +25,7 @@ pub trait Slice: Clone + Default + PartialEq + Serialize + DeserializeOwned + 's
 macro_rules! slices {
     ($($variant:ident => $field:ident: $ty:ty,)*) => {
         /// The name of a state slice. Its `snake_case` form is also the name of
-        /// the Tauri event that carries it.
+        /// the event that carries it.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
         pub enum SliceName {
@@ -36,7 +36,7 @@ macro_rules! slices {
             /// Every slice, in declaration order.
             pub const ALL: &[SliceName] = &[$(SliceName::$variant,)*];
 
-            /// The Tauri event name of this slice.
+            /// The event name of this slice.
             pub const fn event_name(self) -> &'static str {
                 match self {
                     $(SliceName::$variant => stringify!($field),)*
@@ -44,7 +44,7 @@ macro_rules! slices {
             }
         }
 
-        /// What the core pushes to the webviews: one slice, whole, or a toast.
+        /// What the core pushes to its subscribers: one slice, whole, or a toast.
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
         #[serde(tag = "event", content = "value", rename_all = "snake_case")]
         pub enum Event {
@@ -53,7 +53,7 @@ macro_rules! slices {
         }
 
         impl Event {
-            /// The Tauri event name this event is emitted under.
+            /// The name this event is emitted under.
             pub const fn name(&self) -> &'static str {
                 match self {
                     $(Event::$variant(_) => SliceName::$variant.event_name(),)*
@@ -79,7 +79,7 @@ macro_rules! slices {
         }
 
         impl SliceEvent<'_> {
-            /// The Tauri event name this event is emitted under.
+            /// The name this event is emitted under.
             pub const fn name(&self) -> &'static str {
                 match self {
                     $(SliceEvent::$variant(_) => SliceName::$variant.event_name(),)*
@@ -146,7 +146,7 @@ slices! {
     LegacyImport => legacy_import: LegacyImport,
 }
 
-/// The Tauri event name of [`Event::Toast`].
+/// The event name of [`Event::Toast`].
 pub const TOAST_EVENT: &str = "toast";
 
 #[cfg(test)]

@@ -397,7 +397,6 @@ message_keys! {
     SettingsSectionInterface => "settings-section-interface",
     SettingsSectionPrices => "settings-section-prices",
     SettingsSectionReleaseChannel => "settings-section-release-channel",
-    SettingsSectionHardwareAcceleration => "settings-section-hardware-acceleration",
     /// The note on settings marked * (F5).
     SettingsRequiresSnapshot => "settings-requires-snapshot",
     /// Auto-snapshot on/off and its interval: label, value, help (F4).
@@ -423,10 +422,6 @@ message_keys! {
     SettingsUiScale => "settings-ui-scale",
     SettingsUiScaleHelp => "settings-ui-scale-help",
     SettingsUiScaleReset => "settings-ui-scale-reset",
-    /// Hardware acceleration: label, value and note (D7).
-    SettingsHardwareAccelerationLabel => "settings-hardware-acceleration-label",
-    SettingsHardwareAcceleration => "settings-hardware-acceleration",
-    SettingsHardwareAccelerationNote => "settings-hardware-acceleration-note",
     /// Reset data, its description and confirmation (F17).
     SettingsResetData => "settings-reset-data",
     SettingsResetDataDescription => "settings-reset-data-description",

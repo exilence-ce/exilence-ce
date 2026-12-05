@@ -106,8 +106,6 @@ pub struct AppCore {
     pub desktop: Arc<dyn Desktop>,
     pub data_dir: PathBuf,
     pub log_dir: PathBuf,
-    pub runtime_info: String,
-    pub startup_hardware_acceleration: bool,
     pub runtime: tokio::runtime::Handle,
 }
 
@@ -119,7 +117,6 @@ impl AppCore {
         environment: Environment,
         data_dir: PathBuf,
         log_dir: PathBuf,
-        runtime_info: String,
         channel_choice: bool,
     ) -> Result<Arc<Self>, Box<dyn std::error::Error>> {
         // Holds the item detail the start decodes for the first `items` push.
@@ -187,7 +184,6 @@ impl AppCore {
         if let Some(until) = rate_limit.cooldown_until {
             scheduler.set(Deadline::RateLimitCooldownEnd, until);
         }
-        let startup_hardware_acceleration = settings.hardware_acceleration;
         let store = state::Store::new(ipc::Slices {
             update: Update {
                 channel: if channel_choice {
@@ -245,8 +241,6 @@ impl AppCore {
             desktop: environment.desktop,
             data_dir,
             log_dir,
-            runtime_info,
-            startup_hardware_acceleration,
             runtime: tokio::runtime::Handle::current(),
         });
 

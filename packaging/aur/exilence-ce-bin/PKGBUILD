@@ -11,9 +11,10 @@ arch=('x86_64')
 url='https://github.com/exilence-ce/exilence-ce'
 license=('AGPL-3.0-only')
 depends=(
-  'cairo' 'dbus' 'gdk-pixbuf2' 'glib2' 'glibc' 'gtk3' 'libgcc' 'libsoup3' 'webkit2gtk-4.1'
-  # Loaded at runtime: the tray icon, links in the browser, the icon theme.
-  'libayatana-appindicator' 'xdg-utils' 'hicolor-icon-theme'
+  'dbus' 'fontconfig' 'freetype2' 'glibc' 'libgcc' 'libxcb' 'libxkbcommon'
+  'libxkbcommon-x11' 'wayland'
+  # Loaded at runtime: links in the browser, the icon theme.
+  'xdg-utils' 'hicolor-icon-theme'
 )
 provides=("$_pkgname")
 conflicts=("$_pkgname")

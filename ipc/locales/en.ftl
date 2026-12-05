@@ -283,7 +283,6 @@ settings-section-pricing = Pricing settings
 settings-section-interface = General
 settings-section-prices = Prices
 settings-section-release-channel = Release Channel Settings
-settings-section-hardware-acceleration = Hardware Acceleration
 settings-requires-snapshot = * = requires a new snapshot to take effect
 
 settings-auto-snapshot-label = Activate auto snapshotting
@@ -306,10 +305,6 @@ settings-exempt-lifeforce-and-markers-help = Includes Crystallised Lifeforce and
 settings-ui-scale = Interface scale (%)
 settings-ui-scale-help = Sets the UI scale
 settings-ui-scale-reset = Reset to default
-
-settings-hardware-acceleration-label = Enable Hardware Acceleration
-settings-hardware-acceleration = Hardware Acceleration
-settings-hardware-acceleration-note = Applies after { app-title } restarts.
 
 settings-reset-data = Reset Data
 settings-reset-data-description = Deletes all { app-title } data on this computer (Snapshots, settings, window positions), signs you out and restarts { app-title }. Logs and legacy Exilence CE data stay.

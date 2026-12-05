@@ -686,7 +686,7 @@ const fn col_for_ix(col_ix: usize) -> Option<SortCol> {
     }
 }
 
-/// Unified Net Worth view matching original `ui/src/main.rs::NetWorth`.
+/// The Net worth page.
 pub struct DashboardView {
     app_state: Entity<AppState>,
     search_input: Entity<InputState>,

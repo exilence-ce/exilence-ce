@@ -74,8 +74,8 @@ impl Store {
         let _ = self.on_event.set(Box::new(hook));
     }
 
-    /// Runs `f` while holding the event serialization lock (used by Tauri's
-    /// `listen` wrapper so listener registration never races with emits).
+    /// Runs `f` while holding the event serialization lock, so that no event
+    /// goes out while it runs.
     pub fn with_events_lock<T>(&self, f: impl FnOnce() -> T) -> T {
         let _events = self.events();
         f()

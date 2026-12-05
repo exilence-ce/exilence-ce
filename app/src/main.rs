@@ -277,13 +277,11 @@ async fn open_core(
         desktop: Arc::new(GpuiDesktop::new(host_tx)),
         legacy_folders: legacy_folders(Os::CURRENT, &AppDataEnv::from_process()),
     };
-    let runtime_info = format!("gpui {}", env!("CARGO_PKG_VERSION"));
     AppCore::open(
         pool,
         environment,
         data_dir.to_path_buf(),
         log_dir.to_path_buf(),
-        runtime_info,
         updater::channel_choice(),
     )
     .await

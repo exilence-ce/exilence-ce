@@ -452,22 +452,36 @@ fn f20_diagnostics_bundle_holds_logs_versions_system_settings_and_rate_limits() 
     assert_eq!(report["app"]["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(report["app"]["channel"], "latest");
     assert!(report["app"]["debug_mode"].is_boolean());
+    let keys = |value: &Value| -> Vec<String> {
+        let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(keys(&report), ["app", "rate_limit", "settings", "system"]);
     let system = &report["system"];
     assert_eq!(system["os"], std::env::consts::OS);
     assert_eq!(system["arch"], std::env::consts::ARCH);
-    for key in ["os_version", "webview"] {
-        assert!(
-            system[key].as_str().is_some_and(|v| !v.is_empty()),
-            "{key}: {system}"
-        );
-    }
+    assert!(
+        system["os_version"].as_str().is_some_and(|v| !v.is_empty()),
+        "{system}"
+    );
     if cfg!(target_os = "linux") {
+        assert_eq!(keys(system), ["arch", "linux", "os", "os_version"]);
         let linux = &system["linux"];
-        for key in ["session_type", "gdk_backend", "kernel"] {
-            assert!(linux.get(key).is_some(), "{key}: {linux}");
-        }
+        assert_eq!(
+            keys(linux),
+            [
+                "gdk_backend",
+                "gpus",
+                "kernel",
+                "session_type",
+                "wayland_display",
+                "x11_display"
+            ]
+        );
         assert!(linux["gpus"].is_array(), "{linux}");
-        assert!(linux["webkit"].is_object(), "{linux}");
+    } else {
+        assert_eq!(keys(system), ["arch", "os", "os_version"]);
     }
     assert_eq!(report["settings"]["ui_scale"], 120);
     assert_eq!(report["settings"]["release_channel"], "latest");

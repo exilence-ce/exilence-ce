@@ -53,8 +53,8 @@ pub enum Field {
     CustomPrice,
 }
 
-/// The wire's `ErrorReason` (`exilence.proto`), mirrored because `wire` does
-/// not build for WASM.
+/// The wire's `ErrorReason` (`exilence.proto`), mirrored so that `ipc` does
+/// not depend on `wire`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackendReason {
