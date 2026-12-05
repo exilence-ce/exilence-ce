@@ -18,6 +18,7 @@ pub mod links;
 pub mod logging;
 pub mod net_worth;
 pub mod prices;
+pub mod process;
 pub mod profiles;
 pub mod reset;
 pub mod scheduler;

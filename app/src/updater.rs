@@ -480,12 +480,7 @@ fn apply_platform_install(ready: &Ready) -> Result<(), String> {
     }
     let _ = std::fs::remove_dir_all(&stage_dir);
 
-    std::process::Command::new("open")
-        .arg("-n")
-        .arg(&current_app)
-        .spawn()
-        .map_err(|e| format!("cannot relaunch updated app: {e}"))?;
-    Ok(())
+    restart_after_exit(&current_app)
 }
 
 #[cfg(target_os = "linux")]
@@ -518,7 +513,7 @@ fn install_appimage(ready: &Ready) -> Result<(), String> {
     std::fs::rename(&tmp_path, &appimage_path)
         .map_err(|e| format!("cannot replace AppImage: {e}"))?;
     log::info!("replaced {}", appimage_path.display());
-    relaunch_after_exit(&appimage_path)
+    restart_after_exit(&appimage_path)
 }
 
 /// Installs a `.deb` or `.rpm` with its package manager, which asks for the
@@ -556,25 +551,12 @@ fn install_package(ready: &Ready, suffix: &str, command: &[&str]) -> Result<(), 
     if !status.success() {
         return Err(format!("{} exited with {status}", command.join(" ")));
     }
-    relaunch_after_exit(&exe)
+    restart_after_exit(&exe)
 }
 
-/// Starts `program` once this process has exited. Started earlier, it would
-/// find this instance still running and hand over to it (single instance).
-#[cfg(target_os = "linux")]
-fn relaunch_after_exit(program: &std::path::Path) -> Result<(), String> {
-    std::process::Command::new("sh")
-        .args([
-            "-c",
-            r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$2""#,
-            "sh",
-        ])
-        .arg(std::process::id().to_string())
-        .arg(program)
-        .spawn()
-        .map_err(|e| format!("cannot schedule the restart: {e}"))?;
-    log::info!("restarting {} once this process exits", program.display());
-    Ok(())
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn restart_after_exit(app: &std::path::Path) -> Result<(), String> {
+    crate::restart::after_exit(app).map_err(|e| format!("cannot restart {}: {e}", app.display()))
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]

@@ -161,7 +161,14 @@ impl SettingsView {
             let _ = this.update(cx, |view, cx| {
                 view.resetting = false;
                 match res {
-                    Ok(()) => cx.quit(),
+                    Ok(()) => {
+                        if let Err(error) = crate::restart::this_app()
+                            .and_then(|app| crate::restart::after_exit(&app))
+                        {
+                            log::warn!("cannot restart after Reset data: {error}");
+                        }
+                        cx.quit();
+                    }
                     Err(err) => {
                         view.error = Some(view.app_state.read(cx).locale.text(&err.message()));
                         cx.notify();
@@ -991,7 +998,7 @@ impl SettingsView {
                                                 Button::new("confirm-reset")
                                                     .danger()
                                                     .small()
-                                                    .label("Confirm Reset Data & Quit")
+                                                    .label("Confirm Reset Data & Restart")
                                                     .disabled(resetting)
                                                     .loading(resetting)
                                                     .on_click(move |_, _, cx| {
