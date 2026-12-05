@@ -39,6 +39,16 @@ use crate::views::settings::SettingsView;
 use crate::views::snapshots::SnapshotsView;
 use crate::views::tour::{self, TourStep};
 
+/// The navigation drawer's width, open and closed, and the Group drawer's,
+/// at 100 % UI scale.
+const NAV_WIDTH_OPEN: f32 = 240.0;
+const NAV_WIDTH_CLOSED: f32 = 57.0;
+const GROUP_DRAWER_WIDTH: f32 = 460.0;
+/// The narrowest toolbar, at 100 % UI scale, that fits every control with
+/// **Take snapshot**'s label (F15). Narrower, the button shows its icon only,
+/// and the Group drawer covers the page instead of pushing it aside.
+const TOOLBAR_FULL_WIDTH: f32 = 700.0;
+
 /// What's New or Credits (F19).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InfoModal {
@@ -644,7 +654,11 @@ impl ShellView {
     }
 
     fn render_sidebar(&self, route: Route, nav_open: bool, cx: &gpui_kit::App) -> gpui_kit::Div {
-        let nav_width = if nav_open { ui_px(240.) } else { ui_px(57.) };
+        let nav_width = ui_px(if nav_open {
+            NAV_WIDTH_OPEN
+        } else {
+            NAV_WIDTH_CLOSED
+        });
         let nav_toggle_state = self.app_state.clone();
         let mut sidebar = v_flex()
             .w(nav_width)
@@ -927,6 +941,7 @@ impl ShellView {
     fn render_snapshot_controls(
         &self,
         snap: &ShellSnapshot,
+        with_label: bool,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let snap_state = self.app_state.clone();
@@ -947,11 +962,12 @@ impl ShellView {
                 Button::new("take-snapshot")
                     .primary()
                     .small()
-                    .px_3()
                     .border_1()
                     .border_color(rgba(0xffffff33))
                     .icon(IconName::RefreshCw)
-                    .label(take_label.to_uppercase())
+                    .when(with_label, |button| {
+                        button.px_3().label(take_label.to_uppercase())
+                    })
                     .tooltip(take_label)
                     .disabled(!can_snapshot)
                     .on_click(move |_, _, cx| {
@@ -1197,6 +1213,7 @@ impl ShellView {
         &self,
         snap: &ShellSnapshot,
         viewport_w: f32,
+        toolbar_w: f32,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let in_group = snap.group_name.is_some();
@@ -1315,7 +1332,7 @@ impl ShellView {
             )
             .child(toolbar_divider())
             .child(
-                self.render_snapshot_controls(snap, cx)
+                self.render_snapshot_controls(snap, toolbar_w >= TOOLBAR_FULL_WIDTH, cx)
                     .relative()
                     .child(tour::target(TourStep::Snapshot)),
             )
@@ -1381,7 +1398,7 @@ impl ShellView {
 
     /// What's New or Credits over the window, while one is open: the client
     /// repository's markdown, rendered (F19, D11).
-    fn render_info_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_info_modal(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (modal, text) = self.info.as_ref()?;
         let locale = &self.app_state.read(cx).locale;
         let title = locale.key(match modal {
@@ -1423,7 +1440,7 @@ impl ShellView {
                 .child(
                     v_flex()
                         .w(ui_px(560.))
-                        .max_h(ui_px(600.))
+                        .max_h(theme::dialog_height(600., window))
                         .p_5()
                         .gap_3()
                         .rounded_sm()
@@ -1592,7 +1609,7 @@ impl Render for ShellView {
         if login_state != LoginState::SignedIn {
             self.tour = None;
             tour::begin_frame(None, cx);
-            let info_modal = self.render_info_modal(cx);
+            let info_modal = self.render_info_modal(window, cx);
             return v_flex()
                 .relative()
                 .size_full()
@@ -1628,12 +1645,23 @@ impl Render for ShellView {
         let tour_layer = self
             .tour
             .map(|ix| self.render_tour(ix, tour_target, window, cx));
-        let info_modal = self.render_info_modal(cx);
+        let info_modal = self.render_info_modal(window, cx);
         let sidebar = self
             .render_sidebar(snap.route, snap.nav_open, cx)
             .rounded_bl(radii.bottom_left);
         let viewport_w = theme::unscaled(window.viewport_size().width);
-        let toolbar = self.render_toolbar(&snap, viewport_w, cx);
+        let nav_w = if snap.nav_open {
+            NAV_WIDTH_OPEN
+        } else {
+            NAV_WIDTH_CLOSED
+        };
+        let group_pushes = viewport_w - nav_w - GROUP_DRAWER_WIDTH >= TOOLBAR_FULL_WIDTH;
+        let group_w = if group_pushes {
+            GROUP_DRAWER_WIDTH * self.group_progress
+        } else {
+            0.0
+        };
+        let toolbar = self.render_toolbar(&snap, viewport_w, viewport_w - nav_w - group_w, cx);
         let route_view = match snap.route {
             Route::NetWorth => div()
                 .flex_1()
@@ -1646,12 +1674,6 @@ impl Render for ShellView {
                 .child(self.settings.clone())
                 .into_any_element(),
         };
-        let main_col = v_flex()
-            .flex_1()
-            .h_full()
-            .min_w_0()
-            .child(toolbar)
-            .child(route_view);
         let group_target = if self.group_open { 1.0 } else { 0.0 };
         let now = Instant::now();
         let dt = self
@@ -1669,15 +1691,32 @@ impl Render for ShellView {
         let group_title = self.app_state.read(cx).locale.key(MessageKey::GroupOpen);
         let group_drawer = (self.group_progress > 0.005).then(|| {
             div()
-                .w(ui_px(460.0 * self.group_progress))
+                .w(ui_px(GROUP_DRAWER_WIDTH * self.group_progress))
                 .h_full()
                 .overflow_hidden()
                 .flex_shrink_0()
                 .child(
-                    drawer_shell(ui_px(460.), &group_title, cx)
+                    drawer_shell(ui_px(GROUP_DRAWER_WIDTH), &group_title, cx)
                         .child(div().flex_1().min_h_0().child(self.group.clone())),
                 )
         });
+        // Too narrow to push the page aside, the Group drawer covers it below
+        // the toolbar, which keeps every control.
+        let (pushed_group, covering_group) = if group_pushes {
+            (group_drawer, None)
+        } else {
+            (None, group_drawer)
+        };
+        let main_col = v_flex().flex_1().h_full().min_w_0().child(toolbar).child(
+            v_flex()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(route_view)
+                .when_some(covering_group, |area, drawer| {
+                    area.child(drawer.absolute().top_0().right_0().bottom_0())
+                }),
+        );
         let profile_modal_open = self.profiles.read(cx).is_open();
         let snapshots_modal_open = self.snapshots_open;
 
@@ -1697,7 +1736,7 @@ impl Render for ShellView {
                     .min_h_0()
                     .child(sidebar)
                     .child(main_col)
-                    .when_some(group_drawer, |row, d| row.child(d)),
+                    .when_some(pushed_group, |row, d| row.child(d)),
             )
             .when(snap.has_legacy_offer, |root| {
                 root.child(
@@ -1755,7 +1794,7 @@ impl Render for ShellView {
                         .child(
                             v_flex()
                                 .w(ui_px(480.))
-                                .h(ui_px(540.))
+                                .h(theme::dialog_height(540., window))
                                 .p_5()
                                 .gap_3()
                                 .rounded_sm()

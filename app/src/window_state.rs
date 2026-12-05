@@ -36,12 +36,12 @@ pub struct SavedWindow {
     pub min_size: (f32, f32),
 }
 
-/// The main window.
+/// The main window: minimum 840×560 (F15, D32).
 pub const MAIN_WINDOW: SavedWindow = SavedWindow {
     file_name: "window-state.json",
     default_origin: (120.0, 80.0),
     default_size: (1280.0, 800.0),
-    min_size: (640.0, 480.0),
+    min_size: (840.0, 560.0),
 };
 
 /// Saved window bounds and maximized flag.
@@ -148,7 +148,7 @@ impl WindowState {
                 ..TitleBar::title_bar_options()
             }),
             window_bounds: Some(MAIN_WINDOW.window_bounds(self)),
-            window_min_size: Some(gpui_kit::size(px(840.0), px(560.0))),
+            window_min_size: Some(size(px(MAIN_WINDOW.min_size.0), px(MAIN_WINDOW.min_size.1))),
             window_background: crate::theme::window_backdrop(),
             window_decorations: Some(WindowDecorations::Client),
             app_id: Some(APP_ID.to_owned()),
@@ -182,26 +182,30 @@ mod tests {
     }
 
     #[test]
-    fn round_trip_and_clamps_small_sizes() {
+    fn f15_a_saved_state_below_the_minimum_restores_at_840x560() {
         let dir = tempfile::tempdir().unwrap();
         let state = WindowState {
             x: Some(42.0),
             y: Some(84.0),
-            width: 200.0,
-            height: 150.0,
+            width: 640.0,
+            height: 480.0,
             maximized: true,
         };
-        MAIN_WINDOW.save(dir.path(), &state).unwrap();
+        fs::write(
+            dir.path().join(MAIN_WINDOW.file_name),
+            serde_json::to_vec(&state).unwrap(),
+        )
+        .unwrap();
         let loaded = MAIN_WINDOW.load(dir.path());
         assert_eq!(
             loaded,
             WindowState {
-                x: Some(42.0),
-                y: Some(84.0),
-                width: 640.0,
-                height: 480.0,
-                maximized: true,
+                width: 840.0,
+                height: 560.0,
+                ..state
             }
         );
+        let opts = loaded.to_window_options("Exilence CE NG".into());
+        assert_eq!(opts.window_min_size, Some(size(px(840.0), px(560.0))));
     }
 }

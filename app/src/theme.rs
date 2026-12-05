@@ -6,8 +6,8 @@ use std::sync::{LazyLock, PoisonError, RwLock};
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{
-    App, Background, Hsla, Pixels, WindowBackgroundAppearance, linear_color_stop, linear_gradient,
-    px, rgb, rgba,
+    App, Background, Hsla, Pixels, Window, WindowBackgroundAppearance, linear_color_stop,
+    linear_gradient, px, rgb, rgba,
 };
 use ipc::slices::{AccentColor, AppTheme, DEFAULT_GLASS_OPACITY, Settings};
 
@@ -48,6 +48,21 @@ fn scaled(n: f32, pct: u32) -> Pixels {
 
 fn unscale(p: Pixels, pct: u32) -> f32 {
     f32::from(p) * 100.0 / pct as f32
+}
+
+/// The margin between a dialog and the window's edges, at 100 % UI scale.
+const DIALOG_MARGIN: f32 = 16.0;
+
+/// The height of a dialog `height` pixels tall at 100 % UI scale, cut to fit
+/// `window` with a margin above and below (F15): at the minimum window size a
+/// taller dialog keeps its title and buttons, its body scrolling.
+pub fn dialog_height(height: f32, window: &Window) -> Pixels {
+    fitted(height, window.viewport_size().height, ui_scale_pct())
+}
+
+fn fitted(height: f32, viewport: Pixels, pct: u32) -> Pixels {
+    let available = f32::from(viewport) - f32::from(scaled(2.0 * DIALOG_MARGIN, pct));
+    px(f32::from(scaled(height, pct)).min(available))
 }
 
 /// Applies the UI scale `pct` (F17) to every window: the rem size changes
@@ -583,5 +598,15 @@ mod tests {
         assert_eq!(scaled(BASE_REM_PX, 120), px(19.2));
         assert_eq!(unscale(px(1200.), 120), 1000.);
         assert_eq!(scaled(BASE_REM_PX, 50), px(8.));
+    }
+
+    #[test]
+    fn f15_dialogs_fit_a_window_at_its_minimum_height() {
+        // The Profile dialog, 680 px tall, in a 560 px window: 16 px margins.
+        assert_eq!(fitted(680., px(560.), 100), px(528.));
+        assert_eq!(fitted(680., px(1000.), 100), px(680.));
+        // The UI scale grows the dialog and its margins.
+        assert_eq!(fitted(400., px(560.), 150), px(512.));
+        assert_eq!(fitted(300., px(560.), 150), px(450.));
     }
 }
