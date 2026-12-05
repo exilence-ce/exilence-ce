@@ -94,7 +94,8 @@ fn write_linux_desktop_handler(data_home: &Path, exe: &Path) -> io::Result<std::
     Ok(apps_dir)
 }
 
-/// Registers nothing on unsupported platforms.
+/// Registers nothing elsewhere: the macOS bundle declares the scheme in its
+/// `CFBundleURLTypes`.
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn register_scheme() -> io::Result<()> {
     Ok(())
@@ -129,6 +130,21 @@ pub fn start_listener(data_dir: &Path, core: Arc<AppCore>) -> io::Result<()> {
         }
     })
     .map(|_port| ())
+}
+
+/// Hands links the system opened in this app to `auth::open_deep_link`. macOS
+/// delivers `exilence-ce-ng://` links through the application's open-URLs
+/// event, never in the program arguments (D20).
+pub fn open_from_system(core: &Arc<AppCore>, urls: Vec<String>) {
+    for url in urls {
+        log::info!("the system opened {} in this app", without_query(&url));
+        auth::open_deep_link(core, &url);
+    }
+}
+
+/// The link up to its query or fragment: the query holds the authorization code.
+fn without_query(link: &str) -> &str {
+    link.find(['?', '#']).map_or(link, |end| &link[..end])
 }
 
 fn start_listener_with(
@@ -193,6 +209,22 @@ mod tests {
             Some("exilence-ce-ng://auth/callback?code=abc&state=ng-1")
         );
         assert_eq!(extract_deep_link(["exilence-gpui.exe".to_owned()]), None);
+    }
+
+    #[test]
+    fn d20_a_received_link_logs_without_its_query() {
+        assert_eq!(
+            without_query("exilence-ce-ng://auth/callback?code=secret&state=ng-1"),
+            "exilence-ce-ng://auth/callback"
+        );
+        assert_eq!(
+            without_query("exilence-ce-ng://auth/callback#code=secret"),
+            "exilence-ce-ng://auth/callback"
+        );
+        assert_eq!(
+            without_query("exilence-ce-ng://auth"),
+            "exilence-ce-ng://auth"
+        );
     }
 
     #[tokio::test]

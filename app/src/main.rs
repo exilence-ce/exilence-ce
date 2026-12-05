@@ -150,6 +150,8 @@ fn main() {
         Ok(client) => app = app.with_http_client(Arc::new(client)),
         Err(error) => log::warn!("cannot initialize image HTTP client: {error}"),
     }
+    let url_core = Arc::clone(&core);
+    app.on_open_urls(move |urls| deep_link::open_from_system(&url_core, urls));
 
     app.run(move |cx| {
         gpui_kit::init(cx);
