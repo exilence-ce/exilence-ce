@@ -21,9 +21,10 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, WeakEntity,
     Window, div, img, px, rgb, rgba,
 };
+use ipc::Locale;
 use ipc::command::{IssueTemplate, SettingsPatch};
 use ipc::links as allowed_links;
-use ipc::slices::{LoginState, NotificationKind, UpdateState};
+use ipc::slices::{LoginState, NotificationKind, Toast, UpdateState};
 
 use crate::state::{AppState, Route};
 use crate::theme;
@@ -61,8 +62,7 @@ pub struct ShellView {
     group_anim_last: Option<Instant>,
     snapshots_open: bool,
     info_modal: InfoModal,
-    active_toast: Option<(u64, NotificationKind, String, Option<String>)>,
-    toast_gen: u64,
+    toasts: ToastStack,
     _subscription: Subscription,
 }
 
@@ -117,40 +117,85 @@ impl ShellView {
             group_anim_last: None,
             snapshots_open: false,
             info_modal: InfoModal::None,
-            active_toast: None,
-            toast_gen: 0,
+            toasts: ToastStack::default(),
             _subscription,
         }
     }
 
+    /// Shows every toast queued since the last render, each for six seconds.
     fn push_pending_toasts(&mut self, cx: &mut Context<Self>) {
         if self.app_state.read(cx).ui.pending_toasts.is_empty() {
             return;
         }
-        let latest = self.app_state.update(cx, |state, _| {
-            let drained: Vec<_> = state.ui.pending_toasts.drain(..).collect();
-            drained.into_iter().last().map(|toast| {
-                let title = state.locale.text(&toast.message);
-                let desc = toast.description.as_ref().map(|d| state.locale.text(d));
-                (toast.kind, title, desc)
-            })
+        let ids = self.app_state.update(cx, |state, _| {
+            self.toasts
+                .show(state.ui.pending_toasts.drain(..), &state.locale)
         });
-        let Some((kind, title, desc)) = latest else {
-            return;
-        };
-        self.toast_gen += 1;
-        let current_gen = self.toast_gen;
-        self.active_toast = Some((current_gen, kind, title, desc));
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(Duration::from_secs(6)).await;
-            let _ = this.update(cx, |view, cx| {
-                if view.toast_gen == current_gen {
-                    view.active_toast = None;
+        for id in ids {
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(Duration::from_secs(6)).await;
+                let _ = this.update(cx, |view, cx| {
+                    view.toasts.dismiss(id);
                     cx.notify();
-                }
-            });
-        })
-        .detach();
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// The toasts on screen, stacked bottom-left, newest at the bottom.
+    fn render_toasts(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let mut stack = v_flex().absolute().bottom_4().left_4().w(px(340.)).gap_2();
+        for toast in &self.toasts.shown {
+            let (accent, icon) = match toast.kind {
+                NotificationKind::Info => (theme::primary_light(), IconName::Info),
+                NotificationKind::Success => (theme::positive(), IconName::CircleCheck),
+                NotificationKind::Warning => (cx.theme().warning, IconName::TriangleAlert),
+                NotificationKind::Error => (theme::negative(), IconName::CircleAlert),
+            };
+            let id = toast.id;
+            stack = stack.child(
+                h_flex()
+                    .id(("toast", id))
+                    .w_full()
+                    .p_3()
+                    .gap_3()
+                    .items_start()
+                    .rounded_sm()
+                    .bg(theme::modal_bg())
+                    .border_1()
+                    .border_color(theme::border_subtle())
+                    .border_l_4()
+                    .border_color(accent)
+                    .child(Icon::new(icon).size(px(16.)).text_color(accent))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(div().text_xs().font_semibold().child(toast.title.clone()))
+                            .when_some(toast.description.clone(), |col, text| {
+                                col.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme::text_secondary())
+                                        .child(text),
+                                )
+                            }),
+                    )
+                    .child(
+                        Button::new(("dismiss-toast", id))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::X)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.toasts.dismiss(id);
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        stack
     }
 
     fn snapshot(&self, cx: &Context<Self>) -> ShellSnapshot {
@@ -1156,56 +1201,8 @@ impl Render for ShellView {
                         .min_h_0()
                         .child(login::render(&self.app_state, window, cx)),
                 )
-                .when_some(self.active_toast.clone(), |root, (_, kind, title, desc)| {
-                    let (accent, icon) = match kind {
-                        NotificationKind::Info => (theme::primary_light(), IconName::Info),
-                        NotificationKind::Success => (theme::positive(), IconName::CircleCheck),
-                        NotificationKind::Warning => (cx.theme().warning, IconName::TriangleAlert),
-                        NotificationKind::Error => (theme::negative(), IconName::CircleAlert),
-                    };
-                    root.child(
-                        h_flex()
-                            .id("bottom-left-toast")
-                            .absolute()
-                            .bottom_4()
-                            .left_4()
-                            .w(px(340.))
-                            .p_3()
-                            .gap_3()
-                            .items_start()
-                            .rounded_sm()
-                            .bg(theme::modal_bg())
-                            .border_1()
-                            .border_color(theme::border_subtle())
-                            .border_l_4()
-                            .border_color(accent)
-                            .child(Icon::new(icon).size(px(16.)).text_color(accent))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_1()
-                                    .child(div().text_xs().font_semibold().child(title))
-                                    .when_some(desc, |col, text| {
-                                        col.child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(theme::text_secondary())
-                                                .child(text),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                Button::new("dismiss-toast")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::X)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.active_toast = None;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
+                .when(!self.toasts.shown.is_empty(), |root| {
+                    root.child(self.render_toasts(cx))
                 })
                 .into_any_element();
         }
@@ -1443,56 +1440,8 @@ impl Render for ShellView {
                         ),
                 )
             })
-            .when_some(self.active_toast.clone(), |root, (_, kind, title, desc)| {
-                let (accent, icon) = match kind {
-                    NotificationKind::Info => (theme::primary_light(), IconName::Info),
-                    NotificationKind::Success => (theme::positive(), IconName::CircleCheck),
-                    NotificationKind::Warning => (cx.theme().warning, IconName::TriangleAlert),
-                    NotificationKind::Error => (theme::negative(), IconName::CircleAlert),
-                };
-                root.child(
-                    h_flex()
-                        .id("bottom-left-toast")
-                        .absolute()
-                        .bottom_4()
-                        .left_4()
-                        .w(px(340.))
-                        .p_3()
-                        .gap_3()
-                        .items_start()
-                        .rounded_sm()
-                        .bg(theme::modal_bg())
-                        .border_1()
-                        .border_color(theme::border_subtle())
-                        .border_l_4()
-                        .border_color(accent)
-                        .child(Icon::new(icon).size(px(16.)).text_color(accent))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_1()
-                                .child(div().text_xs().font_semibold().child(title))
-                                .when_some(desc, |col, text| {
-                                    col.child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(theme::text_secondary())
-                                            .child(text),
-                                    )
-                                }),
-                        )
-                        .child(
-                            Button::new("dismiss-toast")
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::X)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.active_toast = None;
-                                    cx.notify();
-                                })),
-                        ),
-                )
+            .when(!self.toasts.shown.is_empty(), |root| {
+                root.child(self.render_toasts(cx))
             })
             .into_any_element()
     }
@@ -1581,8 +1530,48 @@ fn rate_pill(
         )
 }
 
+/// A toast on screen until it times out or is dismissed (F18).
+struct ShownToast {
+    id: usize,
+    kind: NotificationKind,
+    title: String,
+    description: Option<String>,
+}
+
+/// The toasts on screen, oldest first.
+#[derive(Default)]
+struct ToastStack {
+    shown: Vec<ShownToast>,
+    next_id: usize,
+}
+
+impl ToastStack {
+    /// Shows each of `toasts`, in order; returns their ids.
+    fn show(&mut self, toasts: impl Iterator<Item = Toast>, locale: &Locale) -> Vec<usize> {
+        toasts
+            .map(|toast| {
+                let id = self.next_id;
+                self.next_id += 1;
+                self.shown.push(ShownToast {
+                    id,
+                    kind: toast.kind,
+                    title: locale.text(&toast.message),
+                    description: toast.description.as_ref().map(|d| locale.text(d)),
+                });
+                id
+            })
+            .collect()
+    }
+
+    fn dismiss(&mut self, id: usize) {
+        self.shown.retain(|toast| toast.id != id);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use ipc::MessageKey;
+
     use super::*;
 
     #[test]
@@ -1612,5 +1601,41 @@ mod tests {
             }
         }
         assert_eq!(p, 0.0);
+    }
+
+    #[test]
+    fn f18_toasts_queued_between_renders_are_all_shown_until_each_is_dismissed() {
+        let locale = Locale::english();
+        let toast = |message: MessageKey| Toast {
+            kind: NotificationKind::Error,
+            message: message.into(),
+            description: None,
+        };
+        let mut stack = ToastStack::default();
+
+        let ids = stack.show(
+            [
+                toast(MessageKey::NotificationSnapshotFailed),
+                toast(MessageKey::NotificationSignedOut),
+            ]
+            .into_iter(),
+            &locale,
+        );
+
+        let titles = |stack: &ToastStack| -> Vec<String> {
+            stack.shown.iter().map(|t| t.title.clone()).collect()
+        };
+        assert_eq!(
+            titles(&stack),
+            [
+                locale.text(&MessageKey::NotificationSnapshotFailed.into()),
+                locale.text(&MessageKey::NotificationSignedOut.into()),
+            ]
+        );
+        stack.dismiss(ids[0]);
+        assert_eq!(
+            titles(&stack),
+            [locale.text(&MessageKey::NotificationSignedOut.into())]
+        );
     }
 }

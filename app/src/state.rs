@@ -3,12 +3,14 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use exilence_core::state::Store;
 use exilence_core::{AppCore, auto_snapshot, charts, diagnostics, settings, state};
-use gpui_kit::{App, AsyncApp, Entity};
+use gpui_kit::{App, AppContext as _, AsyncApp, Entity};
 use ipc::command::SettingsPatch;
 use ipc::currency::{self, NumberFormat};
 use ipc::slices::{NotificationKind, Notifications, Platform, Settings, Toast};
 use ipc::{Event, Locale, MessageKey, SliceName, Slices};
+use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 
@@ -86,13 +88,13 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Creates `AppState` seeded synchronously from `core.store`.
-    pub fn new(
+    /// Creates `AppState` holding `ui`, the slices read by [`start`].
+    fn new(
         core: Arc<AppCore>,
         updater: Arc<Updater>,
         host_tx: mpsc::UnboundedSender<HostCommand>,
+        ui: UiSlices,
     ) -> Self {
-        let ui = UiSlices::from_events(core.store.get(SliceName::ALL));
         let selected_platform = ui.slices.settings.platform;
         Self {
             core,
@@ -170,12 +172,28 @@ impl AppState {
     }
 }
 
-/// Spawns the `core.subscribe()` -> GPUI entity update bridge.
-pub fn start_bridge(app_state: Entity<AppState>, cx: &mut App) {
-    let core = Arc::clone(&app_state.read(cx).core);
-    let mut rx = core.subscribe();
-    let (tx, mut gpui_rx) = mpsc::unbounded_channel::<Vec<Event>>();
+/// Every slice as it is now, and a subscription to every event after it: no
+/// event goes out between the read and the subscribe.
+fn read_and_subscribe(store: &Store) -> (UiSlices, broadcast::Receiver<Event>) {
+    store.with_events_lock(|| {
+        (
+            UiSlices::from_events(store.get(SliceName::ALL)),
+            store.subscribe(),
+        )
+    })
+}
 
+/// Creates the `AppState` entity from the core's slices and spawns the
+/// `core.subscribe()` -> GPUI entity update bridge.
+pub fn start(
+    core: Arc<AppCore>,
+    updater: Arc<Updater>,
+    host_tx: mpsc::UnboundedSender<HostCommand>,
+    cx: &mut App,
+) -> Entity<AppState> {
+    let (ui, mut rx) = read_and_subscribe(&core.store);
+    let app_state = cx.new(|_| AppState::new(Arc::clone(&core), updater, host_tx, ui));
+    let (tx, mut gpui_rx) = mpsc::unbounded_channel::<Vec<Event>>();
     core.spawn({
         let core = Arc::clone(&core);
         async move {
@@ -198,19 +216,23 @@ pub fn start_bridge(app_state: Entity<AppState>, cx: &mut App) {
         }
     });
 
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        while let Some(events) = gpui_rx.recv().await {
-            cx.update(|cx| {
-                app_state.update(cx, |state, cx| {
-                    for event in events {
-                        state.ui.apply(event);
-                    }
-                    cx.notify();
+    cx.spawn({
+        let app_state = app_state.clone();
+        async move |cx: &mut AsyncApp| {
+            while let Some(events) = gpui_rx.recv().await {
+                cx.update(|cx| {
+                    app_state.update(cx, |state, cx| {
+                        for event in events {
+                            state.ui.apply(event);
+                        }
+                        cx.notify();
+                    });
                 });
-            });
+            }
         }
     })
     .detach();
+    app_state
 }
 
 #[cfg(test)]
@@ -240,5 +262,17 @@ mod tests {
             Some("Exile#1234")
         );
         assert_eq!(ui.pending_toasts.len(), 1);
+    }
+
+    #[test]
+    fn a_slice_pushed_after_the_initial_read_reaches_the_app_state() {
+        let store = Store::default();
+        let (mut ui, mut rx) = read_and_subscribe(&store);
+        assert_eq!(ui.slices.session.login, LoginState::default());
+
+        store.update::<Session>(|s| s.login = LoginState::SignedIn);
+        ui.apply(rx.try_recv().unwrap());
+
+        assert_eq!(ui.slices.session.login, LoginState::SignedIn);
     }
 }
