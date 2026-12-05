@@ -48,7 +48,7 @@ One row per item of the Manual column of the per-feature table.
 | F1.1 | **Platform choice**: PC / Xbox / PlayStation offered on the login screen; the choice is remembered after a restart. | ☐ | ☐ | ☐ |
 | F1.2 | **Browser opens**: **Log in with pathofexile.com** opens GGG's consent page in the system browser, asking for stashes, profile and characters. | ☐ | ☐ | ☐ |
 | F1.3 | **Copy link**: **Copy link** puts the authorization URL on the clipboard; pasted into a browser it opens the same consent page and completes the login. | ☐ | ☐ | ☐ |
-| F1.4 | **Deep link into the running app on each OS**: approving brings the already running app to Net worth through `exilence-ce-ng://`, without a second login or a second app window. | ☐ | ☐ | ☐ |
+| F1.4 | **Deep link into the running app on each OS**: approving brings the already running app to Net worth through `exilence-ce-ng://`, without a second login or a second app window. On macOS the log shows `the system opened exilence-ce-ng://… in this app`, without the link's query. | ☐ | ☐ | ☐ |
 | F1.5 | **Error toast**: refusing on the consent page shows an error toast ("The authorization was refused on pathofexile.com.") and returns to the login screen. | ☐ | ☐ | ☐ |
 
 ### F2. Profiles
