@@ -732,24 +732,65 @@ fn d21_profile_options_fail_with_a_toast_without_poe_ninja() {
         .backend(&backend.url)
         .ggg(&ggg.uri())
         .build();
+    let toasts = harness.events(TOAST_EVENT);
 
-    let options = harness
-        .invoke::<GetProfileOptions>(&GetProfileOptionsArgs { league: None })
-        .unwrap();
+    let options = harness.invoke::<GetProfileOptions>(&GetProfileOptionsArgs { league: None });
 
-    assert!(!options.leagues.is_empty());
-    let notifications = harness
-        .core()
-        .store
-        .read(|n: &ipc::slices::Notifications| n.newest.clone());
+    assert!(
+        matches!(options, Err(IpcError::Internal { .. })),
+        "{options:?}"
+    );
+    let toast = next_toast(&toasts);
+    assert_eq!(toast.kind, NotificationKind::Error);
     assert_eq!(
-        notifications
-            .first()
-            .and_then(|n| n.description.as_ref())
-            .map(|d| d.key),
+        toast.message.key,
+        MessageKey::NotificationProfileOptionsFailed
+    );
+    assert_eq!(
+        toast.description.map(|d| d.key),
         Some(MessageKey::ErrorPriceLeagues)
     );
     assert!(harness.profiles_slice().price_leagues.is_empty());
+    assert_eq!(received(&ggg, "/stash/Settlers"), 0, "no stash tabs loaded");
+}
+
+#[test]
+fn d21_profile_options_fail_while_poe_ninja_rate_limits_and_load_once_it_answers() {
+    let backend = FakeBackend::start(signed_in());
+    let ggg = ggg();
+    let ninja = ninja();
+    block_on(
+        Mock::given(path("/poe1/api/economy/leagues"))
+            .respond_with(ResponseTemplate::new(429))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&ninja),
+    );
+    let harness = with_ggg_and_ninja(&backend, &ggg, &ninja);
+    let toasts = harness.events(TOAST_EVENT);
+    let options = || harness.invoke::<GetProfileOptions>(&GetProfileOptionsArgs { league: None });
+
+    assert_eq!(options(), Err(IpcError::NinjaRateLimited));
+    let toast = next_toast(&toasts);
+    assert_eq!(
+        toast.message.key,
+        MessageKey::NotificationProfileOptionsFailed
+    );
+    assert_eq!(
+        toast.description.map(|d| d.key),
+        Some(MessageKey::ErrorNinjaRateLimited)
+    );
+    assert!(harness.profiles_slice().price_leagues.is_empty());
+    assert_eq!(received(&ggg, "/stash/Settlers"), 0, "no stash tabs loaded");
+
+    // Reopening the dialog once poe.ninja answers loads them.
+    let options = options().unwrap();
+    assert_eq!(options.league.as_deref(), Some("Settlers"));
+    assert!(!options.stash_tabs.is_empty());
+    assert_eq!(
+        harness.profiles_slice().price_leagues,
+        ["Settlers", "Standard"]
+    );
 }
 
 #[test]

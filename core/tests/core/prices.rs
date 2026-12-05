@@ -4,6 +4,7 @@
 //! poe.ninja.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::block_on;
 use domain::pricing::PriceEntry;
@@ -11,7 +12,8 @@ use domain::pricing::ninja::{OverviewKind, overviews};
 use exilence_core::prices::{self, CHECK_MS, MAX_AGE_MS};
 use exilence_core::profiles;
 use exilence_core::scheduler::{self, Deadline};
-use ipc::slices::{PriceAvailability, Prices, Session, Status};
+use ipc::TOAST_EVENT;
+use ipc::slices::{Notifications, PriceAvailability, Prices, Session, Status};
 use wiremock::matchers::{any, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -389,6 +391,57 @@ fn f5_a_failure_keeps_the_previous_prices_and_fetched_at_time() {
     let slice = harness.prices_slice();
     assert_eq!(slice.availability, PriceAvailability::Available);
     assert_eq!(slice.fetched_at, Some(fetched_at));
+}
+
+#[test]
+fn f18_a_background_price_load_rate_limited_by_poe_ninja_is_only_logged() {
+    let ninja = ninja_with_prices();
+    let harness = Harness::for_prices(&ninja);
+    loaded(&harness);
+    let (before, fetched_at) = harness.table(LEAGUE).unwrap();
+    let core = harness.core();
+    let notifications = || core.store.read(Notifications::clone);
+    let listed = notifications();
+    let toasts = harness.events(TOAST_EVENT);
+    block_on(async {
+        ninja.reset().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(429))
+            .mount(&ninja)
+            .await;
+    });
+    // A minute check whose load has ended.
+    let check = |ms: i64| {
+        let sent = requests(&ninja).len();
+        harness.check_after(ms);
+        poll(|| (requests(&ninja).len() > sent).then_some(()));
+        poll(|| (harness.prices_slice().availability != PriceAvailability::Loading).then_some(()))
+    };
+
+    check(MAX_AGE_MS);
+    check(CHECK_MS);
+
+    assert_eq!(notifications(), listed);
+    assert!(toasts.recv_timeout(Duration::from_millis(200)).is_err());
+    let (after, still) = harness.table(LEAGUE).unwrap();
+    assert!(Arc::ptr_eq(&before, &after), "the same table");
+    assert_eq!(still, fetched_at);
+    assert_eq!(harness.prices_slice().fetched_at, Some(fetched_at));
+
+    // The next check once poe.ninja answers loads fresh prices.
+    block_on(async {
+        ninja.reset().await;
+        mount_prices(&ninja).await;
+    });
+    harness.check_after(CHECK_MS);
+    let refetched_at = START + MAX_AGE_MS + 2 * CHECK_MS;
+    poll(|| {
+        harness
+            .prices_slice()
+            .fetched_at
+            .filter(|&at| at == refetched_at)
+    });
+    assert_eq!(notifications(), listed);
 }
 
 #[test]

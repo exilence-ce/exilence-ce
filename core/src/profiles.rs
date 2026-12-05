@@ -324,7 +324,8 @@ async fn characters(core: &Arc<AppCore>) -> Result<Vec<ggg::Character>, IpcError
 /// `get_profile_options(league)`: the leagues of the account's characters,
 /// and the stash tabs and characters of `league` (the first league when
 /// `None`), each GGG request through the queue (F7). Loads the price leagues
-/// when the slice has none (D21). A failure shows a toast.
+/// when the slice has none (D21). A failure shows a toast; without price
+/// leagues nothing else loads.
 pub async fn options(
     core: &Arc<AppCore>,
     league: Option<String>,
@@ -335,18 +336,22 @@ pub async fn options(
         Err(error) => return Err(auth::action_failed(core, title, error).await),
     };
     if let Err(error) = price_leagues(core).await {
-        log::warn!("the price leagues did not load: {error}");
-        let detail = if error.is_rate_limited() {
-            MessageKey::ErrorNinjaRateLimited
+        log::warn!("{}: the price leagues did not load: {error}", title.id());
+        let (detail, error) = if error.is_rate_limited() {
+            (
+                MessageKey::ErrorNinjaRateLimited,
+                IpcError::NinjaRateLimited,
+            )
         } else {
-            MessageKey::ErrorPriceLeagues
+            (MessageKey::ErrorPriceLeagues, internal(error))
         };
-        state::push(
+        state::notify(
             core,
-            NotificationKind::Warning,
+            NotificationKind::Error,
             title.into(),
             Some(detail.into()),
         );
+        return Err(error);
     }
     let leagues = core.characters.leagues();
     let Some(league) = league.or_else(|| leagues.first().cloned()) else {

@@ -96,6 +96,17 @@ pub fn build_new_profile(
     })
 }
 
+/// The price league the form shows: `selected`, else poe.ninja's first.
+/// Never a GGG league (D21): without price leagues it stays empty and the
+/// form cannot be saved.
+fn preselected_price_league(selected: &str, price_leagues: &[String]) -> String {
+    if selected.is_empty() {
+        price_leagues.first().cloned().unwrap_or_default()
+    } else {
+        selected.to_owned()
+    }
+}
+
 fn parse_tab_colour(hex: &str) -> Hsla {
     let clean = hex.trim().trim_start_matches('#');
     u32::from_str_radix(clean, 16)
@@ -158,16 +169,10 @@ impl ProfilesView {
         self.creating = true;
         self.editing_id = None;
         self.selected_league.clear();
-        self.selected_price_league = self
-            .app_state
-            .read(cx)
-            .ui
-            .slices
-            .profiles
-            .price_leagues
-            .first()
-            .cloned()
-            .unwrap_or_default();
+        self.selected_price_league = preselected_price_league(
+            "",
+            &self.app_state.read(cx).ui.slices.profiles.price_leagues,
+        );
         self.selected_tabs.clear();
         self.selected_character = None;
         self.include_equipment = false;
@@ -236,18 +241,10 @@ impl ProfilesView {
                         {
                             view.selected_league = league.clone();
                         }
-                        if view.selected_price_league.is_empty() {
-                            view.selected_price_league = view
-                                .app_state
-                                .read(cx)
-                                .ui
-                                .slices
-                                .profiles
-                                .price_leagues
-                                .first()
-                                .cloned()
-                                .unwrap_or_else(|| view.selected_league.clone());
-                        }
+                        view.selected_price_league = preselected_price_league(
+                            &view.selected_price_league,
+                            &view.app_state.read(cx).ui.slices.profiles.price_leagues,
+                        );
                         view.options = Some(opts);
                     }
                     Err(err) => {
@@ -731,11 +728,6 @@ impl Render for ProfilesView {
             .as_ref()
             .map(|o| o.characters.clone())
             .unwrap_or_default();
-        let price_choices = if price_leagues.is_empty() {
-            leagues.clone()
-        } else {
-            price_leagues
-        };
         let has_character = self.selected_character.is_some();
 
         v_flex()
@@ -799,7 +791,7 @@ impl Render for ProfilesView {
                         ),
                 ),
             )
-            .child(self.render_price_league_field(&price_choices, cx))
+            .child(self.render_price_league_field(&price_leagues, cx))
             .child(self.render_league_field(&leagues, cx))
             .child(self.render_tabs_field(&tabs, cx))
             .child(self.render_character_field(&characters, cx))
@@ -903,5 +895,19 @@ mod tests {
     fn random_profile_name_generates_two_words() {
         let name = random_profile_name();
         assert_eq!(name.split_whitespace().count(), 2);
+    }
+
+    #[test]
+    fn d21_without_price_leagues_no_price_league_is_preselected_and_saving_fails() {
+        let ninja = ["Settlers".to_owned(), "Standard".to_owned()];
+        assert_eq!(preselected_price_league("", &ninja), "Settlers");
+        assert_eq!(preselected_price_league("Standard", &ninja), "Standard");
+
+        let none = preselected_price_league("", &[]);
+        assert_eq!(none, "");
+        assert_eq!(
+            build_new_profile("Main", "Settlers", &none, &[], None, false, false).unwrap_err(),
+            "Select a price league."
+        );
     }
 }
