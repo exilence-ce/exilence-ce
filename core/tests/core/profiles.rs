@@ -7,7 +7,7 @@ use exilence_core::scheduler::Deadline;
 use exilence_core::session_start;
 use ipc::command::{NewProfile, ProfileOptions, StashTab};
 use ipc::slices::{NotificationKind, Notifications, Profile, Profiles, Session};
-use ipc::{Field, IpcError, MessageKey, TOAST_EVENT};
+use ipc::{Field, IpcError, MessageKey};
 use tonic::{Code, Status};
 use wire::v1::ErrorReason;
 use wiremock::matchers::{method, path};
@@ -165,7 +165,7 @@ fn f2_first_login_creates_profile_1_with_the_first_two_tabs_of_the_first_league(
     backend.script_start_sessions([session(Vec::new(), "")]);
     let (ggg, ninja) = (ggg(), ninja());
     let harness = with_ggg_and_ninja(&backend, &ggg, &ninja);
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     block_on(session_start::run(&harness.core()));
 
@@ -288,7 +288,7 @@ fn f2_create_profile_creates_it_without_tabs_and_switches_to_it() {
         .backend(&backend.url)
         .profiles(&[wire_profile("p1", "Settlers")], "p1")
         .build();
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     block_on(exilence_core::profiles::create(
         &harness.core,
@@ -339,7 +339,7 @@ fn f2_create_profile_creates_it_without_tabs_and_switches_to_it() {
 fn f2_a_blank_profile_name_is_an_inline_error() {
     let backend = FakeBackend::start(signed_in());
     let harness = Harness::with_login().backend(&backend.url).build();
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     let error = block_on(exilence_core::profiles::create(
         &harness.core,
@@ -546,7 +546,7 @@ fn d26_profile_changes_fail_with_a_toast_when_the_backend_cannot_be_reached() {
         .profiles(&p1_and_p2(), "p1")
         .build();
     let before = (harness.stored_profiles(), harness.profiles_slice());
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     for (title, result) in every_profile_change(&harness) {
         assert_eq!(result, Err(IpcError::Offline), "{title:?}");
@@ -599,7 +599,7 @@ fn d25_a_superseded_profile_change_takes_the_client_offline_until_restarted() {
         .backend(&backend.url)
         .profiles(&p1_and_p2(), "p1")
         .build();
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     let changes = every_profile_change(&harness);
     for (title, result) in &changes {
@@ -700,7 +700,7 @@ fn f2_f7_profile_options_are_rate_limited_during_a_cooldown() {
     });
     let ninja = ninja();
     let harness = with_ggg_and_ninja(&backend, &ggg, &ninja);
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
     let options = || block_on(exilence_core::profiles::options(&harness.core, None));
 
     assert_eq!(options(), Err(IpcError::RateLimited { seconds_left: 300 }));
@@ -730,7 +730,7 @@ fn d21_profile_options_fail_with_a_toast_without_poe_ninja() {
         .backend(&backend.url)
         .ggg(&ggg.uri())
         .build();
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     let options = block_on(exilence_core::profiles::options(&harness.core, None));
 
@@ -765,7 +765,7 @@ fn d21_profile_options_fail_while_poe_ninja_rate_limits_and_load_once_it_answers
             .mount(&ninja),
     );
     let harness = with_ggg_and_ninja(&backend, &ggg, &ninja);
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
     let options = || block_on(exilence_core::profiles::options(&harness.core, None));
 
     assert_eq!(options(), Err(IpcError::NinjaRateLimited));
@@ -798,7 +798,7 @@ fn f2_profile_1_waits_for_the_backend_and_retries_it_silently() {
     backend.script_profile_failures([Status::unavailable("backend down")]);
     let (ggg, ninja) = (ggg(), ninja());
     let harness = with_ggg_and_ninja(&backend, &ggg, &ninja);
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     // The characters are known when the backend part's `StartSession`
     // finds no Profile; the GGG part waits for that answer. Then both parts
@@ -851,7 +851,7 @@ fn f2_profile_1_is_made_active_by_the_retry_when_its_activation_failed() {
     ]);
     let (ggg, ninja) = (ggg(), ninja());
     let harness = with_ggg_and_ninja(&backend, &ggg, &ninja);
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     // The characters are known when the backend part's `StartSession`
     // finds no Profile: `profile 1` is created, but cannot be activated.

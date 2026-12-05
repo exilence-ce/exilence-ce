@@ -9,7 +9,7 @@
 //! that change, and the slice would keep the older value.
 
 use std::marker::PhantomData;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, MutexGuard};
 
 use ipc::slices::{Notification, NotificationKind, Notifications, Toast};
 use ipc::{Event, Message, Slice, SliceName, Slices};
@@ -19,9 +19,6 @@ use crate::AppCore;
 
 /// Capacity of the state broadcast channel.
 const EVENT_CHANNEL_CAPACITY: usize = 256;
-
-/// Synchronous hook invoked while `Store::events` is held.
-type EventHook = Box<dyn Fn(&Event) + Send + Sync>;
 
 /// The push lock of slice `S`, managed by the core once per slice that is
 /// computed from other state: one push of `S` at a time, so a push never
@@ -47,7 +44,6 @@ pub struct Store {
     /// Held while an event goes out so updates arrive in causal order.
     events: Mutex<()>,
     tx: broadcast::Sender<Event>,
-    on_event: OnceLock<EventHook>,
 }
 
 impl Default for Store {
@@ -64,14 +60,7 @@ impl Store {
             slices: Mutex::new(slices),
             events: Mutex::default(),
             tx,
-            on_event: OnceLock::new(),
         }
-    }
-
-    /// Registers a synchronous event hook called under the `events` lock
-    /// whenever a slice or toast event is emitted.
-    pub fn set_on_event(&self, hook: impl Fn(&Event) + Send + Sync + 'static) {
-        let _ = self.on_event.set(Box::new(hook));
     }
 
     /// Runs `f` while holding the event serialization lock, so that no event
@@ -109,20 +98,13 @@ impl Store {
             change(slice);
             slices.event(S::NAME)
         };
-        if let Some(hook) = self.on_event.get() {
-            hook(&event);
-        }
         let _ = self.tx.send(event);
     }
 
     /// Broadcasts a transient toast without modifying a slice.
     pub fn send_toast(&self, toast: Toast) {
         let _events = self.events();
-        let event = Event::Toast(toast);
-        if let Some(hook) = self.on_event.get() {
-            hook(&event);
-        }
-        let _ = self.tx.send(event);
+        let _ = self.tx.send(Event::Toast(toast));
     }
 
     fn lock(&self) -> MutexGuard<'_, Slices> {
@@ -173,16 +155,6 @@ pub fn notify(
     if let Some(t) = toast_too {
         toast(core, t);
     }
-}
-
-/// [`notify`], alias preserved for existing callers.
-pub fn push(
-    core: &AppCore,
-    kind: NotificationKind,
-    message: Message,
-    description: Option<Message>,
-) {
-    notify(core, kind, message, description);
 }
 
 /// Shows a transient toast (F18).

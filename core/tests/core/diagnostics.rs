@@ -132,7 +132,7 @@ fn ggg_refusing(marker: &str) -> MockServer {
 fn f20_debug_mode_toggles_at_once_and_stays_on_across_a_restart() {
     let _debug = DebugMode::take();
     let harness = Harness::new();
-    let statuses = harness.events(SliceName::Status.event_name());
+    let statuses = harness.events(SliceName::Status);
     assert!(!harness.status().debug_mode);
     let id = uuid::Uuid::now_v7();
 
@@ -325,7 +325,7 @@ fn f20_tokens_code_state_authorization_and_group_passwords_never_reach_the_log_o
             ..Fakes::default()
         });
         debug_mode(&harness, debug);
-        let sessions = harness.events(SliceName::Session.event_name());
+        let sessions = harness.events(SliceName::Session);
 
         // Sign-in: the deep link's code and state, the verifier sent with
         // them, and the session and access tokens answered.

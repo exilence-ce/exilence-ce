@@ -1,16 +1,15 @@
-//! [`IpcError`], the error of every command.
+//! [`IpcError`], the error of every core call.
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use wire::v1::ErrorReason;
 
 use crate::message::{Message, MessageKey};
 
-/// Why a command failed. The UI uses it only for inline form errors (Group
+/// Why a core call failed. The UI uses it only for inline form errors (Group
 /// name and password, Profile name); everything else reaches the user through
 /// the core's notifications and toasts.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IpcError {
     /// A GGG request would exceed the rate limit (F7).
     RateLimited { seconds_left: u64 },
@@ -29,15 +28,14 @@ pub enum IpcError {
     Superseded,
     /// A form field holds an invalid value.
     Validation { field: Field, key: MessageKey },
-    /// The backend refused the call.
-    Backend { reason: BackendReason },
+    /// The backend refused the call, for the reason of its `ErrorDetail`.
+    Backend { reason: ErrorReason },
     /// Anything else; the correlation ID finds it in the log (F20).
     Internal { correlation_id: String },
 }
 
 /// A form field with inline validation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Field {
     GroupName,
     GroupPassword,
@@ -54,21 +52,19 @@ pub enum Field {
     CustomPrice,
 }
 
-/// The wire's `ErrorReason` (`exilence.proto`), mirrored so that `ipc` does
-/// not depend on `wire`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BackendReason {
-    Unspecified,
-    SessionExpired,
-    Superseded,
-    GggRefreshFailed,
-    GroupNameTaken,
-    GroupNotFound,
-    WrongPassword,
-    NotInGroup,
-    InvalidArgument,
-    GggAuthFailed,
+/// The message of a backend refusal.
+fn backend_message(reason: ErrorReason) -> MessageKey {
+    match reason {
+        ErrorReason::SessionExpired => MessageKey::ErrorSessionExpired,
+        ErrorReason::Superseded => MessageKey::ErrorSuperseded,
+        ErrorReason::GggRefreshFailed => MessageKey::ErrorGggRefreshFailed,
+        ErrorReason::GroupNameTaken => MessageKey::ErrorGroupNameTaken,
+        ErrorReason::GroupNotFound => MessageKey::ErrorGroupNotFound,
+        ErrorReason::WrongPassword => MessageKey::ErrorWrongPassword,
+        ErrorReason::NotInGroup => MessageKey::ErrorNotInGroup,
+        ErrorReason::GggAuthFailed => MessageKey::ErrorGggAuthFailed,
+        ErrorReason::Unspecified | ErrorReason::InvalidArgument => MessageKey::ErrorBackend,
+    }
 }
 
 impl IpcError {
@@ -85,25 +81,9 @@ impl IpcError {
             Self::SessionExpired => MessageKey::ErrorSessionExpired.into(),
             Self::Superseded => MessageKey::ErrorSuperseded.into(),
             Self::Validation { key, .. } => (*key).into(),
-            Self::Backend { reason } => reason.message_key().into(),
+            Self::Backend { reason } => backend_message(*reason).into(),
             Self::Internal { correlation_id } => Message::new(MessageKey::ErrorInternal)
                 .arg("correlation_id", correlation_id.as_str()),
-        }
-    }
-}
-
-impl BackendReason {
-    fn message_key(self) -> MessageKey {
-        match self {
-            Self::SessionExpired => MessageKey::ErrorSessionExpired,
-            Self::Superseded => MessageKey::ErrorSuperseded,
-            Self::GggRefreshFailed => MessageKey::ErrorGggRefreshFailed,
-            Self::GroupNameTaken => MessageKey::ErrorGroupNameTaken,
-            Self::GroupNotFound => MessageKey::ErrorGroupNotFound,
-            Self::WrongPassword => MessageKey::ErrorWrongPassword,
-            Self::NotInGroup => MessageKey::ErrorNotInGroup,
-            Self::GggAuthFailed => MessageKey::ErrorGggAuthFailed,
-            Self::Unspecified | Self::InvalidArgument => MessageKey::ErrorBackend,
         }
     }
 }
@@ -129,30 +109,3 @@ impl fmt::Display for IpcError {
 }
 
 impl std::error::Error for IpcError {}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn serializes_as_tagged_data_without_text() {
-        let error = IpcError::Validation {
-            field: Field::GroupPassword,
-            key: MessageKey::ErrorWrongPassword,
-        };
-        let json = serde_json::to_string(&error).unwrap();
-        assert_eq!(
-            json,
-            r#"{"kind":"validation","field":"group_password","key":"error-wrong-password"}"#
-        );
-        assert_eq!(serde_json::from_str::<IpcError>(&json).unwrap(), error);
-        assert_eq!(
-            serde_json::to_string(&IpcError::RateLimited { seconds_left: 12 }).unwrap(),
-            r#"{"kind":"rate_limited","seconds_left":12}"#
-        );
-        assert_eq!(
-            IpcError::NinjaRateLimited.message(),
-            Message::from(MessageKey::ErrorNinjaRateLimited)
-        );
-    }
-}

@@ -507,7 +507,7 @@ async fn finish(
 ) -> Result<(), IpcError> {
     match done {
         Ok(()) => {
-            state::push(core, NotificationKind::Success, succeeded.into(), None);
+            state::notify(core, NotificationKind::Success, succeeded.into(), None);
             Ok(())
         }
         Err(error) => Err(auth::action_failed(core, title, error).await),
@@ -698,7 +698,7 @@ pub async fn create_first(core: &Arc<AppCore>) {
                 "{FIRST_PROFILE_NAME} was not created ({}); retrying in 45 s",
                 description.key.id()
             );
-            state::push(
+            state::notify(
                 core,
                 NotificationKind::Error,
                 MessageKey::NotificationSessionStartFailed.into(),
@@ -770,7 +770,7 @@ async fn create_first_held(core: &Arc<AppCore>) -> Result<(), FirstProfileError>
         .map_err(|error| data(internal(error)))?;
     push(core).await;
     log::info!("created {FIRST_PROFILE_NAME}");
-    state::push(
+    state::notify(
         core,
         NotificationKind::Success,
         MessageKey::NotificationProfileCreated.into(),

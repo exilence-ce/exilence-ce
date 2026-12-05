@@ -68,7 +68,7 @@ pub async fn export(core: &AppCore, row_keys: &[String]) -> Result<(), IpcError>
         }
         Err(error) => {
             let error = internal(format!("cannot export the item table: {error}"));
-            state::push(
+            state::notify(
                 core,
                 NotificationKind::Error,
                 MessageKey::NotificationCsvExportFailed.into(),

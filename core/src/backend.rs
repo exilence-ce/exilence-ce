@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use http_body::{Frame, SizeHint};
 use ipc::slices::{NotificationKind, Session};
-use ipc::{BackendReason, IpcError, MessageKey};
+use ipc::{IpcError, MessageKey};
 use prost::Message;
 use tonic::body::Body;
 use tonic::codec::CompressionEncoding;
@@ -265,11 +265,9 @@ pub fn ipc_error(status: &Status) -> IpcError {
         return match ErrorReason::try_from(detail.reason) {
             Ok(ErrorReason::SessionExpired) => IpcError::SessionExpired,
             Ok(ErrorReason::Superseded) => IpcError::Superseded,
-            Ok(reason) => IpcError::Backend {
-                reason: backend_reason(reason),
-            },
+            Ok(reason) => IpcError::Backend { reason },
             Err(_) => IpcError::Backend {
-                reason: BackendReason::Unspecified,
+                reason: ErrorReason::Unspecified,
             },
         };
     }
@@ -300,28 +298,13 @@ pub fn superseded(core: &Arc<AppCore>) {
     }
     log::warn!("superseded by another login of the account: no backend calls until restart");
     core.store.update::<Session>(|s| s.superseded = true);
-    state::push(
+    state::notify(
         core,
         NotificationKind::Warning,
         MessageKey::ErrorSuperseded.into(),
         None,
     );
     crate::group_connection::superseded(core);
-}
-
-fn backend_reason(reason: ErrorReason) -> BackendReason {
-    match reason {
-        ErrorReason::Unspecified => BackendReason::Unspecified,
-        ErrorReason::SessionExpired => BackendReason::SessionExpired,
-        ErrorReason::Superseded => BackendReason::Superseded,
-        ErrorReason::GggRefreshFailed => BackendReason::GggRefreshFailed,
-        ErrorReason::GroupNameTaken => BackendReason::GroupNameTaken,
-        ErrorReason::GroupNotFound => BackendReason::GroupNotFound,
-        ErrorReason::WrongPassword => BackendReason::WrongPassword,
-        ErrorReason::NotInGroup => BackendReason::NotInGroup,
-        ErrorReason::InvalidArgument => BackendReason::InvalidArgument,
-        ErrorReason::GggAuthFailed => BackendReason::GggAuthFailed,
-    }
 }
 
 /// A wire time as Unix milliseconds.
@@ -346,7 +329,7 @@ mod tests {
                 ErrorReason::GggAuthFailed.into()
             )),
             IpcError::Backend {
-                reason: BackendReason::GggAuthFailed
+                reason: ErrorReason::GggAuthFailed
             }
         );
         assert_eq!(
@@ -359,7 +342,7 @@ mod tests {
         assert_eq!(
             ipc_error(&with_reason(Code::Unknown, 999)),
             IpcError::Backend {
-                reason: BackendReason::Unspecified
+                reason: ErrorReason::Unspecified
             }
         );
         assert_eq!(ipc_error(&Status::unavailable("down")), IpcError::Offline);

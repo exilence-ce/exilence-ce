@@ -58,7 +58,7 @@ async fn store_clean_exit(pool: &SqlitePool, clean: bool) -> sqlx::Result<()> {
 /// unexpectedly, pointing to Export diagnostics.
 pub fn notify_crash(core: &AppCore) {
     log::warn!("the last session ended unexpectedly");
-    state::push(
+    state::notify(
         core,
         NotificationKind::Warning,
         MessageKey::NotificationLastSessionCrashed.into(),
@@ -117,7 +117,7 @@ pub async fn export(core: &AppCore) -> Result<(), IpcError> {
             log::info!("Diagnostics bundle saved to {}", path.display());
             let message = Message::new(MessageKey::NotificationDiagnosticsExported)
                 .arg("path", path.display().to_string());
-            state::push(core, NotificationKind::Success, message, None);
+            state::notify(core, NotificationKind::Success, message, None);
             Ok(())
         }
         Err(error) => {
@@ -145,7 +145,7 @@ pub fn open_log_folder(core: &AppCore) -> Result<(), IpcError> {
 }
 
 fn notify_failure(core: &AppCore, title: MessageKey, error: &IpcError) {
-    state::push(
+    state::notify(
         core,
         NotificationKind::Error,
         title.into(),

@@ -71,7 +71,7 @@ fn f19_a_missing_changelog_fails_without_text() {
 fn f19_tour_completes_once_and_opens_whats_new_only_the_first_time() {
     let harness = Harness::new();
     assert!(!settings_slice(&harness).tour_completed);
-    let events = harness.events(SliceName::Settings.event_name());
+    let events = harness.events(SliceName::Settings);
 
     assert!(block_on(exilence_core::onboarding::complete_tour(&harness.core)).unwrap());
 

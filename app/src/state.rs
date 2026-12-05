@@ -145,7 +145,7 @@ impl AppState {
         self.core.spawn(async move {
             if let Err(error) = updater.install(&core, &host_tx).await {
                 log::error!("installing update failed: {error}");
-                state::push(
+                state::notify(
                     &core,
                     NotificationKind::Error,
                     MessageKey::TitleBarUpdateReady.into(),

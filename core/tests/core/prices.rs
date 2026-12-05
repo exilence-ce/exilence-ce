@@ -12,7 +12,6 @@ use domain::pricing::ninja::{OverviewKind, overviews};
 use exilence_core::prices::{self, CHECK_MS, MAX_AGE_MS};
 use exilence_core::profiles;
 use exilence_core::scheduler::{self, Deadline};
-use ipc::TOAST_EVENT;
 use ipc::slices::{Notifications, PriceAvailability, Prices, Session, Status};
 use wiremock::matchers::{any, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -402,7 +401,7 @@ fn f18_a_background_price_load_rate_limited_by_poe_ninja_is_only_logged() {
     let core = harness.core();
     let notifications = || core.store.read(Notifications::clone);
     let listed = notifications();
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
     block_on(async {
         ninja.reset().await;
         Mock::given(any())

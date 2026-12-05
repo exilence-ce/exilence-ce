@@ -12,7 +12,7 @@ use ipc::slices::{
     Charts, NetWorth, NotificationKind, Notifications, Point, PriceAvailability, Prices, Session,
     Status,
 };
-use ipc::{Event, IpcError, MessageKey, TOAST_EVENT};
+use ipc::{Event, IpcError, MessageKey, SliceName};
 use prost::Message as _;
 use tonic::Status as GrpcStatus;
 use wire::v1::{SnapshotBody, TabKind};
@@ -258,8 +258,8 @@ fn f3_d26_a_snapshot_counts_children_and_the_character_and_shows_its_total_witho
         200.0,
     ))
     .unwrap();
-    let statuses = setup.harness.events("status");
-    let toasts = setup.harness.events(TOAST_EVENT);
+    let statuses = setup.harness.events(SliceName::Status);
+    let toasts = setup.harness.toasts();
 
     setup.take_and_wait();
 
@@ -441,7 +441,7 @@ fn f3_f7_a_ggg_error_fails_the_snapshot_with_a_toast_and_a_cooldown_blocks_the_n
             .mount(&setup.ggg)
             .await;
     });
-    let toasts = setup.harness.events(TOAST_EVENT);
+    let toasts = setup.harness.toasts();
 
     setup.take_and_wait();
 
@@ -664,7 +664,7 @@ fn d26_a_failed_upload_is_invisible_solo_and_a_later_one_carries_the_new_definit
     let backend = FakeBackend::start(signed_in());
     backend.script_upload_failures([GrpcStatus::internal("boom")]);
     let setup = Setup::ready(Some(&backend), ggg_with_stash(Duration::ZERO));
-    let toasts = setup.harness.events(TOAST_EVENT);
+    let toasts = setup.harness.toasts();
 
     setup.take_and_wait();
 

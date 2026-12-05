@@ -249,7 +249,7 @@ fn ggg_failed(core: &AppCore, description: Message) {
         "the session's GGG data did not load ({}); retrying in 45 s",
         description.key.id()
     );
-    state::push(
+    state::notify(
         core,
         NotificationKind::Error,
         MessageKey::NotificationSessionStartFailed.into(),

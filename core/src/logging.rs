@@ -105,8 +105,7 @@ fn apply_level() {
 /// the `ninja` crate with the request lines of [`ninja::http::send`]), so
 /// other crates' detail never floods the log.
 fn wanted(level: Level, target: &str, max: LevelFilter) -> bool {
-    let app = target.starts_with("exilence_ce_ng")
-        || target.starts_with("exilence_core")
+    let app = target.starts_with("exilence_core")
         || target.starts_with("exilence_gpui")
         || target == "ninja"
         || target.starts_with("ninja::");
@@ -301,7 +300,7 @@ mod tests {
 
     #[test]
     fn f20_debug_mode_adds_the_apps_own_debug_events_only() {
-        let app = "exilence_ce_ng_lib::ggg";
+        let app = "exilence_core::ggg";
         assert!(wanted(Level::Info, "hyper", LevelFilter::Info));
         assert!(!wanted(Level::Debug, app, LevelFilter::Info));
         assert!(wanted(Level::Debug, app, LevelFilter::Debug));

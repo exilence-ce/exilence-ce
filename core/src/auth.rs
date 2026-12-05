@@ -11,12 +11,12 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
 use ipc::command::SettingsPatch;
 use ipc::slices::{LoginState, NotificationKind, Platform, Session, Settings};
-use ipc::{BackendReason, IpcError, Message, MessageKey};
+use ipc::{IpcError, Message, MessageKey};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use tokio::sync::watch;
 use url::Url;
-use wire::v1::{Account, RefreshGggTokenRequest, SignInRequest, SignOutRequest};
+use wire::v1::{Account, ErrorReason, RefreshGggTokenRequest, SignInRequest, SignOutRequest};
 
 use crate::AppCore;
 use crate::backend;
@@ -168,7 +168,7 @@ pub async fn start_login(core: &AppCore, platform: Platform) -> Result<(), IpcEr
     log::info!("login started, opening the consent page");
     if let Err(error) = core.auth.desktop.open_url(&url) {
         log::warn!("the browser did not open: {error}");
-        state::push(
+        state::notify(
             core,
             NotificationKind::Error,
             MessageKey::ErrorBrowserNotOpened.into(),
@@ -186,7 +186,7 @@ pub fn copy_login_link(core: &AppCore) {
         Ok(()) => log::info!("login link copied"),
         Err(error) => {
             log::warn!("the login link could not be copied: {error}");
-            state::push(
+            state::notify(
                 core,
                 NotificationKind::Error,
                 MessageKey::ErrorClipboard.into(),
@@ -262,7 +262,7 @@ async fn sign_in(core: &Arc<AppCore>, code: String, verifier: String) {
                 s.login = LoginState::SignedIn;
                 s.account_name = Some(account_name);
             });
-            state::push(
+            state::notify(
                 core,
                 NotificationKind::Success,
                 MessageKey::NotificationLoginSucceeded.into(),
@@ -419,7 +419,7 @@ async fn refresh(core: &Arc<AppCore>) -> Result<(), IpcError> {
             return Err(match backend::failure(core, &status) {
                 IpcError::SessionExpired
                 | IpcError::Backend {
-                    reason: BackendReason::GggRefreshFailed,
+                    reason: ErrorReason::GggRefreshFailed,
                 } => {
                     log::warn!("the GGG token refresh was refused");
                     send_to_login(core).await;
@@ -467,7 +467,7 @@ pub(crate) async fn action_failed(
     match &error {
         IpcError::Validation { .. } => {}
         IpcError::SessionExpired => send_to_login(core).await,
-        _ => state::push(
+        _ => state::notify(
             core,
             NotificationKind::Error,
             title.into(),
@@ -493,7 +493,7 @@ pub async fn send_to_login(core: &Arc<AppCore>) {
         log::error!("cannot delete the Login: {error}");
     }
     signed_out(core);
-    state::push(
+    state::notify(
         core,
         NotificationKind::Error,
         MessageKey::ErrorSessionExpired.into(),
@@ -514,7 +514,7 @@ pub async fn sign_out(core: &Arc<AppCore>) -> Result<(), IpcError> {
     let forgotten = forget_login(core).await;
     if let Err(error) = &forgotten {
         log::error!("sign-out failed: {error}");
-        state::push(
+        state::notify(
             core,
             NotificationKind::Error,
             MessageKey::NotificationSignOutFailed.into(),
@@ -523,7 +523,7 @@ pub async fn sign_out(core: &Arc<AppCore>) -> Result<(), IpcError> {
     }
     forgotten?;
     signed_out(core);
-    state::push(
+    state::notify(
         core,
         NotificationKind::Success,
         MessageKey::NotificationSignedOut.into(),
@@ -651,7 +651,7 @@ fn failed(core: &AppCore, description: Message) {
             s.login = LoginState::SignedOut;
         }
     });
-    state::push(
+    state::notify(
         core,
         NotificationKind::Error,
         MessageKey::NotificationLoginFailed.into(),

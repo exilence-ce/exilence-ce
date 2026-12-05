@@ -167,7 +167,7 @@ fn cooldown_after(first: ResponseTemplate) -> u64 {
     let clock = FakeClock::new();
     let server = ggg_answering(first);
     let harness = Harness::with_ggg(&server.uri(), clock.clone());
-    let pushed = harness.events(SliceName::RateLimit.event_name());
+    let pushed = harness.events(SliceName::RateLimit);
 
     let seconds = seconds_left(harness.stash("a"));
     let until = START + seconds as i64 * 1000;

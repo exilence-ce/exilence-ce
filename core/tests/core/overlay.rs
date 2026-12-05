@@ -32,8 +32,8 @@ fn f14_d12_overlay_values_update_after_snapshots_on_currency_change_and_income_r
     let clock = setup.harness.fakes.clock.clone();
     insert_snapshot(&setup, "after-start", START + MINUTE / 2, 100.0);
 
-    let net_worth = setup.harness.events(SliceName::NetWorth.event_name());
-    let settings = setup.harness.events(SliceName::Settings.event_name());
+    let net_worth = setup.harness.events(SliceName::NetWorth);
+    let settings = setup.harness.events(SliceName::Settings);
 
     // After a Snapshot: the new total and income.
     clock.advance(MINUTE);
