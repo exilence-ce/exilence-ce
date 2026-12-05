@@ -1,12 +1,12 @@
 //! Sign-in (F1, D18, D20) and its notifications and toasts (F18), against
 //! the fake backend.
 
+use super::block_on;
 use std::sync::mpsc;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
 use exilence_core::auth;
-use ipc::command::{CopyLoginLink, NoArgs, StartLogin, StartLoginArgs};
 use ipc::slices::{LoginState, NotificationKind, Notifications, Platform, Session, Settings};
 use ipc::{BackendReason, Event, IpcError, MessageKey, SliceName, TOAST_EVENT};
 use sha2::{Digest, Sha256};
@@ -40,8 +40,7 @@ pub(super) fn param(url: &str, name: &str) -> String {
 
 impl Harness {
     pub(super) fn start_login(&self, platform: Platform) -> String {
-        self.invoke::<StartLogin>(&StartLoginArgs { platform })
-            .unwrap();
+        block_on(exilence_core::auth::start_login(&self.core, platform)).unwrap();
         self.desktop.opened.lock().unwrap().last().unwrap().clone()
     }
 
@@ -81,7 +80,7 @@ fn d18_d20_each_login_attempt_has_pkce_s256_and_a_fresh_ng_state() {
 
     let first = harness.start_login(Platform::Xbox);
     let second = harness.start_login(Platform::Xbox);
-    harness.invoke::<CopyLoginLink>(&NoArgs {}).unwrap();
+    exilence_core::auth::copy_login_link(&harness.core);
 
     for url in [&first, &second] {
         assert!(

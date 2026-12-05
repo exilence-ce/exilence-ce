@@ -7,9 +7,7 @@ use super::block_on;
 use exilence_core::slot;
 use exilence_core::snapshot::{self as snapshot_store, BODIES_KEPT, SNAPSHOTS_KEPT};
 use exilence_core::{profiles, session_start};
-use ipc::command::{
-    CancelSnapshot, NoArgs, PriceKey, ResetIncome, SetCustomPrice, SetCustomPriceArgs, TakeSnapshot,
-};
+use ipc::command::PriceKey;
 use ipc::slices::{
     Charts, NetWorth, NotificationKind, Notifications, Point, PriceAvailability, Prices, Session,
     Status,
@@ -199,7 +197,7 @@ impl Setup {
     }
 
     pub(super) fn take(&self) -> Result<(), IpcError> {
-        self.harness.invoke::<TakeSnapshot>(&NoArgs {})
+        block_on(exilence_core::snapshot::start(&self.harness.core))
     }
 
     /// Takes a Snapshot and waits until it has ended.
@@ -240,27 +238,26 @@ fn f3_d26_a_snapshot_counts_children_and_the_character_and_shows_its_total_witho
     // A custom price at the Snapshot's start applies (F6).
     let (table, _) = setup.harness.core().price_tables.get(LEAGUE).unwrap();
     let divine = table.iter().find(|p| p.key.name == "Divine Orb").unwrap();
-    setup
-        .harness
-        .invoke::<SetCustomPrice>(&SetCustomPriceArgs {
-            price_league: LEAGUE.to_owned(),
-            key: PriceKey {
-                name: divine.key.name.clone(),
-                icon: divine.key.icon.clone(),
-                frame_type: divine.key.frame_type,
-                variant: divine.key.variant.clone(),
-                links: divine.key.links,
-                quality: divine.key.quality,
-                level: divine.key.level,
-                ilvl: divine.key.ilvl,
-                tier: divine.key.tier,
-                corrupted: divine.key.corrupted,
-                elder: divine.key.elder,
-                shaper: divine.key.shaper,
-            },
-            value: 200.0,
-        })
-        .unwrap();
+    block_on(exilence_core::prices::set_custom_price(
+        &setup.harness.core,
+        LEAGUE,
+        PriceKey {
+            name: divine.key.name.clone(),
+            icon: divine.key.icon.clone(),
+            frame_type: divine.key.frame_type,
+            variant: divine.key.variant.clone(),
+            links: divine.key.links,
+            quality: divine.key.quality,
+            level: divine.key.level,
+            ilvl: divine.key.ilvl,
+            tier: divine.key.tier,
+            corrupted: divine.key.corrupted,
+            elder: divine.key.elder,
+            shaper: divine.key.shaper,
+        },
+        200.0,
+    ))
+    .unwrap();
     let statuses = setup.harness.events("status");
     let toasts = setup.harness.events(TOAST_EVENT);
 
@@ -379,7 +376,7 @@ fn f3_start_conditions() {
     let ninja = ninja_with_prices();
     let harness = Harness::for_prices(&ninja);
     assert_eq!(
-        harness.invoke::<TakeSnapshot>(&NoArgs {}),
+        block_on(exilence_core::snapshot::start(&harness.core)),
         Err(IpcError::NotReady)
     );
 
@@ -421,7 +418,7 @@ fn f3_start_conditions() {
     });
     assert!(!harness.core().store.read(|s: &Session| s.league_has_tabs));
     assert_eq!(
-        harness.invoke::<TakeSnapshot>(&NoArgs {}),
+        block_on(exilence_core::snapshot::start(&harness.core)),
         Err(IpcError::NotReady)
     );
 }
@@ -468,7 +465,7 @@ fn f3_cancel_stops_the_snapshot_saves_nothing_clears_the_status_and_keeps_the_ta
     // The selected tabs as the refreshed list has them.
     poll(|| (received(&setup.ggg, "/stash/Settlers") == 2).then_some(()));
 
-    setup.harness.invoke::<CancelSnapshot>(&NoArgs {}).unwrap();
+    exilence_core::snapshot::cancel(&setup.harness.core);
     setup.wait_until_ended();
 
     assert!(
@@ -648,7 +645,7 @@ fn f8_income_is_recalculated_after_each_snapshot_and_reset_starts_its_window() {
     assert_eq!(net_worth.sparkline, [1.0, 100.0, 329.0]);
     assert_eq!(net_worth.income, 229.0, "the two since the start");
 
-    setup.harness.invoke::<ResetIncome>(&NoArgs {}).unwrap();
+    block_on(exilence_core::net_worth::reset_income(&setup.harness.core));
     assert_eq!(setup.read(|n: &NetWorth| n.income), 0.0);
     insert_snapshot(&setup, "after-reset", START + MINUTE + MINUTE / 2, 300.0);
     // A push without a Snapshot keeps the income.

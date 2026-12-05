@@ -4,11 +4,11 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use exilence_core::state::Store;
-use exilence_core::{AppCore, auto_snapshot, charts, diagnostics, settings, state};
+use exilence_core::{AppCore, settings, state};
 use gpui_kit::{App, AppContext as _, AsyncApp, Entity};
 use ipc::command::SettingsPatch;
 use ipc::currency::{self, NumberFormat};
-use ipc::slices::{NotificationKind, Notifications, Platform, Settings, Toast};
+use ipc::slices::{NotificationKind, Platform, Toast};
 use ipc::{Event, Locale, MessageKey, SliceName, Slices};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -122,38 +122,19 @@ impl AppState {
         format!("{value} {suffix}")
     }
 
-    /// Persists `patch`, updates `Settings` slice, and notifies auto-snapshot.
+    /// Stores `patch` and applies it ([`settings::update`]).
     pub fn update_settings(&self, patch: SettingsPatch) {
         let core = Arc::clone(&self.core);
         self.core.spawn(async move {
-            let entries = match settings::save(&core.pool, &patch).await {
-                Ok(entries) => entries,
-                Err(error) => {
-                    log::warn!("updating settings failed: {error}");
-                    return;
-                }
-            };
-            let old = core.store.read(Settings::clone);
-            let mut merged = Ok(());
-            core.store
-                .update::<Settings>(|s| merged = settings::merge(s, entries));
-            if let Err(error) = merged {
-                log::warn!("merging settings failed: {error}");
-                return;
-            }
-            auto_snapshot::settings_changed(&core, &old);
-            if let Some(on) = patch.debug_mode {
-                diagnostics::set_debug_mode(&core, on);
-            }
-            if patch.chart_time_span.is_some() {
-                charts::push(&core).await;
+            if let Err(error) = settings::update(&core, patch).await {
+                log::warn!("updating settings failed: {error}");
             }
         });
     }
 
     /// Marks all notifications as read.
     pub fn mark_notifications_read(&self) {
-        self.core.store.update::<Notifications>(|n| n.unread = 0);
+        state::mark_notifications_read(&self.core);
     }
 
     /// Installs a downloaded update and restarts into it.

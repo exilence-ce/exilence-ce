@@ -5,10 +5,7 @@
 use super::block_on;
 use exilence_core::github::{self, REPOSITORY};
 use exilence_core::links;
-use ipc::command::{
-    CompleteTour, GetChangelog, GetCredits, IssueTemplate, NoArgs, OpenIssueTemplate,
-    OpenIssueTemplateArgs,
-};
+use ipc::command::IssueTemplate;
 use ipc::slices::Settings;
 use ipc::{IpcError, SliceName};
 use wiremock::matchers::{method, path};
@@ -48,10 +45,13 @@ fn f19_changelog_and_credits_come_from_the_client_repository() {
     let harness = with_github(&github);
 
     assert_eq!(
-        harness.invoke::<GetChangelog>(&NoArgs {}).unwrap(),
+        block_on(exilence_core::onboarding::changelog(&harness.core)).unwrap(),
         CHANGELOG
     );
-    assert_eq!(harness.invoke::<GetCredits>(&NoArgs {}).unwrap(), CREDITS);
+    assert_eq!(
+        block_on(exilence_core::onboarding::credits(&harness.core)).unwrap(),
+        CREDITS
+    );
 }
 
 #[test]
@@ -60,10 +60,10 @@ fn f19_a_missing_changelog_fails_without_text() {
     let github = block_on(mock_server());
     let harness = with_github(&github);
 
-    let error = harness.invoke::<GetChangelog>(&NoArgs {}).unwrap_err();
+    let error = block_on(exilence_core::onboarding::changelog(&harness.core)).unwrap_err();
     assert!(matches!(error, IpcError::Internal { .. }), "{error:?}");
     // No GitHub at all.
-    let error = Harness::new().invoke::<GetCredits>(&NoArgs {}).unwrap_err();
+    let error = block_on(exilence_core::onboarding::credits(&Harness::new().core)).unwrap_err();
     assert!(matches!(error, IpcError::Internal { .. }), "{error:?}");
 }
 
@@ -73,7 +73,7 @@ fn f19_tour_completes_once_and_opens_whats_new_only_the_first_time() {
     assert!(!settings_slice(&harness).tour_completed);
     let events = harness.events(SliceName::Settings.event_name());
 
-    assert!(harness.invoke::<CompleteTour>(&NoArgs {}).unwrap());
+    assert!(block_on(exilence_core::onboarding::complete_tour(&harness.core)).unwrap());
 
     let expected = Settings {
         tour_completed: true,
@@ -85,19 +85,17 @@ fn f19_tour_completes_once_and_opens_whats_new_only_the_first_time() {
         .unwrap();
     assert_eq!(event, ipc::Event::Settings(expected.clone()));
     // A retaken tour does not open What's New again, also after a restart.
-    assert!(!harness.invoke::<CompleteTour>(&NoArgs {}).unwrap());
+    assert!(!block_on(exilence_core::onboarding::complete_tour(&harness.core)).unwrap());
     let harness = harness.restart();
     assert_eq!(settings_slice(&harness), expected);
-    assert!(!harness.invoke::<CompleteTour>(&NoArgs {}).unwrap());
+    assert!(!block_on(exilence_core::onboarding::complete_tour(&harness.core)).unwrap());
 }
 
 #[test]
 fn d11_support_panel_opens_the_client_repository_issue_templates() {
     let harness = Harness::new();
     for template in [IssueTemplate::FeatureRequest, IssueTemplate::BugReport] {
-        harness
-            .invoke::<OpenIssueTemplate>(&OpenIssueTemplateArgs { template })
-            .unwrap();
+        exilence_core::github::open_issue_template(&harness.core, template).unwrap();
     }
     assert_eq!(
         *harness.desktop.opened.lock().unwrap(),

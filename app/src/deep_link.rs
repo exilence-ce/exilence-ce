@@ -280,7 +280,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn linux_desktop_handler_writes_expected_exec_and_mime_type() {
+    fn f1_appimage_desktop_handler_opens_deep_links() {
         let dir = tempfile::tempdir().unwrap();
         let exe = Path::new("/tmp/exilence-gpui");
         let apps_dir = write_linux_desktop_handler(dir.path(), exe).unwrap();
@@ -297,5 +297,19 @@ mod tests {
                 .lines()
                 .any(|l| l == "MimeType=x-scheme-handler/exilence-ce-ng;")
         );
+    }
+
+    /// The desktop entry of the `.deb`, the `.rpm` and the AUR packages
+    /// opens login links (F1) with the binary they install.
+    #[test]
+    fn f1_package_desktop_entry_opens_deep_links() {
+        let entry = include_str!("../../packaging/linux/exilence-ce-ng.desktop");
+        for line in [
+            "Exec=exilence-ce-ng %u",
+            "Icon=exilence-ce-ng",
+            &format!("MimeType=x-scheme-handler/{};", auth::DEEP_LINK_SCHEME),
+        ] {
+            assert!(entry.lines().any(|l| l == line), "{line} missing:\n{entry}");
+        }
     }
 }

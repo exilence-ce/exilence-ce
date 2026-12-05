@@ -5,11 +5,8 @@
 
 use super::block_on;
 use exilence_core::{auth, profiles};
-use ipc::command::{
-    CheckGroupName, CheckGroupNameArgs, CreateGroup, CreateGroupArgs, GroupForm, JoinGroup,
-    JoinGroupArgs, LeaveGroup, NoArgs, SetPlayerSelected, SetPlayerSelectedArgs,
-};
-use ipc::command::{SettingsPatch, UpdateSettings, UpdateSettingsArgs};
+use ipc::command::GroupForm;
+use ipc::command::SettingsPatch;
 use ipc::slices::{
     Charts, Group, GroupMember, Items, NetWorth, NotificationKind, Notifications, TimeSpan,
 };
@@ -147,9 +144,11 @@ fn form(name: &str, password: &str) -> GroupForm {
 }
 
 pub(super) fn join(harness: &Harness, name: &str, password: &str) -> Result<(), IpcError> {
-    harness.invoke::<JoinGroup>(&JoinGroupArgs {
-        group: form(name, password),
-    })
+    block_on(exilence_core::group::enter(
+        &harness.core,
+        exilence_core::group::Entry::Join,
+        form(name, password),
+    ))
 }
 
 pub(super) fn group(harness: &Harness) -> Group {
@@ -182,12 +181,11 @@ fn stored_definitions(harness: &Harness) -> Vec<(i64, bool)> {
 }
 
 pub(super) fn select(harness: &Harness, account_id: &str, selected: bool) {
-    harness
-        .invoke::<SetPlayerSelected>(&SetPlayerSelectedArgs {
-            account_id: account_id.to_owned(),
-            selected,
-        })
-        .unwrap();
+    block_on(exilence_core::group::set_player_selected(
+        &harness.core,
+        account_id,
+        selected,
+    ));
 }
 
 #[test]
@@ -266,9 +264,11 @@ fn f13_f18_name_and_password_refusals_show_on_their_fields_and_a_refused_name_al
         (Field::GroupName, MessageKey::ErrorGroupNameRequired)
     );
     assert_eq!(
-        field(harness.invoke::<CreateGroup>(&CreateGroupArgs {
-            group: form("Rich Exiles123", "12345"),
-        })),
+        field(block_on(exilence_core::group::enter(
+            &harness.core,
+            exilence_core::group::Entry::Create,
+            form("Rich Exiles123", "12345")
+        ))),
         (Field::GroupPassword, MessageKey::ErrorGroupPasswordTooShort)
     );
     assert!(backend.group_calls().is_empty());
@@ -287,9 +287,11 @@ fn f13_f18_name_and_password_refusals_show_on_their_fields_and_a_refused_name_al
         (Field::GroupName, MessageKey::ErrorGroupNotFound)
     );
     assert_eq!(
-        field(harness.invoke::<CreateGroup>(&CreateGroupArgs {
-            group: form("Rich Exiles123", ""),
-        })),
+        field(block_on(exilence_core::group::enter(
+            &harness.core,
+            exilence_core::group::Entry::Create,
+            form("Rich Exiles123", "")
+        ))),
         (Field::GroupName, MessageKey::ErrorGroupNameTaken)
     );
     // F18: a refused name also toasts, a wrong password only shows on its
@@ -313,11 +315,11 @@ fn f13_f18_name_and_password_refusals_show_on_their_fields_and_a_refused_name_al
     // The name check on blur.
     backend.script_group_names([true, false]);
     let check = |name: &str| {
-        harness
-            .invoke::<CheckGroupName>(&CheckGroupNameArgs {
-                name: name.to_owned(),
-            })
-            .unwrap()
+        block_on(exilence_core::group::check_name(
+            &harness.core,
+            name.to_owned(),
+        ))
+        .unwrap()
     };
     assert!(check(" rich exiles123 "));
     assert!(!check("Fine Farmers100"));
@@ -336,7 +338,7 @@ fn f13_group_actions_are_busy_while_the_operation_slot_is_taken() {
     let held = core.slot.try_hold().unwrap();
     assert_eq!(join(&harness, "Rich Exiles123", ""), Err(IpcError::Busy));
     assert_eq!(
-        harness.invoke::<LeaveGroup>(&NoArgs {}),
+        block_on(exilence_core::group::leave(&harness.core)),
         Err(IpcError::Busy)
     );
     drop(held);
@@ -348,11 +350,12 @@ fn f13_relayed_members_and_snapshots_update_the_combined_net_worth_by_selection(
     let backend = FakeBackend::start(signed_in());
     let harness = signed_in_harness(&backend);
     backend.script_group_syncs([Ok(group_sync("Rich Exiles123", vec![bar(Vec::new())]))]);
-    harness
-        .invoke::<CreateGroup>(&CreateGroupArgs {
-            group: form("Rich Exiles123", ""),
-        })
-        .unwrap();
+    block_on(exilence_core::group::enter(
+        &harness.core,
+        exilence_core::group::Entry::Create,
+        form("Rich Exiles123", ""),
+    ))
+    .unwrap();
     assert_eq!(net_worth(&harness).total, 1100.0);
 
     // A later player appears unselected.
@@ -463,11 +466,12 @@ fn d15_combined_income_counts_every_snapshot_of_the_last_hour() {
         .unwrap();
     }
     backend.script_group_syncs([Ok(group_sync("Rich Exiles123", vec![bar(Vec::new())]))]);
-    harness
-        .invoke::<CreateGroup>(&CreateGroupArgs {
-            group: form("Rich Exiles123", ""),
-        })
-        .unwrap();
+    block_on(exilence_core::group::enter(
+        &harness.core,
+        exilence_core::group::Entry::Create,
+        form("Rich Exiles123", ""),
+    ))
+    .unwrap();
     // Own: 100c 10 minutes ago minus 60c 50 minutes ago; Bar has one Snapshot.
     assert_eq!(net_worth(&harness).income, 40.0);
 }
@@ -509,7 +513,7 @@ fn f13_leave_group_closes_the_stream_and_returns_to_solo() {
     // A failed leave keeps the Group, with a toast.
     backend.script_group_failures([tonic::Status::unavailable("down")]);
     assert_eq!(
-        harness.invoke::<LeaveGroup>(&NoArgs {}),
+        block_on(exilence_core::group::leave(&harness.core)),
         Err(IpcError::Offline)
     );
     assert_eq!(group(&harness).name.as_deref(), Some("Rich Exiles123"));
@@ -517,7 +521,7 @@ fn f13_leave_group_closes_the_stream_and_returns_to_solo() {
     assert_eq!(failed.kind, NotificationKind::Error);
     assert_eq!(failed.message.key, MessageKey::NotificationGroupLeaveFailed);
 
-    harness.invoke::<LeaveGroup>(&NoArgs {}).unwrap();
+    block_on(exilence_core::group::leave(&harness.core)).unwrap();
 
     assert_eq!(backend.group_calls().last(), Some(&GroupCall::Leave));
     assert_eq!(group(&harness), Group::default());
@@ -832,14 +836,14 @@ fn d14_d15_group_charts_and_items_follow_the_selection_and_time_span() {
     );
 
     // The time span cuts every series.
-    harness
-        .invoke::<UpdateSettings>(&UpdateSettingsArgs {
-            patch: SettingsPatch {
-                chart_time_span: Some(TimeSpan::Day),
-                ..SettingsPatch::default()
-            },
-        })
-        .unwrap();
+    block_on(exilence_core::settings::update(
+        &harness.core,
+        SettingsPatch {
+            chart_time_span: Some(TimeSpan::Day),
+            ..SettingsPatch::default()
+        },
+    ))
+    .unwrap();
     poll(|| (charts(&harness).time_span == TimeSpan::Day).then_some(()));
     assert_eq!(
         net_worth_lines(&harness),
@@ -874,7 +878,7 @@ fn d14_d15_group_charts_and_items_follow_the_selection_and_time_span() {
     assert!(shown.rows.is_empty() && shown.comparison_rows.is_empty());
 
     // Leaving returns to the account's own views.
-    harness.invoke::<LeaveGroup>(&NoArgs {}).unwrap();
+    block_on(exilence_core::group::leave(&harness.core)).unwrap();
     assert_eq!(net_worth_lines(&harness), [line("profile 1", &[100.0])]);
     let shown = items(&harness);
     assert!(!shown.group_combined);

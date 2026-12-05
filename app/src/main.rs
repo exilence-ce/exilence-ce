@@ -96,6 +96,13 @@ fn base_dirs() -> reset::BaseDirs {
     }
 }
 
+/// Whether closing the main window quits the app (F15): with the close
+/// action Exit, or without a tray to bring the window back. Otherwise the
+/// window closes and the app goes on in the tray.
+fn quits_on_close(has_tray: bool, exit_action: ExitAction) -> bool {
+    !has_tray || exit_action == ExitAction::Exit
+}
+
 fn open_main_window(
     app_state: Entity<AppState>,
     data_dir: &Path,
@@ -115,13 +122,14 @@ fn open_main_window(
                 log::warn!("cannot save window state: {error}");
             }
             let state = state_for_close.read(cx);
-            if !has_tray || state.ui.slices.settings.exit_action == ExitAction::Exit {
+            if quits_on_close(has_tray, state.ui.slices.settings.exit_action) {
                 let _ = state.host_tx.send(HostCommand::Quit);
             }
             true
         });
         cx.new(|cx| ShellView::new(app_state, window, cx))
     })?;
+    log::info!("main window open");
     Ok(handle)
 }
 
@@ -354,7 +362,21 @@ async fn open_core(
 
 #[cfg(test)]
 mod tests {
+    use ipc::slices::Settings;
+
     use super::*;
+
+    #[test]
+    fn f15_closing_the_main_window_hides_it_to_the_tray_by_default() {
+        assert!(!quits_on_close(true, Settings::default().exit_action));
+    }
+
+    #[test]
+    fn f15_closing_the_main_window_quits_when_the_exit_action_is_exit() {
+        assert!(quits_on_close(true, ExitAction::Exit));
+        // Without a tray nothing could bring the window back.
+        assert!(quits_on_close(false, Settings::default().exit_action));
+    }
 
     #[test]
     fn data_dir_matches_tauri_identifier() {

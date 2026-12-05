@@ -8,7 +8,7 @@ use super::block_on;
 use exilence_core::clock::Clock;
 use exilence_core::scheduler::{self, Deadline};
 use exilence_core::{auth, auto_snapshot, session_start};
-use ipc::command::{CancelSnapshot, NoArgs, SettingsPatch};
+use ipc::command::SettingsPatch;
 use ipc::slices::Status;
 
 use super::snapshot::{Setup, ggg_with_stash};
@@ -162,7 +162,7 @@ fn f4_a_cancelled_snapshot_is_due_an_interval_later() {
     update_settings(harness, auto(true));
     harness.fakes.clock.advance(60_000);
     setup.take().unwrap();
-    harness.invoke::<CancelSnapshot>(&NoArgs {}).unwrap();
+    exilence_core::snapshot::cancel(&harness.core);
     setup.wait_until_ended();
     assert!(setup.snapshots().is_empty());
     assert_eq!(due(harness), Some(now(harness) + INTERVAL_MS));

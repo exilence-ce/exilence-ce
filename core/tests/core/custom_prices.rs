@@ -4,10 +4,7 @@
 
 use super::block_on;
 use exilence_core::prices;
-use ipc::command::{
-    GetPriceTable, GetPriceTableArgs, PriceKey, PriceTableRow, RemoveCustomPrice,
-    RemoveCustomPriceArgs, SetCustomPrice, SetCustomPriceArgs,
-};
+use ipc::command::{PriceKey, PriceTableRow};
 use ipc::{Field, IpcError, MessageKey};
 
 use wiremock::matchers::any;
@@ -21,9 +18,7 @@ const OTHER_LEAGUE: &str = "Standard";
 
 impl Harness {
     fn price_table(&self, league: &str) -> Result<Vec<PriceTableRow>, IpcError> {
-        self.invoke::<GetPriceTable>(&GetPriceTableArgs {
-            price_league: league.to_owned(),
-        })
+        block_on(exilence_core::prices::price_table(&self.core, league))
     }
 
     /// The key of `name` in `LEAGUE`'s price table.
@@ -48,18 +43,20 @@ impl Harness {
     }
 
     fn set_custom_price(&self, league: &str, key: &PriceKey, value: f64) -> Result<(), IpcError> {
-        self.invoke::<SetCustomPrice>(&SetCustomPriceArgs {
-            price_league: league.to_owned(),
-            key: key.clone(),
+        block_on(exilence_core::prices::set_custom_price(
+            &self.core,
+            league,
+            key.clone(),
             value,
-        })
+        ))
     }
 
     fn remove_custom_price(&self, league: &str, key: &PriceKey) -> Result<(), IpcError> {
-        self.invoke::<RemoveCustomPrice>(&RemoveCustomPriceArgs {
-            price_league: league.to_owned(),
-            key: key.clone(),
-        })
+        block_on(exilence_core::prices::remove_custom_price(
+            &self.core,
+            league,
+            key.clone(),
+        ))
     }
 }
 

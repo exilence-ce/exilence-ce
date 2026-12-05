@@ -1,10 +1,11 @@
 //! The Net worth overlay (F14): the slices it shows reaching subscribers
 //! after Snapshots, on currency change and when income changes (D12).
 
+use super::block_on;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use ipc::command::{NoArgs, ResetIncome, SettingsPatch, UpdateSettings, UpdateSettingsArgs};
+use ipc::command::SettingsPatch;
 use ipc::slices::{Currency, NetWorth, Settings};
 use ipc::{Event, SliceName};
 
@@ -48,22 +49,21 @@ fn f14_d12_overlay_values_update_after_snapshots_on_currency_change_and_income_r
     assert_eq!(pushed, setup.read(NetWorth::clone));
 
     // When income changes without a Snapshot (D12).
-    setup.harness.invoke::<ResetIncome>(&NoArgs {}).unwrap();
+    block_on(exilence_core::net_worth::reset_income(&setup.harness.core));
     let Event::NetWorth(reset) = next_matching(&net_worth, |_| true) else {
         unreachable!()
     };
     assert_eq!((reset.total, reset.income), (329.0, 0.0));
 
     // On currency change.
-    setup
-        .harness
-        .invoke::<UpdateSettings>(&UpdateSettingsArgs {
-            patch: SettingsPatch {
-                currency: Some(Currency::Divine),
-                ..SettingsPatch::default()
-            },
-        })
-        .unwrap();
+    block_on(exilence_core::settings::update(
+        &setup.harness.core,
+        SettingsPatch {
+            currency: Some(Currency::Divine),
+            ..SettingsPatch::default()
+        },
+    ))
+    .unwrap();
     let Event::Settings(changed) = next_matching(&settings, |_| true) else {
         unreachable!()
     };

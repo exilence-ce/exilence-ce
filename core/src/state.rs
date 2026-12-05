@@ -189,3 +189,8 @@ pub fn push(
 pub fn toast(core: &AppCore, toast: Toast) {
     core.store.send_toast(toast);
 }
+
+/// Clears the unread count (F18).
+pub fn mark_notifications_read(core: &AppCore) {
+    core.store.update::<Notifications>(|n| n.unread = 0);
+}

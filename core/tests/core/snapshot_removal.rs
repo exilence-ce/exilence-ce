@@ -4,7 +4,7 @@
 
 use super::block_on;
 use exilence_core::{profiles, session_start, snapshot_removal};
-use ipc::command::{ListSnapshots, NoArgs, RemoveSnapshots, RemoveSnapshotsArgs, SnapshotEntry};
+use ipc::command::SnapshotEntry;
 use ipc::slices::{NetWorth, NotificationKind, Toast};
 use ipc::{IpcError, MessageKey, TOAST_EVENT};
 use tonic::Status;
@@ -74,9 +74,10 @@ impl Harness {
     }
 
     fn remove_snapshots(&self, ids: &[&str]) -> Result<(), IpcError> {
-        self.invoke::<RemoveSnapshots>(&RemoveSnapshotsArgs {
-            snapshot_ids: ids.iter().map(|&id| id.to_owned()).collect(),
-        })
+        block_on(exilence_core::snapshot_removal::remove(
+            &self.core,
+            ids.iter().map(|&id| id.to_owned()).collect(),
+        ))
     }
 
     /// The ids of a stored table's rows, sorted.
@@ -121,7 +122,7 @@ fn remove_call(profile_id: &str, ids: &[&str]) -> ProfileCall {
 fn f12_the_list_holds_the_active_profiles_snapshots_newest_first_marked_without_detail() {
     let harness = Harness::with_snapshots(NO_BACKEND);
 
-    let listed = harness.invoke::<ListSnapshots>(&NoArgs {}).unwrap();
+    let listed = block_on(exilence_core::snapshot_removal::list(&harness.core)).unwrap();
 
     let entry = |id: &str, created_at, total_value, item_detail| SnapshotEntry {
         id: id.to_owned(),
@@ -162,8 +163,7 @@ fn f12_d26_removal_works_offline_and_keeps_the_pending_removal() {
     block_on(snapshot_removal::send_pending(&harness.core()));
     assert_eq!(harness.pending_removals(), pending(&[("s2", "p1")]));
     assert_eq!(
-        harness
-            .invoke::<ListSnapshots>(&NoArgs {})
+        block_on(exilence_core::snapshot_removal::list(&harness.core))
             .unwrap()
             .iter()
             .map(|e| e.id.as_str())

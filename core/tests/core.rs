@@ -1,5 +1,5 @@
-//! Core integration tests: command handlers directly on `exilence_core::AppCore`
-//! with a real database in a temp directory (parity verification, layers).
+//! Core integration tests: the core functions the app calls, on
+//! `exilence_core::AppCore` with a real database in a temp directory.
 
 // Test support code outside `#[test]` functions: a panic is the failure.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -53,26 +53,14 @@ use std::time::Duration;
 
 use exilence_core::desktop::{Desktop, SavePath};
 use exilence_core::legacy_import::folders::LegacyFolder;
-use exilence_core::{AppCore, Environment, db, internal, links, logging, settings, state};
+use exilence_core::{AppCore, Environment, db, links, logging, settings, state};
 use fake_ggg::{FakeClock, FakeJitter};
-use ipc::command::{
-    CancelSnapshot, CheckGroupName, CheckGroupNameArgs, Command, CompleteTour, CopyLoginLink,
-    CreateGroup, CreateGroupArgs, CreateProfile, CreateProfileArgs, ExportCsv, ExportCsvArgs,
-    ExportDiagnostics, GetChangelog, GetCredits, GetPriceTable, GetPriceTableArgs,
-    GetProfileOptions, GetProfileOptionsArgs, GetState, GetStateArgs, JoinGroup, JoinGroupArgs,
-    LeaveGroup, ListSnapshots, Log, LogArgs, LogLevel, MarkNotificationsRead, NoArgs,
-    OpenIssueTemplate, OpenIssueTemplateArgs, OpenLink, OpenLinkArgs, OpenLogFolder,
-    RemoveCustomPrice, RemoveCustomPriceArgs, RemoveProfile, RemoveProfileArgs, RemoveSnapshots,
-    RemoveSnapshotsArgs, ResetIncome, RunLegacyImport, RunLegacyImportArgs, ScanLegacyImport,
-    SetActiveProfile, SetActiveProfileArgs, SetCustomPrice, SetCustomPriceArgs, SetPlayerSelected,
-    SetPlayerSelectedArgs, SettingsPatch, SignOut, SkipLegacyImport, StartLogin, StartLoginArgs,
-    TakeSnapshot, UpdateProfile, UpdateProfileArgs, UpdateSettings, UpdateSettingsArgs,
-};
+use ipc::command::SettingsPatch;
 use ipc::slices::{
     ExitAction, Notification, NotificationKind, Notifications, ReleaseChannel, Session, Settings,
     Update, UpdateState,
 };
-use ipc::{Event, IpcError, Message, MessageKey, SliceName};
+use ipc::{Event, Message, MessageKey, SliceName};
 use sqlx::SqlitePool;
 use tempfile::TempDir;
 
@@ -330,13 +318,6 @@ impl Harness {
         Self::open(dir, fakes)
     }
 
-    /// Runs command `C` directly against `AppCore`.
-    fn invoke<C: Command>(&self, args: &C::Args) -> Result<C::Output, IpcError> {
-        let value = serde_json::to_value(args).unwrap();
-        let out = block_on(dispatch(&self.core, C::NAME, value))?;
-        Ok(serde_json::from_value(out).unwrap())
-    }
-
     /// Collects the events emitted under `name` from now on.
     fn events(&self, name: &str) -> mpsc::Receiver<Event> {
         let mut rx = self.core.subscribe();
@@ -483,205 +464,6 @@ impl WithLogin {
     }
 }
 
-async fn dispatch(
-    core: &Arc<AppCore>,
-    name: &str,
-    args: serde_json::Value,
-) -> Result<serde_json::Value, IpcError> {
-    let out = match name {
-        GetState::NAME => {
-            let a: GetStateArgs = serde_json::from_value(args).map_err(internal)?;
-            serde_json::to_value(core.store.get(&a.slices)).map_err(internal)?
-        }
-        Log::NAME => {
-            let a: LogArgs = serde_json::from_value(args).map_err(internal)?;
-            let level = match a.level {
-                LogLevel::Error => log::Level::Error,
-                LogLevel::Warn => log::Level::Warn,
-                LogLevel::Info => log::Level::Info,
-                LogLevel::Debug => log::Level::Debug,
-            };
-            log::log!(target: "ui", level, "{}", a.message);
-            serde_json::Value::Null
-        }
-        MarkNotificationsRead::NAME => {
-            core.store.update::<Notifications>(|n| n.unread = 0);
-            serde_json::Value::Null
-        }
-        UpdateSettings::NAME => {
-            let a: UpdateSettingsArgs = serde_json::from_value(args).map_err(internal)?;
-            let entries = settings::save(&core.pool, &a.patch).await?;
-            let old = core.store.read(Settings::clone);
-            let mut merged = Ok(());
-            core.store
-                .update::<Settings>(|s| merged = settings::merge(s, entries));
-            merged.map_err(internal)?;
-            exilence_core::auto_snapshot::settings_changed(core, &old);
-            if let Some(on) = a.patch.debug_mode {
-                exilence_core::diagnostics::set_debug_mode(core, on);
-            }
-            if a.patch.chart_time_span.is_some() {
-                exilence_core::charts::push(core).await;
-            }
-            serde_json::Value::Null
-        }
-        OpenLink::NAME => {
-            let a: OpenLinkArgs = serde_json::from_value(args).map_err(internal)?;
-            links::open(&a.target).map_err(internal)?;
-            serde_json::Value::Null
-        }
-        OpenIssueTemplate::NAME => {
-            let a: OpenIssueTemplateArgs = serde_json::from_value(args).map_err(internal)?;
-            let target = exilence_core::github::issue_template_url(
-                exilence_core::github::REPOSITORY,
-                a.template,
-            );
-            let url = links::allowed(&target)
-                .ok_or_else(|| internal(format!("link not allowlisted: {target}")))?;
-            core.desktop.open_url(url.as_str()).map_err(internal)?;
-            serde_json::Value::Null
-        }
-        GetChangelog::NAME => {
-            let text = exilence_core::onboarding::changelog(core).await?;
-            serde_json::to_value(text).map_err(internal)?
-        }
-        GetCredits::NAME => {
-            let text = exilence_core::onboarding::credits(core).await?;
-            serde_json::to_value(text).map_err(internal)?
-        }
-        CompleteTour::NAME => {
-            let open_whats_new = exilence_core::onboarding::complete_tour(core).await?;
-            serde_json::to_value(open_whats_new).map_err(internal)?
-        }
-        StartLogin::NAME => {
-            let a: StartLoginArgs = serde_json::from_value(args).map_err(internal)?;
-            exilence_core::auth::start_login(core, a.platform).await?;
-            serde_json::Value::Null
-        }
-        CopyLoginLink::NAME => {
-            exilence_core::auth::copy_login_link(core);
-            serde_json::Value::Null
-        }
-        SignOut::NAME => {
-            exilence_core::auth::sign_out(core).await?;
-            serde_json::Value::Null
-        }
-        ExportCsv::NAME => {
-            let a: ExportCsvArgs = serde_json::from_value(args).map_err(internal)?;
-            exilence_core::csv_export::export(core, &a.row_keys).await?;
-            serde_json::Value::Null
-        }
-        ExportDiagnostics::NAME => {
-            exilence_core::diagnostics::export(core).await?;
-            serde_json::Value::Null
-        }
-        OpenLogFolder::NAME => {
-            exilence_core::diagnostics::open_log_folder(core)?;
-            serde_json::Value::Null
-        }
-        TakeSnapshot::NAME => {
-            exilence_core::snapshot::start(core).await?;
-            serde_json::Value::Null
-        }
-        CancelSnapshot::NAME => {
-            exilence_core::snapshot::cancel(core);
-            serde_json::Value::Null
-        }
-        ResetIncome::NAME => {
-            exilence_core::net_worth::reset_income(core).await;
-            serde_json::Value::Null
-        }
-        ListSnapshots::NAME => {
-            let list = exilence_core::snapshot_removal::list(core).await?;
-            serde_json::to_value(list).map_err(internal)?
-        }
-        RemoveSnapshots::NAME => {
-            let a: RemoveSnapshotsArgs = serde_json::from_value(args).map_err(internal)?;
-            exilence_core::snapshot_removal::remove(core, a.snapshot_ids).await?;
-            serde_json::Value::Null
-        }
-        GetProfileOptions::NAME => {
-            let a: GetProfileOptionsArgs = serde_json::from_value(args).map_err(internal)?;
-            let opts = exilence_core::profiles::options(core, a.league).await?;
-            serde_json::to_value(opts).map_err(internal)?
-        }
-        CreateProfile::NAME => {
-            let a: CreateProfileArgs = serde_json::from_value(args).map_err(internal)?;
-            exilence_core::profiles::create(core, a.profile).await?;
-            serde_json::Value::Null
-        }
-        UpdateProfile::NAME => {
-            let a: UpdateProfileArgs = serde_json::from_value(args).map_err(internal)?;
-            exilence_core::profiles::update(core, a.profile).await?;
-            serde_json::Value::Null
-        }
-        SetActiveProfile::NAME => {
-            let a: SetActiveProfileArgs = serde_json::from_value(args).map_err(internal)?;
-            exilence_core::profiles::set_active(core, a.profile_id).await?;
-            serde_json::Value::Null
-        }
-        RemoveProfile::NAME => {
-            let a: RemoveProfileArgs = serde_json::from_value(args).map_err(internal)?;
-            exilence_core::profiles::remove(core, a.profile_id).await?;
-            serde_json::Value::Null
-        }
-        GetPriceTable::NAME => {
-            let a: GetPriceTableArgs = serde_json::from_value(args).map_err(internal)?;
-            let rows = exilence_core::prices::price_table(core, &a.price_league).await?;
-            serde_json::to_value(rows).map_err(internal)?
-        }
-        SetCustomPrice::NAME => {
-            let a: SetCustomPriceArgs = serde_json::from_value(args).map_err(internal)?;
-            exilence_core::prices::set_custom_price(core, &a.price_league, a.key, a.value).await?;
-            serde_json::Value::Null
-        }
-        RemoveCustomPrice::NAME => {
-            let a: RemoveCustomPriceArgs = serde_json::from_value(args).map_err(internal)?;
-            exilence_core::prices::remove_custom_price(core, &a.price_league, a.key).await?;
-            serde_json::Value::Null
-        }
-        ScanLegacyImport::NAME => {
-            exilence_core::legacy_import::scan_command(core).await?;
-            serde_json::Value::Null
-        }
-        RunLegacyImport::NAME => {
-            let a: RunLegacyImportArgs = serde_json::from_value(args).map_err(internal)?;
-            exilence_core::legacy_import::run(core, a.account_names).await?;
-            serde_json::Value::Null
-        }
-        SkipLegacyImport::NAME => {
-            exilence_core::legacy_import::skip(core).await?;
-            serde_json::Value::Null
-        }
-        CheckGroupName::NAME => {
-            let a: CheckGroupNameArgs = serde_json::from_value(args).map_err(internal)?;
-            let ok = exilence_core::group::check_name(core, a.name).await?;
-            serde_json::to_value(ok).map_err(internal)?
-        }
-        CreateGroup::NAME => {
-            let a: CreateGroupArgs = serde_json::from_value(args).map_err(internal)?;
-            exilence_core::group::enter(core, exilence_core::group::Entry::Create, a.group).await?;
-            serde_json::Value::Null
-        }
-        JoinGroup::NAME => {
-            let a: JoinGroupArgs = serde_json::from_value(args).map_err(internal)?;
-            exilence_core::group::enter(core, exilence_core::group::Entry::Join, a.group).await?;
-            serde_json::Value::Null
-        }
-        LeaveGroup::NAME => {
-            exilence_core::group::leave(core).await?;
-            serde_json::Value::Null
-        }
-        SetPlayerSelected::NAME => {
-            let a: SetPlayerSelectedArgs = serde_json::from_value(args).map_err(internal)?;
-            exilence_core::group::set_player_selected(core, &a.account_id, a.selected).await;
-            serde_json::Value::Null
-        }
-        other => return Err(internal(format!("unsupported test command: {other}"))),
-    };
-    Ok(out)
-}
-
 #[test]
 fn command_pushes_its_slice_whole() {
     let harness = Harness::new();
@@ -698,7 +480,7 @@ fn command_pushes_its_slice_whole() {
     });
     let events = harness.events(SliceName::Notifications.event_name());
 
-    harness.invoke::<MarkNotificationsRead>(&NoArgs {}).unwrap();
+    state::mark_notifications_read(&harness.core);
 
     let expected = Notifications {
         newest: vec![unread],
@@ -707,10 +489,9 @@ fn command_pushes_its_slice_whole() {
     let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(event, Event::Notifications(expected.clone()));
     let state = harness
-        .invoke::<GetState>(&GetStateArgs {
-            slices: vec![SliceName::Notifications, SliceName::Session],
-        })
-        .unwrap();
+        .core
+        .store
+        .get(&[SliceName::Notifications, SliceName::Session]);
     assert_eq!(
         state,
         [
@@ -744,11 +525,7 @@ fn f18_notification_times_come_from_the_clock() {
 #[test]
 fn get_state_returns_every_slice_in_order() {
     let harness = Harness::new();
-    let state = harness
-        .invoke::<GetState>(&GetStateArgs {
-            slices: SliceName::ALL.to_vec(),
-        })
-        .unwrap();
+    let state = harness.core.store.get(SliceName::ALL);
     let names: Vec<_> = state.iter().map(Event::name).collect();
     let expected: Vec<_> = SliceName::ALL.iter().map(|s| s.event_name()).collect();
     assert_eq!(names, expected);
@@ -826,9 +603,7 @@ fn database_of_a_newer_version_is_refused() {
 }
 
 fn update_settings(harness: &Harness, patch: SettingsPatch) {
-    harness
-        .invoke::<UpdateSettings>(&UpdateSettingsArgs { patch })
-        .unwrap();
+    block_on(settings::update(&harness.core, patch)).unwrap();
 }
 
 fn settings_slice(harness: &Harness) -> Settings {
@@ -967,7 +742,6 @@ fn f17_stored_setting_that_does_not_fit_keeps_its_default() {
 
 #[test]
 fn f15_open_link_opens_only_allowlisted_https_hosts() {
-    let harness = Harness::new();
     for target in [
         "http://ko-fi.com/ExilenceCE",
         "https://example.com/",
@@ -979,12 +753,11 @@ fn f15_open_link_opens_only_allowlisted_https_hosts() {
         "javascript:alert(1)",
         "ko-fi.com",
     ] {
-        let error = harness
-            .invoke::<OpenLink>(&OpenLinkArgs {
-                target: target.to_owned(),
-            })
-            .unwrap_err();
-        assert!(matches!(error, IpcError::Internal { .. }), "{target}");
+        let error = links::open(target).unwrap_err();
+        assert!(
+            error.starts_with("link not allowlisted"),
+            "{target}: {error}"
+        );
         assert!(links::allowed(target).is_none(), "{target}");
     }
     for target in [ipc::links::KOFI, ipc::links::DISCORD, "https://KO-FI.com/x"] {

@@ -6,7 +6,7 @@ use std::time::Duration;
 use super::block_on;
 use exilence_core::db;
 use exilence_core::reset::{self, Locations};
-use ipc::command::{SettingsPatch, UpdateSettings, UpdateSettingsArgs};
+use ipc::command::SettingsPatch;
 use ipc::slices::{AccentColor, AppTheme, Currency, LoginState, Session, Settings};
 use ipc::{Field, IpcError, MessageKey};
 
@@ -14,7 +14,7 @@ use super::fake_backend::{FakeBackend, signed_in};
 use super::{Fakes, Harness, settings_slice};
 
 fn patch(harness: &Harness, patch: SettingsPatch) -> Result<(), IpcError> {
-    harness.invoke::<UpdateSettings>(&UpdateSettingsArgs { patch })
+    block_on(exilence_core::settings::update(&harness.core, patch))
 }
 
 fn out_of_range(field: Field) -> Result<(), IpcError> {
