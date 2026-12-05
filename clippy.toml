@@ -1,2 +1,5 @@
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
+disallowed-methods = [
+  { path = "std::boxed::Box::leak", reason = "own the value, or share it with `Arc`, instead of leaking it to satisfy a lifetime" },
+]

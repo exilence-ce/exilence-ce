@@ -6,7 +6,7 @@ Pull requests are welcome. Keep one change per PR, and give a behaviour change a
 
 `.github/workflows/ci.yml` is the command set; run all of it before you push: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked` and `cargo test --workspace --locked`, with `RUSTFLAGS=-D warnings` as in CI.
 
-PR CI only cross-checks the Windows and macOS targets; `os-tests.yml` runs the tests there (`release.yml` runs them too, before it builds). Anything platform-specific (paths, windows, the tray, the overlay, deep links) needs an `os-tests.yml` run (`workflow_dispatch`) before it merges.
+PR CI only cross-checks the Windows and macOS targets; `os-tests.yml` runs the tests there (`release.yml` runs them too, before it builds). Anything platform-specific (paths, windows, the tray, the overlay, deep links) needs an `os-tests.yml` run (`workflow_dispatch`) before it merges. `tools/windows-cargo.sh` runs the Windows cross-check locally, e.g. `tools/windows-cargo.sh clippy --workspace --all-targets --locked -- -D warnings`.
 
 Windows or macOS flakes: `gh workflow run os-tests.yml --ref <branch> -f os=windows-latest -f rounds=5 -f filter=<test>` stress-runs the core tests there through `tools/stress.sh` and names every failing test. A run that fails before any step ran was never started: the reason (billing, spending limit, runner) is in the job's annotations, `gh api repos/exilence-ce/exilence-ce/check-runs/<job id>/annotations`.
 
