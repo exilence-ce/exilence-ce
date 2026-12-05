@@ -1,30 +1,32 @@
 //! Root GPUI window shell matching original Exilence CE layout:
 //! black title strip, collapsible nav drawer, crimson gradient toolbar, and right drawers.
 
+mod dialogs;
+mod layout;
+mod toasts;
+
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use chrono::{Local, TimeZone as _};
-use exilence_core::{auth, diagnostics, github, links, onboarding, profiles, snapshot};
+use exilence_core::{auth, diagnostics, github, links, profiles, snapshot};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::text::TextView;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar, h_flex,
     v_flex, window_corner_radii,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, AnyWindowHandle, AppContext as _, AsyncApp, Context, Entity,
-    InteractiveElement as _, IntoElement, MouseButton, ObjectFit, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
-    WeakEntity, Window, div, img, px, rgb, rgba,
+    Anchor, AnyWindowHandle, AppContext as _, Context, Entity, InteractiveElement as _,
+    IntoElement, ObjectFit, ParentElement as _, Render, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Subscription, Window, div, img, px, rgb, rgba,
 };
 use ipc::command::{IssueTemplate, SettingsPatch};
 use ipc::links as allowed_links;
-use ipc::slices::{LoginState, NotificationKind, Toast, UpdateState};
+use ipc::slices::{LoginState, NotificationKind, UpdateState};
 use ipc::{Locale, Message, MessageKey};
 
 use crate::core_call;
@@ -36,35 +38,14 @@ use crate::views::group::GroupView;
 use crate::views::legacy_import::LegacyImportView;
 use crate::views::login;
 use crate::views::overlay;
-use crate::views::profiles::ProfilesView;
+use crate::views::profiles::{ProfileDialogEvent, ProfilesView};
 use crate::views::settings::SettingsView;
 use crate::views::snapshots::SnapshotsView;
 use crate::views::tour::{self, TourEvent, TourStep, TourView};
-use crate::views::widgets::{modal_backdrop, modal_card};
-
-/// The navigation drawer's width, open and closed, and the Group drawer's,
-/// at 100 % UI scale.
-const NAV_WIDTH_OPEN: f32 = 240.0;
-const NAV_WIDTH_CLOSED: f32 = 57.0;
-const GROUP_DRAWER_WIDTH: f32 = 460.0;
-/// The narrowest toolbar, at 100 % UI scale, that fits every control with
-/// **Take snapshot**'s label (F15). Narrower, the button shows its icon only,
-/// and the Group drawer covers the page instead of pushing it aside.
-const TOOLBAR_FULL_WIDTH: f32 = 700.0;
-
-/// What's New or Credits (F19).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum InfoModal {
-    WhatsNew,
-    Credits,
-}
-
-/// The markdown an info dialog shows, read from the client repository.
-enum InfoText {
-    Loading,
-    Loaded(SharedString),
-    Unavailable,
-}
+use crate::views::widgets::modal_backdrop;
+use dialogs::{Dialog, InfoModal};
+use layout::{DrawerMotion, GROUP_DRAWER_WIDTH, ShellLayout};
+use toasts::ToastsView;
 
 /// Top-level window view coordinating auth routing, chrome, drawers, and toasts.
 pub struct ShellView {
@@ -76,16 +57,15 @@ pub struct ShellView {
     settings: Entity<SettingsView>,
     legacy_import: Entity<LegacyImportView>,
     overlay_window: Option<AnyWindowHandle>,
-    group_open: bool,
-    group_progress: f32,
-    group_anim_last: Option<Instant>,
-    snapshots_open: bool,
-    info: Option<(InfoModal, InfoText)>,
+    group_drawer: DrawerMotion,
+    dialog: Option<Dialog>,
     tour: Entity<TourView>,
-    toasts: ToastStack,
+    toasts: Entity<ToastsView>,
     _subscription: Subscription,
     /// What's New after the first tour.
     _tour_events: Subscription,
+    /// The Profile dialog closing itself.
+    _profile_events: Subscription,
 }
 
 struct ShellSnapshot {
@@ -128,6 +108,14 @@ impl ShellView {
         let _tour_events = cx.subscribe(&tour, |this, _, event: &TourEvent, cx| match event {
             TourEvent::FirstEnded => this.open_info(InfoModal::WhatsNew, cx),
         });
+        let _profile_events =
+            cx.subscribe(
+                &profiles,
+                |this, _, event: &ProfileDialogEvent, cx| match event {
+                    ProfileDialogEvent::Closed => this.close_dialog(cx),
+                },
+            );
+        let toasts = cx.new(|cx| ToastsView::new(&app_state, cx));
         let _subscription = cx.observe(&app_state, |_, _, cx| cx.notify());
         Self {
             app_state,
@@ -138,129 +126,14 @@ impl ShellView {
             settings,
             legacy_import,
             overlay_window: None,
-            group_open: false,
-            group_progress: 0.0,
-            group_anim_last: None,
-            snapshots_open: false,
-            info: None,
+            group_drawer: DrawerMotion::default(),
+            dialog: None,
             tour,
-            toasts: ToastStack::default(),
+            toasts,
             _subscription,
             _tour_events,
+            _profile_events,
         }
-    }
-
-    /// Opens What's New or Credits and reads its markdown from the client
-    /// repository (F19, D11).
-    fn open_info(&mut self, modal: InfoModal, cx: &mut Context<Self>) {
-        self.info = Some((modal, InfoText::Loading));
-        cx.notify();
-        let core = Arc::clone(&self.app_state.read(cx).core);
-        core_call::run(
-            cx,
-            &core,
-            move |core| async move {
-                match modal {
-                    InfoModal::WhatsNew => onboarding::changelog(&core).await,
-                    InfoModal::Credits => onboarding::credits(&core).await,
-                }
-            },
-            move |view, text, cx| {
-                if let Some((open, shown)) = &mut view.info
-                    && *open == modal
-                {
-                    *shown = match text {
-                        Ok(text) => InfoText::Loaded(text.into()),
-                        Err(error) => {
-                            log::warn!("cannot read {modal:?}: {error:?}");
-                            InfoText::Unavailable
-                        }
-                    };
-                    cx.notify();
-                }
-            },
-        );
-    }
-
-    /// Shows every toast queued since the last render, each for six seconds.
-    fn push_pending_toasts(&mut self, cx: &mut Context<Self>) {
-        if self.app_state.read(cx).ui.pending_toasts.is_empty() {
-            return;
-        }
-        let ids = self.app_state.update(cx, |state, _| {
-            self.toasts
-                .show(state.ui.pending_toasts.drain(..), &state.locale)
-        });
-        for id in ids {
-            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                cx.background_executor().timer(Duration::from_secs(6)).await;
-                let _ = this.update(cx, |view, cx| {
-                    view.toasts.dismiss(id);
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
-    }
-
-    /// The toasts on screen, stacked bottom-left, newest at the bottom.
-    fn render_toasts(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
-        let mut stack = v_flex()
-            .absolute()
-            .bottom_4()
-            .left_4()
-            .w(ui_px(340.))
-            .gap_2();
-        for toast in &self.toasts.shown {
-            let (accent, icon) = match toast.kind {
-                NotificationKind::Info => (theme::primary_light(), IconName::Info),
-                NotificationKind::Success => (theme::positive(), IconName::CircleCheck),
-                NotificationKind::Warning => (cx.theme().warning, IconName::TriangleAlert),
-                NotificationKind::Error => (theme::negative(), IconName::CircleAlert),
-            };
-            let id = toast.id;
-            stack = stack.child(
-                h_flex()
-                    .id(("toast", id))
-                    .w_full()
-                    .p_3()
-                    .gap_3()
-                    .items_start()
-                    .rounded_sm()
-                    .bg(theme::modal_bg())
-                    .border_1()
-                    .border_color(theme::border_subtle())
-                    .border_l_4()
-                    .border_color(accent)
-                    .child(Icon::new(icon).size(ui_px(16.)).text_color(accent))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(div().text_xs().font_semibold().child(toast.title.clone()))
-                            .when_some(toast.description.clone(), |col, text| {
-                                col.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme::text_secondary())
-                                        .child(text),
-                                )
-                            }),
-                    )
-                    .child(
-                        Button::new(("dismiss-toast", id))
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::X)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.toasts.dismiss(id);
-                                cx.notify();
-                            })),
-                    ),
-            );
-        }
-        stack
     }
 
     fn snapshot(&self, cx: &Context<Self>) -> ShellSnapshot {
@@ -611,12 +484,14 @@ impl ShellView {
             )
     }
 
-    fn render_sidebar(&self, route: Route, nav_open: bool, cx: &gpui_kit::App) -> gpui_kit::Div {
-        let nav_width = ui_px(if nav_open {
-            NAV_WIDTH_OPEN
-        } else {
-            NAV_WIDTH_CLOSED
-        });
+    fn render_sidebar(
+        &self,
+        route: Route,
+        nav_open: bool,
+        nav_width: f32,
+        cx: &gpui_kit::App,
+    ) -> gpui_kit::Div {
+        let nav_width = ui_px(nav_width);
         let nav_toggle_state = self.app_state.clone();
         let mut sidebar = v_flex()
             .w(nav_width)
@@ -868,6 +743,7 @@ impl ShellView {
                         if let Some(profile) = active {
                             this.profiles
                                 .update(cx, |p, cx| p.open_edit(profile, window, cx));
+                            this.open_dialog(Dialog::Profile, cx);
                         }
                     })),
             )
@@ -881,6 +757,7 @@ impl ShellView {
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.profiles.update(cx, |p, cx| p.open_create(window, cx));
+                        this.open_dialog(Dialog::Profile, cx);
                     })),
             )
             .child(remove_control)
@@ -950,8 +827,7 @@ impl ShellView {
                             || snap.snapshot_count == 0,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.snapshots_open = !this.snapshots_open;
-                        cx.notify();
+                        this.open_dialog(Dialog::RemoveSnapshots, cx);
                     })),
             )
     }
@@ -1150,8 +1026,7 @@ impl ShellView {
     fn render_toolbar(
         &self,
         snap: &ShellSnapshot,
-        viewport_w: f32,
-        toolbar_w: f32,
+        layout: &ShellLayout,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let in_group = snap.group_name.is_some();
@@ -1181,7 +1056,7 @@ impl ShellView {
                     .px_3()
                     .gap_3()
                     .items_center()
-                    .when(viewport_w >= 920.0, |row| {
+                    .when(layout.divine_rate, |row| {
                         row.when_some(snap.divine_rate.filter(|&v| v > 0.0), |row, div_c| {
                             row.child(rate_pill(
                                 "div-rate-pill",
@@ -1197,7 +1072,7 @@ impl ShellView {
                             ))
                         })
                     })
-                    .when(viewport_w >= 1060.0, |row| {
+                    .when(layout.mirror_rate, |row| {
                         row.when_some(snap.mirror_rate.filter(|&v| v > 0.0), |row, mir_c| {
                             row.child(rate_pill(
                                 "mirror-rate-pill",
@@ -1270,7 +1145,7 @@ impl ShellView {
             )
             .child(toolbar_divider())
             .child(
-                self.render_snapshot_controls(snap, toolbar_w >= TOOLBAR_FULL_WIDTH, cx)
+                self.render_snapshot_controls(snap, layout.snapshot_label, cx)
                     .relative()
                     .child(tour::target(TourStep::Snapshot)),
             )
@@ -1317,8 +1192,8 @@ impl ShellView {
                             .tooltip(group_label)
                             .when(in_group, |btn| btn.text_color(theme::primary_lighter()))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.group_open = !this.group_open;
-                                if this.group_open
+                                this.group_drawer.toggle();
+                                if this.group_drawer.is_open()
                                     && this.app_state.read(cx).ui.slices.settings.nav_drawer_open
                                 {
                                     this.app_state.read(cx).update_settings(SettingsPatch {
@@ -1333,160 +1208,60 @@ impl ShellView {
             .child(toolbar_divider())
             .child(self.render_right_controls(snap, cx))
     }
-
-    /// What's New or Credits over the window, while one is open: the client
-    /// repository's markdown, rendered (F19, D11).
-    fn render_info_modal(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (modal, text) = self.info.as_ref()?;
-        let locale = &self.app_state.read(cx).locale;
-        let title = locale.key(match modal {
-            InfoModal::WhatsNew => MessageKey::WhatsNewTitle,
-            InfoModal::Credits => MessageKey::SupportCredits,
-        });
-        let body = match text {
-            InfoText::Loaded(markdown) => TextView::markdown("info-markdown", markdown.clone())
-                .text_sm()
-                .into_any_element(),
-            InfoText::Loading | InfoText::Unavailable => div()
-                .text_sm()
-                .text_color(theme::text_secondary())
-                .child(locale.key(if matches!(text, InfoText::Loading) {
-                    MessageKey::InfoDialogLoading
-                } else {
-                    MessageKey::InfoDialogUnavailable
-                }))
-                .into_any_element(),
-        };
-        let close_label = locale.key(MessageKey::InfoDialogClose);
-        Some(
-            modal_backdrop("info-modal-backdrop")
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.info = None;
-                        cx.notify();
-                    }),
-                )
-                .child(
-                    modal_card()
-                        .w(ui_px(560.))
-                        .max_h(theme::dialog_height(600., window))
-                        .p_5()
-                        .gap_3()
-                        .child(
-                            h_flex()
-                                .justify_between()
-                                .items_center()
-                                .child(div().text_lg().font_semibold().child(title))
-                                .child(
-                                    Button::new("close-info-modal")
-                                        .ghost()
-                                        .small()
-                                        .icon(IconName::X)
-                                        .tooltip(close_label)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.info = None;
-                                            cx.notify();
-                                        })),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("info-modal-scroll")
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_y_scroll()
-                                .child(body),
-                        ),
-                )
-                .into_any_element(),
-        )
-    }
 }
 
 impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.push_pending_toasts(cx);
-
         let top_bar = self.render_top_bar(cx);
         let radii = window_corner_radii(window, cx);
+        let root = v_flex()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .rounded_tl(radii.top_left)
+            .rounded_tr(radii.top_right)
+            .rounded_bl(radii.bottom_left)
+            .rounded_br(radii.bottom_right)
+            .bg(theme::background())
+            .child(top_bar);
 
         let login_state = self.app_state.read(cx).ui.slices.session.login;
         if login_state != LoginState::SignedIn {
-            let tour = self.tour.clone();
-            let info_modal = self.render_info_modal(window, cx);
-            return v_flex()
-                .relative()
-                .size_full()
-                .overflow_hidden()
-                .rounded_tl(radii.top_left)
-                .rounded_tr(radii.top_right)
-                .rounded_bl(radii.bottom_left)
-                .rounded_br(radii.bottom_right)
-                .bg(theme::background())
-                .child(top_bar)
+            let dialog = self.render_dialog(false, window, cx);
+            return root
                 .child(
                     div()
                         .flex_1()
                         .min_h_0()
                         .child(login::render(&self.app_state, window, cx)),
                 )
-                .when_some(info_modal, |root, modal| root.child(modal))
-                .child(tour)
-                .when(!self.toasts.shown.is_empty(), |root| {
-                    root.child(self.render_toasts(cx))
-                })
+                .children(dialog)
+                .child(self.tour.clone())
+                .child(self.toasts.clone())
                 .into_any_element();
         }
 
         let snap = self.snapshot(cx);
-        let info_modal = self.render_info_modal(window, cx);
-        let sidebar = self
-            .render_sidebar(snap.route, snap.nav_open, cx)
-            .rounded_bl(radii.bottom_left);
-        let viewport_w = theme::unscaled(window.viewport_size().width);
-        let nav_w = if snap.nav_open {
-            NAV_WIDTH_OPEN
-        } else {
-            NAV_WIDTH_CLOSED
-        };
-        let group_pushes = viewport_w - nav_w - GROUP_DRAWER_WIDTH >= TOOLBAR_FULL_WIDTH;
-        let group_w = if group_pushes {
-            GROUP_DRAWER_WIDTH * self.group_progress
-        } else {
-            0.0
-        };
-        let toolbar = self.render_toolbar(&snap, viewport_w, viewport_w - nav_w - group_w, cx);
-        let route_view = match snap.route {
-            Route::NetWorth => div()
-                .flex_1()
-                .min_h_0()
-                .child(self.dashboard.clone())
-                .into_any_element(),
-            Route::Settings => div()
-                .flex_1()
-                .min_h_0()
-                .child(self.settings.clone())
-                .into_any_element(),
-        };
-        let group_target = if self.group_open { 1.0 } else { 0.0 };
-        let now = Instant::now();
-        let dt = self
-            .group_anim_last
-            .map_or(1.0 / 60.0, |prev| (now - prev).as_secs_f32());
-        let (next_progress, anim_done) =
-            step_drawer_progress(self.group_progress, group_target, dt);
-        self.group_progress = next_progress;
-        if anim_done {
-            self.group_anim_last = None;
-        } else {
-            self.group_anim_last = Some(now);
+        if self.group_drawer.advance(Instant::now()) {
             window.request_animation_frame();
         }
+        let layout = ShellLayout::new(
+            theme::unscaled(window.viewport_size().width),
+            snap.nav_open,
+            self.group_drawer.width(),
+        );
+        let sidebar = self
+            .render_sidebar(snap.route, snap.nav_open, layout.nav_width, cx)
+            .rounded_bl(radii.bottom_left);
+        let toolbar = self.render_toolbar(&snap, &layout, cx);
+        let route_view = div().flex_1().min_h_0().child(match snap.route {
+            Route::NetWorth => self.dashboard.clone().into_any_element(),
+            Route::Settings => self.settings.clone().into_any_element(),
+        });
         let group_title = self.app_state.read(cx).locale.key(MessageKey::GroupOpen);
-        let group_drawer = (self.group_progress > 0.005).then(|| {
+        let group_drawer = self.group_drawer.is_shown().then(|| {
             div()
-                .w(ui_px(GROUP_DRAWER_WIDTH * self.group_progress))
+                .w(ui_px(self.group_drawer.width()))
                 .h_full()
                 .overflow_hidden()
                 .flex_shrink_0()
@@ -1495,9 +1270,7 @@ impl Render for ShellView {
                         .child(div().flex_1().min_h_0().child(self.group.clone())),
                 )
         });
-        // Too narrow to push the page aside, the Group drawer covers it below
-        // the toolbar, which keeps every control.
-        let (pushed_group, covering_group) = if group_pushes {
+        let (pushed_group, covering_group) = if layout.group_pushes {
             (group_drawer, None)
         } else {
             (None, group_drawer)
@@ -1512,107 +1285,28 @@ impl Render for ShellView {
                     area.child(drawer.absolute().top_0().right_0().bottom_0())
                 }),
         );
-        let profile_modal_open = self.profiles.read(cx).is_open();
-        let snapshots_modal_open = self.snapshots_open;
+        let dialog = self.render_dialog(true, window, cx);
 
-        v_flex()
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .rounded_tl(radii.top_left)
-            .rounded_tr(radii.top_right)
-            .rounded_bl(radii.bottom_left)
-            .rounded_br(radii.bottom_right)
-            .bg(theme::background())
-            .child(top_bar)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(sidebar)
-                    .child(main_col)
-                    .when_some(pushed_group, |row, d| row.child(d)),
-            )
-            .when(snap.has_legacy_offer, |root| {
-                root.child(
-                    modal_backdrop("legacy-modal-backdrop").child(self.legacy_import.clone()),
-                )
-            })
-            .when_some(info_modal, |root, modal| root.child(modal))
-            .when(profile_modal_open, |root| {
-                root.child(
-                    modal_backdrop("profile-modal-backdrop")
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.profiles.update(cx, |p, cx| p.close(cx));
-                            }),
-                        )
-                        .child(self.profiles.clone()),
-                )
-            })
-            .when(snapshots_modal_open, |root| {
-                root.child(
-                    modal_backdrop("snapshots-modal-backdrop")
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.snapshots_open = false;
-                                cx.notify();
-                            }),
-                        )
-                        .child(
-                            modal_card()
-                                .w(ui_px(480.))
-                                .h(theme::dialog_height(540., window))
-                                .p_5()
-                                .gap_3()
-                                .child(
-                                    h_flex()
-                                        .justify_between()
-                                        .items_center()
-                                        .child(
-                                            div().text_lg().font_semibold().child(
-                                                self.app_state
-                                                    .read(cx)
-                                                    .locale
-                                                    .key(MessageKey::SnapshotsRemove),
-                                            ),
-                                        )
-                                        .child(
-                                            Button::new("close-snapshots-modal")
-                                                .ghost()
-                                                .small()
-                                                .icon(IconName::X)
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.snapshots_open = false;
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                )
-                                .child(div().flex_1().min_h_0().child(self.snapshots.clone())),
-                        ),
-                )
-            })
-            .child(self.tour.clone())
-            .when(!self.toasts.shown.is_empty(), |root| {
-                root.child(self.render_toasts(cx))
-            })
-            .into_any_element()
+        root.child(
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .child(sidebar)
+                .child(main_col)
+                .when_some(pushed_group, |row, d| row.child(d)),
+        )
+        .children(dialog)
+        .when(snap.has_legacy_offer, |root| {
+            root.child(modal_backdrop("legacy-modal-backdrop").child(self.legacy_import.clone()))
+        })
+        .child(self.tour.clone())
+        .child(self.toasts.clone())
+        .into_any_element()
     }
 }
 
 fn toolbar_divider() -> gpui_kit::Div {
     div().h_full().w(px(1.)).bg(theme::toolbar_divider())
-}
-
-fn step_drawer_progress(current: f32, target: f32, dt_secs: f32) -> (f32, bool) {
-    let diff = target - current;
-    if diff.abs() < 0.005 {
-        return (target, true);
-    }
-    let alpha = 1.0 - (-16.0 * dt_secs.clamp(0.001, 0.05)).exp();
-    (current + diff * alpha, false)
 }
 
 fn drawer_shell(
@@ -1690,49 +1384,13 @@ fn rate_pill(
         )
 }
 
-/// A toast on screen until it times out or is dismissed (F18).
-struct ShownToast {
-    id: usize,
-    kind: NotificationKind,
-    title: String,
-    description: Option<String>,
-}
-
-/// The toasts on screen, oldest first.
-#[derive(Default)]
-struct ToastStack {
-    shown: Vec<ShownToast>,
-    next_id: usize,
-}
-
-impl ToastStack {
-    /// Shows each of `toasts`, in order; returns their ids.
-    fn show(&mut self, toasts: impl Iterator<Item = Toast>, locale: &Locale) -> Vec<usize> {
-        toasts
-            .map(|toast| {
-                let id = self.next_id;
-                self.next_id += 1;
-                self.shown.push(ShownToast {
-                    id,
-                    kind: toast.kind,
-                    title: locale.text(&toast.message),
-                    description: toast.description.as_ref().map(|d| locale.text(d)),
-                });
-                id
-            })
-            .collect()
-    }
-
-    fn dismiss(&mut self, id: usize) {
-        self.shown.retain(|toast| toast.id != id);
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use ipc::MessageKey;
+    use gpui::{Modifiers, TestAppContext, point};
 
+    use super::dialogs::InfoText;
     use super::*;
+    use crate::test_support::{app_state, test_core};
 
     #[test]
     fn currency_rate_formatting_works() {
@@ -1746,60 +1404,42 @@ mod tests {
         assert_eq!(format_mirror_price(150_000.0, None, &locale), "150000 c");
     }
 
-    #[test]
-    fn drawer_progress_converges_open_and_closed() {
-        let mut p = 0.0_f32;
-        for _ in 0..60 {
-            let (next, done) = step_drawer_progress(p, 1.0, 1.0 / 60.0);
-            p = next;
-            if done {
-                break;
-            }
-        }
-        assert_eq!(p, 1.0);
-        for _ in 0..60 {
-            let (next, done) = step_drawer_progress(p, 0.0, 1.0 / 60.0);
-            p = next;
-            if done {
-                break;
-            }
-        }
-        assert_eq!(p, 0.0);
-    }
-
-    #[test]
-    fn f18_toasts_queued_between_renders_are_all_shown_until_each_is_dismissed() {
-        let locale = Locale::english();
-        let toast = |message: MessageKey| Toast {
-            kind: NotificationKind::Error,
-            message: message.into(),
-            description: None,
+    #[gpui::test]
+    fn f2_f19_a_click_beside_closes_credits_but_not_the_profile_dialog(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let test = test_core();
+        let state = app_state(cx, &test.core);
+        state.update(cx, |state, cx| {
+            state.ui.slices.session.login = LoginState::SignedIn;
+            state.ui.slices.settings.tour_completed = true;
+            cx.notify();
+        });
+        let shown = state.clone();
+        let (shell, cx) = cx.add_window_view(|window, cx| ShellView::new(shown, window, cx));
+        let beside = point(px(5.), px(400.));
+        let open = |cx: &mut gpui::VisualTestContext| {
+            shell.read_with(cx, |shell, _| match shell.dialog {
+                Some(Dialog::Profile) => "profile",
+                Some(Dialog::Info(..)) => "info",
+                Some(Dialog::RemoveSnapshots) => "snapshots",
+                None => "none",
+            })
         };
-        let mut stack = ToastStack::default();
 
-        let ids = stack.show(
-            [
-                toast(MessageKey::NotificationSnapshotFailed),
-                toast(MessageKey::NotificationSignedOut),
-            ]
-            .into_iter(),
-            &locale,
-        );
+        shell.update(cx, |shell, cx| shell.open_dialog(Dialog::Profile, cx));
+        cx.run_until_parked();
+        cx.simulate_click(beside, Modifiers::none());
+        assert_eq!(open(cx), "profile");
+        shell.update(cx, |shell, cx| {
+            shell.profiles.update(cx, ProfilesView::close)
+        });
+        assert_eq!(open(cx), "none", "Cancel closes it");
 
-        let titles = |stack: &ToastStack| -> Vec<String> {
-            stack.shown.iter().map(|t| t.title.clone()).collect()
-        };
-        assert_eq!(
-            titles(&stack),
-            [
-                locale.text(&MessageKey::NotificationSnapshotFailed.into()),
-                locale.text(&MessageKey::NotificationSignedOut.into()),
-            ]
-        );
-        stack.dismiss(ids[0]);
-        assert_eq!(
-            titles(&stack),
-            [locale.text(&MessageKey::NotificationSignedOut.into())]
-        );
+        shell.update(cx, |shell, cx| {
+            shell.open_dialog(Dialog::Info(InfoModal::Credits, InfoText::Unavailable), cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_click(beside, Modifiers::none());
+        assert_eq!(open(cx), "none");
     }
 }

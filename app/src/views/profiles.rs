@@ -15,9 +15,9 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AppContext as _, Context, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    div, px, rgb, rgba,
+    Anchor, AppContext as _, Context, Entity, EventEmitter, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, px, rgb, rgba,
 };
 use ipc::MessageKey;
 use ipc::command::{NewProfile, ProfileOptions};
@@ -120,11 +120,18 @@ fn parse_tab_colour(hex: &str) -> Hsla {
         .unwrap_or_else(theme::border_subtle)
 }
 
-/// Centered Create / Edit Profile modal form.
+/// What the Profile dialog tells the window it runs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileDialogEvent {
+    /// Cancelled, or the Profile saved.
+    Closed,
+}
+
+/// The Create / Edit Profile dialog's form. Without a Profile to edit, it
+/// creates one.
 pub struct ProfilesView {
     app_state: Entity<AppState>,
     editing_id: Option<String>,
-    creating: bool,
     name_input: Entity<InputState>,
     options: Option<ProfileOptions>,
     selected_league: String,
@@ -150,7 +157,6 @@ impl ProfilesView {
         Self {
             app_state,
             editing_id: None,
-            creating: false,
             name_input,
             options: None,
             selected_league: String::new(),
@@ -165,14 +171,8 @@ impl ProfilesView {
         }
     }
 
-    /// Returns whether the Create/Edit Profile modal is currently open.
-    pub const fn is_open(&self) -> bool {
-        self.creating || self.editing_id.is_some()
-    }
-
-    /// Opens the modal in Create Profile mode with a random initial name.
+    /// Fills the form to create a Profile with a random initial name.
     pub fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.creating = true;
         self.editing_id = None;
         self.selected_league.clear();
         self.selected_price_league = preselected_price_league(
@@ -192,9 +192,8 @@ impl ProfilesView {
         cx.notify();
     }
 
-    /// Opens the modal in Edit Profile mode for `profile`.
+    /// Fills the form to edit `profile`.
     pub fn open_edit(&mut self, profile: Profile, window: &mut Window, cx: &mut Context<Self>) {
-        self.creating = false;
         self.editing_id = Some(profile.id.clone());
         self.selected_league = profile.league_id.clone();
         self.selected_price_league = profile.price_league_id.clone();
@@ -210,12 +209,12 @@ impl ProfilesView {
         cx.notify();
     }
 
-    /// Closes the modal without saving.
+    /// Closes the dialog without saving.
     pub fn close(&mut self, cx: &mut Context<Self>) {
-        self.creating = false;
         self.editing_id = None;
         self.loading_options.clear_error();
         self.saving.clear_error();
+        cx.emit(ProfileDialogEvent::Closed);
         cx.notify();
     }
 
@@ -272,9 +271,9 @@ impl ProfilesView {
                     None => profiles::create(&core, new_profile).await,
                 }
             },
-            |view, (), _| {
-                view.creating = false;
+            |view, (), cx| {
                 view.editing_id = None;
+                cx.emit(ProfileDialogEvent::Closed);
             },
         );
     }
@@ -553,12 +552,10 @@ impl ProfilesView {
     }
 }
 
+impl EventEmitter<ProfileDialogEvent> for ProfilesView {}
+
 impl Render for ProfilesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.is_open() {
-            return div().into_any_element();
-        }
-
         let editing = self.editing_id.is_some();
         let (price_leagues, busy, title, loading, name_label, equipment, inventory, cancel, save) = {
             let state = self.app_state.read(cx);
