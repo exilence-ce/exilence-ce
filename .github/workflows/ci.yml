@@ -64,9 +64,8 @@ jobs:
 
   # Windows and macOS code (paths, tray, deep links) must compile on every PR;
   # their tests run only in os-tests.yml. Windows cross-checks on Ubuntu with a
-  # stubbed C toolchain (`CC=true`, `noar`) because `cargo check` links nothing
-  # while `ring` still compiles C. macOS runs on `macos-latest` because
-  # `gpui-pre-apple` compiles Metal shaders in its build script.
+  # stubbed C toolchain (tools/windows-cargo.sh). macOS runs on `macos-latest`
+  # because `gpui-pre-apple` compiles Metal shaders in its build script.
   cross-check:
     name: Check (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
@@ -95,19 +94,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends llvm
-      - name: Stub the C toolchain
-        if: matrix.cross
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          cat > "$RUNNER_TEMP/noar" <<'SCRIPT'
-          #!/bin/sh
-          for a; do case $a in -out:*) touch "${a#-out:}";; esac; done
-          SCRIPT
-          chmod +x "$RUNNER_TEMP/noar"
-          var=${TARGET//-/_}
-          echo "CC_$var=true" >> "$GITHUB_ENV"
-          echo "AR_$var=$RUNNER_TEMP/noar" >> "$GITHUB_ENV"
-      - run: cargo check --workspace --all-targets --locked --target "$TARGET"
+      - if: matrix.cross
+        run: tools/windows-cargo.sh check --workspace --all-targets --locked
+      - if: ${{ !matrix.cross }}
+        run: cargo check --workspace --all-targets --locked --target "$TARGET"
         env:
           TARGET: ${{ matrix.target }}

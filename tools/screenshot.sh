@@ -23,7 +23,8 @@ action, the app has loaded its prices and had --settle seconds to draw.
 
 Options:
   --out DIR      where the PNGs go (default: target/screenshots)
-  --size WxH     window size (default: 1400x900)
+  --size WxH     window size (default: 1400x900); fails if the window
+                 ends up another size, since click positions assume it
   --settle S     seconds to wait after the prices loaded (default: 3)
   -h, --help     this help
 
@@ -56,7 +57,7 @@ while (($#)); do
   esac
 done
 [[ -n $shot ]] || actions+=(--shot net-worth)
-for tool in xdotool import; do
+for tool in xdotool import identify; do
   command -v "$tool" >/dev/null || { echo "screenshot: needs $tool" >&2; exit 2; }
 done
 
@@ -143,6 +144,14 @@ for _ in $(seq 120); do
 done
 grep -q 'loaded [0-9]* prices of' "$app_log" || fail "the app did not load prices within 60 s"
 sleep "$settle"
+
+# A window manager may refuse the size, and X11 then still reports the asked
+# size; the capture shows the real one. Clicks aimed for the asked size would
+# miss.
+import -window "$window" "$tmp/size.png"
+actual=$(identify -format '%wx%h' "$tmp/size.png")
+[[ $actual == "$size" ]] ||
+  fail "the window is $actual, not $size; click positions for $size would miss, so pass --size $actual"
 
 # Two moves: a hover that renders on the next pointer motion shows too.
 pointer() {
