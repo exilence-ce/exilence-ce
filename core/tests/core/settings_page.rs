@@ -127,6 +127,48 @@ fn f17_settings_accept_their_bounds_and_refuse_values_outside() {
 }
 
 #[test]
+fn f4_f5_f17_each_page_setting_takes_its_bounds_or_options_and_resets_to_its_default() {
+    use exilence_core::settings::{Setting, SettingKind};
+
+    // Turning debug mode on is process-wide.
+    let _debug_mode = super::diagnostics::DebugMode::take();
+    let harness = Harness::new();
+    for setting in Setting::ALL {
+        let spec = setting.spec();
+        match &spec.kind {
+            SettingKind::Switch { get, set } => {
+                let flipped = !get(&settings_slice(&harness));
+                patch(&harness, set(flipped)).unwrap();
+                assert_eq!(get(&settings_slice(&harness)), flipped, "{setting:?}");
+            }
+            SettingKind::Number(number) => {
+                let (start, end) = (*number.range.start(), *number.range.end());
+                // A typed value outside the range is brought to its bound.
+                for (typed, stored) in [(start - number.step, start), (end + number.step, end)] {
+                    patch(&harness, number.patch(typed)).unwrap();
+                    assert_eq!(
+                        (number.get)(&settings_slice(&harness)),
+                        stored,
+                        "{setting:?}"
+                    );
+                }
+            }
+            SettingKind::Choice { options, get, set } => {
+                for &(id, _) in options {
+                    patch(&harness, set(id).unwrap()).unwrap();
+                    assert_eq!(get(&settings_slice(&harness)), id, "{setting:?}");
+                }
+                assert!(set("no such option").is_none(), "{setting:?}");
+            }
+        }
+        assert!(!spec.is_default(&settings_slice(&harness)), "{setting:?}");
+        patch(&harness, spec.reset()).unwrap();
+        assert!(spec.is_default(&settings_slice(&harness)), "{setting:?}");
+    }
+    assert_eq!(settings_slice(&harness), Settings::default());
+}
+
+#[test]
 fn f9_the_chosen_currency_is_remembered() {
     let harness = Harness::new();
     assert_eq!(

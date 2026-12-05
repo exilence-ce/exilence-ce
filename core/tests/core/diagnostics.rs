@@ -27,12 +27,12 @@ use super::{Fakes, Harness, log_dir, mock_server, poll, update_settings};
 
 /// Debug mode is process-wide: tests that turn it on or rely on it take
 /// turns, and turn it off again when done.
-struct DebugMode(#[allow(dead_code)] MutexGuard<'static, ()>);
+pub(super) struct DebugMode(#[allow(dead_code)] MutexGuard<'static, ()>);
 
 static DEBUG_MODE: Mutex<()> = Mutex::new(());
 
 impl DebugMode {
-    fn take() -> Self {
+    pub(super) fn take() -> Self {
         Self(DEBUG_MODE.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }

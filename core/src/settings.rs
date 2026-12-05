@@ -16,6 +16,10 @@ use sqlx::SqlitePool;
 
 use crate::AppCore;
 
+mod catalogue;
+
+pub use catalogue::{NumberSetting, Setting, SettingKind, SettingSpec, defaults};
+
 /// The stored settings. A stored value that does not fit its setting (written
 /// by a newer version, or hand-edited) is logged and leaves the default; keys
 /// the slice does not hold are ignored.
@@ -75,41 +79,24 @@ pub fn pricing_options(settings: &Settings) -> PricingOptions {
 }
 
 /// Checks the ranges of the settings `patch` sets (`client-schema.sql`): the
-/// first one outside its range fails as a field validation.
+/// first one outside its range ([`Setting::spec`]), or a UI scale off its
+/// step, fails as a field validation.
 pub fn validate(patch: &SettingsPatch) -> Result<(), IpcError> {
     let out_of_range = |field| IpcError::Validation {
         field,
         key: MessageKey::ErrorSettingOutOfRange,
     };
-    if patch
-        .auto_snapshot_minutes
-        .is_some_and(|m| !AUTO_SNAPSHOT_MINUTES.contains(&m))
-    {
-        return Err(out_of_range(Field::AutoSnapshotMinutes));
-    }
-    if patch
-        .price_threshold
-        .is_some_and(|t| !PRICE_THRESHOLD.contains(&t))
-    {
-        return Err(out_of_range(Field::PriceThreshold));
-    }
-    if patch
-        .total_price_threshold
-        .is_some_and(|t| !TOTAL_PRICE_THRESHOLD.contains(&t))
-    {
-        return Err(out_of_range(Field::TotalPriceThreshold));
-    }
-    if patch
-        .ui_scale
-        .is_some_and(|s| !UI_SCALE.contains(&s) || s % UI_SCALE_STEP != 0)
-    {
-        return Err(out_of_range(Field::UiScale));
-    }
-    if patch
-        .glass_opacity
-        .is_some_and(|o| !GLASS_OPACITY.contains(&o))
-    {
-        return Err(out_of_range(Field::GlassOpacity));
+    for setting in Setting::ALL {
+        let SettingKind::Number(number) = setting.spec().kind else {
+            continue;
+        };
+        let Some(value) = (number.in_patch)(patch) else {
+            continue;
+        };
+        let off_step = setting == Setting::UiScale && value % f64::from(UI_SCALE_STEP) != 0.0;
+        if !number.range.contains(&value) || off_step {
+            return Err(out_of_range(number.field));
+        }
     }
     if patch
         .item_table_page_size
