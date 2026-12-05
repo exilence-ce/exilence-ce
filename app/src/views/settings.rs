@@ -19,6 +19,7 @@ use gpui_kit::{
     ObjectFit, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, StyledImage as _, Subscription, WeakEntity, Window, div, img, px, rgb, rgba,
 };
+use ipc::MessageKey;
 use ipc::command::{IssueTemplate, SettingsPatch};
 use ipc::slices::{Currency, ExitAction, ReleaseChannel};
 
@@ -45,12 +46,15 @@ fn exit_action_from_key(key: &str) -> ExitAction {
     }
 }
 
-fn currency_meta(currency: Currency, divine_icon: Option<&str>) -> (&'static str, String) {
+fn currency_meta(currency: Currency, divine_icon: Option<&str>) -> (MessageKey, String) {
     match currency {
-        Currency::Chaos => ("Chaos", CHAOS_ORB_ICON.to_owned()),
-        Currency::Exalted => ("Exalted", EXALTED_ORB_ICON.to_owned()),
+        Currency::Chaos => (MessageKey::SettingsCurrencyChaos, CHAOS_ORB_ICON.to_owned()),
+        Currency::Exalted => (
+            MessageKey::SettingsCurrencyExalted,
+            EXALTED_ORB_ICON.to_owned(),
+        ),
         Currency::Divine => (
-            "Divine",
+            MessageKey::SettingsCurrencyDivine,
             divine_icon
                 .filter(|url| !url.is_empty())
                 .unwrap_or(DIVINE_ORB_ICON)
@@ -63,7 +67,8 @@ fn update_settings_patch(app_state: &Entity<AppState>, cx: &App, patch: Settings
     app_state.read(cx).update_settings(patch);
 }
 
-fn group_header(title: &'static str, description: Option<&'static str>) -> SettingItem {
+fn group_header(title: SharedString, description: Option<SharedString>) -> SettingItem {
+    let keyword = title.clone();
     SettingItem::render(move |_, _, _| {
         v_flex()
             .w_full()
@@ -78,7 +83,7 @@ fn group_header(title: &'static str, description: Option<&'static str>) -> Setti
                     .text_color(theme::text_secondary())
                     .child(title.to_uppercase()),
             )
-            .when_some(description, |col, desc| {
+            .when_some(description.clone(), |col, desc| {
                 col.child(
                     div()
                         .text_xs()
@@ -87,7 +92,7 @@ fn group_header(title: &'static str, description: Option<&'static str>) -> Setti
                 )
             })
     })
-    .keywords([title])
+    .keywords([keyword])
 }
 
 /// Application settings view with searchable sidebar and grouped setting pages.
@@ -189,19 +194,21 @@ impl SettingsView {
         let s_price_thresh = self.app_state.clone();
         let s_exempt = self.app_state.clone();
         let s_total_thresh = self.app_state.clone();
+        let locale = &self.app_state.read(cx).locale;
+        let t = |key| SharedString::from(locale.key(key));
 
-        let mut page = SettingPage::new("General")
+        let mut page = SettingPage::new(t(MessageKey::SettingsTabGeneral))
             .icon(IconName::Settings)
-            .description("Configure automatic snapshots, window behavior, and pricing thresholds.")
+            .description(t(MessageKey::SettingsGeneralDescription))
             .group(
                 SettingGroup::new()
                     .item(group_header(
-                        "Snapshots",
-                        Some("Control how often Exilence captures your stash."),
+                        t(MessageKey::SettingsSectionSnapshot),
+                        Some(t(MessageKey::SettingsSnapshotsDescription)),
                     ))
                     .item(
                         SettingItem::new(
-                            "Auto Snapshot",
+                            t(MessageKey::SettingsAutoSnapshot),
                             SettingField::switch(
                                 {
                                     let st = s_auto.clone();
@@ -220,11 +227,11 @@ impl SettingsView {
                             )
                             .default_value(false),
                         )
-                        .description("Automatically capture snapshots on a schedule."),
+                        .description(t(MessageKey::SettingsAutoSnapshotHelp)),
                     )
                     .item(
                         SettingItem::new(
-                            "Snapshot Interval",
+                            t(MessageKey::SettingsAutoSnapshotMinutes),
                             SettingField::number_input(
                                 NumberFieldOptions {
                                     min: 5.0,
@@ -253,203 +260,200 @@ impl SettingsView {
                             )
                             .default_value(20.0),
                         )
-                        .description("Minutes between automatic snapshots (5–1000)."),
+                        .description(t(MessageKey::SettingsAutoSnapshotMinutesHelp)),
                     ),
             )
             .group(
-                SettingGroup::new().item(group_header("Window", None)).item(
-                    SettingItem::new(
-                        "Close Button Behavior",
-                        SettingField::dropdown(
-                            vec![
-                                ("tray".into(), "Minimize to tray".into()),
-                                ("exit".into(), "Exit app".into()),
-                            ],
-                            {
-                                let st = s_exit.clone();
-                                move |cx| {
-                                    exit_action_key(st.read(cx).ui.slices.settings.exit_action)
-                                        .into()
-                                }
-                            },
-                            move |val: SharedString, cx| {
-                                update_settings_patch(
-                                    &s_exit,
-                                    cx,
-                                    SettingsPatch {
-                                        exit_action: Some(exit_action_from_key(val.as_ref())),
-                                        ..SettingsPatch::default()
-                                    },
-                                );
-                            },
+                SettingGroup::new()
+                    .item(group_header(t(MessageKey::SettingsSectionExitAction), None))
+                    .item(
+                        SettingItem::new(
+                            t(MessageKey::SettingsExitAction),
+                            SettingField::dropdown(
+                                vec![
+                                    (
+                                        "tray".into(),
+                                        t(MessageKey::SettingsExitActionMinimizeToTray),
+                                    ),
+                                    ("exit".into(), t(MessageKey::SettingsExitActionExit)),
+                                ],
+                                {
+                                    let st = s_exit.clone();
+                                    move |cx| {
+                                        exit_action_key(st.read(cx).ui.slices.settings.exit_action)
+                                            .into()
+                                    }
+                                },
+                                move |val: SharedString, cx| {
+                                    update_settings_patch(
+                                        &s_exit,
+                                        cx,
+                                        SettingsPatch {
+                                            exit_action: Some(exit_action_from_key(val.as_ref())),
+                                            ..SettingsPatch::default()
+                                        },
+                                    );
+                                },
+                            )
+                            .default_value(SharedString::from("tray")),
                         )
-                        .default_value(SharedString::from("tray")),
-                    )
-                    .description(
-                        "Choose whether closing the window hides to the system tray or exits.",
+                        .description(t(MessageKey::SettingsExitActionHelp)),
                     ),
-                ),
             );
         if channel_choice {
             page = page.group(
                 SettingGroup::new()
-                    .item(group_header("Updates", None))
+                    .item(group_header(
+                        t(MessageKey::SettingsSectionReleaseChannel),
+                        None,
+                    ))
                     .item(
+                        SettingItem::new(
+                            t(MessageKey::SettingsReleaseChannel),
+                            SettingField::dropdown(
+                                vec![
+                                    ("latest".into(), t(MessageKey::SettingsReleaseChannelLatest)),
+                                    ("beta".into(), t(MessageKey::SettingsReleaseChannelBeta)),
+                                ],
+                                {
+                                    let st = s_channel.clone();
+                                    move |cx| match st.read(cx).ui.slices.settings.release_channel {
+                                        ReleaseChannel::Latest => "latest".into(),
+                                        ReleaseChannel::Beta => "beta".into(),
+                                    }
+                                },
+                                move |val: SharedString, cx| {
+                                    let release_channel = match val.as_ref() {
+                                        "beta" => ReleaseChannel::Beta,
+                                        _ => ReleaseChannel::Latest,
+                                    };
+                                    update_settings_patch(
+                                        &s_channel,
+                                        cx,
+                                        SettingsPatch {
+                                            release_channel: Some(release_channel),
+                                            ..SettingsPatch::default()
+                                        },
+                                    );
+                                },
+                            )
+                            .default_value(SharedString::from("latest")),
+                        )
+                        .description(t(MessageKey::SettingsReleaseChannelNote)),
+                    ),
+            );
+        }
+        page.group(
+            SettingGroup::new()
+                .item(group_header(
+                    t(MessageKey::SettingsSectionPricing),
+                    Some(t(MessageKey::SettingsPricingDescription)),
+                ))
+                .item(
                     SettingItem::new(
-                        "Release Channel",
-                        SettingField::dropdown(
-                            vec![
-                                ("latest".into(), "Latest Stable".into()),
-                                ("beta".into(), "Beta".into()),
-                            ],
+                        t(MessageKey::SettingsLowConfidencePricing),
+                        SettingField::switch(
                             {
-                                let st = s_channel.clone();
-                                move |cx| match st.read(cx).ui.slices.settings.release_channel {
-                                    ReleaseChannel::Latest => "latest".into(),
-                                    ReleaseChannel::Beta => "beta".into(),
-                                }
+                                let st = s_low_conf.clone();
+                                move |cx| st.read(cx).ui.slices.settings.low_confidence_pricing
                             },
-                            move |val: SharedString, cx| {
-                                let release_channel = match val.as_ref() {
-                                    "beta" => ReleaseChannel::Beta,
-                                    _ => ReleaseChannel::Latest,
-                                };
+                            move |checked, cx| {
                                 update_settings_patch(
-                                    &s_channel,
+                                    &s_low_conf,
                                     cx,
                                     SettingsPatch {
-                                        release_channel: Some(release_channel),
+                                        low_confidence_pricing: Some(checked),
                                         ..SettingsPatch::default()
                                     },
                                 );
                             },
                         )
-                        .default_value(SharedString::from("latest")),
+                        .default_value(false),
                     )
-                    .description(
-                        "Choose stable releases or early beta builds. Takes effect after restart.",
-                    ),
+                    .description(t(MessageKey::SettingsLowConfidencePricingHelp)),
+                )
+                .item(
+                    SettingItem::new(
+                        t(MessageKey::SettingsPriceThreshold),
+                        SettingField::number_input(
+                            NumberFieldOptions {
+                                min: 0.0,
+                                max: 100.0,
+                                step: 0.5,
+                            },
+                            {
+                                let st = s_price_thresh.clone();
+                                move |cx| st.read(cx).ui.slices.settings.price_threshold
+                            },
+                            move |val, cx| {
+                                update_settings_patch(
+                                    &s_price_thresh,
+                                    cx,
+                                    SettingsPatch {
+                                        price_threshold: Some(val.clamp(0.0, 100.0)),
+                                        ..SettingsPatch::default()
+                                    },
+                                );
+                            },
+                        )
+                        .default_value(0.0),
+                    )
+                    .description(t(MessageKey::SettingsPriceThresholdHelp)),
+                )
+                .item(
+                    SettingItem::new(
+                        t(MessageKey::SettingsExemptLifeforceAndMarkers),
+                        SettingField::switch(
+                            {
+                                let st = s_exempt.clone();
+                                move |cx| {
+                                    st.read(cx).ui.slices.settings.exempt_lifeforce_and_markers
+                                }
+                            },
+                            move |checked, cx| {
+                                update_settings_patch(
+                                    &s_exempt,
+                                    cx,
+                                    SettingsPatch {
+                                        exempt_lifeforce_and_markers: Some(checked),
+                                        ..SettingsPatch::default()
+                                    },
+                                );
+                            },
+                        )
+                        .default_value(false),
+                    )
+                    .description(t(MessageKey::SettingsExemptLifeforceAndMarkersHelp)),
+                )
+                .item(
+                    SettingItem::new(
+                        t(MessageKey::SettingsTotalPriceThreshold),
+                        SettingField::number_input(
+                            NumberFieldOptions {
+                                min: 0.0,
+                                max: 5000.0,
+                                step: 5.0,
+                            },
+                            {
+                                let st = s_total_thresh.clone();
+                                move |cx| st.read(cx).ui.slices.settings.total_price_threshold
+                            },
+                            move |val, cx| {
+                                update_settings_patch(
+                                    &s_total_thresh,
+                                    cx,
+                                    SettingsPatch {
+                                        total_price_threshold: Some(val.clamp(0.0, 5000.0)),
+                                        ..SettingsPatch::default()
+                                    },
+                                );
+                            },
+                        )
+                        .default_value(0.0),
+                    )
+                    .description(t(MessageKey::SettingsTotalPriceThresholdHelp)),
                 ),
-            );
-        }
-        page
-            .group(
-                SettingGroup::new()
-                    .item(group_header(
-                        "Pricing",
-                        Some("Filter low-value items and low-confidence market listings."),
-                    ))
-                    .item(
-                        SettingItem::new(
-                            "Low-Confidence Pricing",
-                            SettingField::switch(
-                                {
-                                    let st = s_low_conf.clone();
-                                    move |cx| st.read(cx).ui.slices.settings.low_confidence_pricing
-                                },
-                                move |checked, cx| {
-                                    update_settings_patch(
-                                        &s_low_conf,
-                                        cx,
-                                        SettingsPatch {
-                                            low_confidence_pricing: Some(checked),
-                                            ..SettingsPatch::default()
-                                        },
-                                    );
-                                },
-                            )
-                            .default_value(false),
-                        )
-                        .description("Include items with few poe.ninja listings."),
-                    )
-                    .item(
-                        SettingItem::new(
-                            "Item Price Threshold",
-                            SettingField::number_input(
-                                NumberFieldOptions {
-                                    min: 0.0,
-                                    max: 100.0,
-                                    step: 0.5,
-                                },
-                                {
-                                    let st = s_price_thresh.clone();
-                                    move |cx| st.read(cx).ui.slices.settings.price_threshold
-                                },
-                                move |val, cx| {
-                                    update_settings_patch(
-                                        &s_price_thresh,
-                                        cx,
-                                        SettingsPatch {
-                                            price_threshold: Some(val.clamp(0.0, 100.0)),
-                                            ..SettingsPatch::default()
-                                        },
-                                    );
-                                },
-                            )
-                            .default_value(0.0),
-                        )
-                        .description(
-                            "Ignore individual items worth less than this amount (0–100 c).",
-                        ),
-                    )
-                    .item(
-                        SettingItem::new(
-                            "Exempt Lifeforce & Rogue's Markers",
-                            SettingField::switch(
-                                {
-                                    let st = s_exempt.clone();
-                                    move |cx| {
-                                        st.read(cx).ui.slices.settings.exempt_lifeforce_and_markers
-                                    }
-                                },
-                                move |checked, cx| {
-                                    update_settings_patch(
-                                        &s_exempt,
-                                        cx,
-                                        SettingsPatch {
-                                            exempt_lifeforce_and_markers: Some(checked),
-                                            ..SettingsPatch::default()
-                                        },
-                                    );
-                                },
-                            )
-                            .default_value(false),
-                        )
-                        .description(
-                            "Always include Harvest Lifeforce and Rogue's Markers regardless of item threshold.",
-                        ),
-                    )
-                    .item(
-                        SettingItem::new(
-                            "Total Price Threshold",
-                            SettingField::number_input(
-                                NumberFieldOptions {
-                                    min: 0.0,
-                                    max: 5000.0,
-                                    step: 5.0,
-                                },
-                                {
-                                    let st = s_total_thresh.clone();
-                                    move |cx| st.read(cx).ui.slices.settings.total_price_threshold
-                                },
-                                move |val, cx| {
-                                    update_settings_patch(
-                                        &s_total_thresh,
-                                        cx,
-                                        SettingsPatch {
-                                            total_price_threshold: Some(val.clamp(0.0, 5000.0)),
-                                            ..SettingsPatch::default()
-                                        },
-                                    );
-                                },
-                            )
-                            .default_value(0.0),
-                        )
-                        .description(
-                            "Ignore stacks with total value below this amount (0–5000 c).",
-                        ),
-                    ),
-            )
+        )
     }
 
     fn interface_page(&self, cx: &Context<Self>) -> SettingPage {
@@ -457,13 +461,17 @@ impl SettingsView {
         let view_theme = cx.entity();
         let view_opacity = cx.entity();
         let opacity_slider = self.opacity_slider.clone();
+        let locale = &self.app_state.read(cx).locale;
+        let t = |key| SharedString::from(locale.key(key));
+        let exilence_dark = t(MessageKey::SettingsThemeExilenceDark);
+        let modern_dark = t(MessageKey::SettingsThemeModernDark);
 
         let theme_dir = self.app_state.read(cx).core.data_dir.clone();
         let mut appearance = SettingGroup::new()
-            .item(group_header("Appearance", None))
+            .item(group_header(t(MessageKey::SettingsAppearance), None))
             .item(
                 SettingItem::new(
-                    "Theme",
+                    t(MessageKey::SettingsTheme),
                     SettingField::render({
                         let theme_dir = theme_dir.clone();
                         move |_, _, _| {
@@ -478,7 +486,7 @@ impl SettingsView {
                                 .child({
                                     let btn = Button::new("theme-dark")
                                         .small()
-                                        .label("Exilence Dark")
+                                        .label(exilence_dark.clone())
                                         .on_click(move |_, window, cx| {
                                             theme::apply(
                                                 theme::AppTheme::ExilenceDark,
@@ -497,7 +505,7 @@ impl SettingsView {
                                 .child({
                                     let btn = Button::new("theme-modern-dark")
                                         .small()
-                                        .label("Modern Dark")
+                                        .label(modern_dark.clone())
                                         .on_click(move |_, window, cx| {
                                             theme::apply(
                                                 theme::AppTheme::ModernDark,
@@ -526,21 +534,25 @@ impl SettingsView {
                         },
                     ),
                 )
-                .description("Switch between classic Exilence Dark and translucent Modern Dark."),
+                .description(t(MessageKey::SettingsThemeHelp)),
             );
 
         if theme::current() == theme::AppTheme::ModernDark {
             let view_accent = cx.entity();
+            let accent_names = theme::AccentColor::ALL.map(|accent| t(accent.message_key()));
             let view_accent_reset = cx.entity();
             appearance = appearance.item(
                 SettingItem::new(
-                    "Accent Color",
+                    t(MessageKey::SettingsAccentColor),
                     SettingField::render({
                         let accent_dir = theme_dir.clone();
                         move |_, _, _| {
                             let active_accent = theme::accent();
                             let mut row = h_flex().gap_2().items_center();
-                            for swatch_accent in theme::AccentColor::ALL {
+                            for (swatch_accent, name) in theme::AccentColor::ALL
+                                .into_iter()
+                                .zip(accent_names.clone())
+                            {
                                 let selected = swatch_accent == active_accent;
                                 let v = view_accent.clone();
                                 let dir = accent_dir.clone();
@@ -562,10 +574,8 @@ impl SettingsView {
                                         .cursor_pointer()
                                         .hover(|s| s.border_color(rgba(0xffffff55)))
                                         .tooltip(move |window, cx| {
-                                            gpui_kit::component::tooltip::Tooltip::new(
-                                                swatch_accent.name(),
-                                            )
-                                            .build(window, cx)
+                                            gpui_kit::component::tooltip::Tooltip::new(name.clone())
+                                                .build(window, cx)
                                         })
                                         .on_click(move |_, window, cx| {
                                             theme::set_accent(swatch_accent);
@@ -602,7 +612,7 @@ impl SettingsView {
                         },
                     ),
                 )
-                .description("Highlight color for buttons, switches, and active navigation."),
+                .description(t(MessageKey::SettingsAccentColorHelp)),
             );
         }
 
@@ -610,7 +620,7 @@ impl SettingsView {
             let slider_for_reset = opacity_slider.clone();
             appearance = appearance.item(
                 SettingItem::new(
-                    "Glass Opacity",
+                    t(MessageKey::SettingsGlassOpacity),
                     SettingField::render(move |_, _, _| {
                         let pct = theme::glass_opacity_pct();
                         h_flex()
@@ -649,14 +659,14 @@ impl SettingsView {
                         },
                     ),
                 )
-                .description("Adjust backdrop translucency for Modern Dark."),
+                .description(t(MessageKey::SettingsGlassOpacityHelp)),
             );
         }
 
         let smooth_dir = self.app_state.read(cx).core.data_dir.clone();
         appearance = appearance.item(
             SettingItem::new(
-                "Smooth Scrolling",
+                t(MessageKey::SettingsSmoothScrolling),
                 SettingField::switch(
                     |_| smooth_scroll::is_enabled(),
                     move |checked, _| {
@@ -666,18 +676,18 @@ impl SettingsView {
                 )
                 .default_value(true),
             )
-            .description("Interpolate mouse wheel scrolling in item and price tables."),
+            .description(t(MessageKey::SettingsSmoothScrollingHelp)),
         );
 
-        SettingPage::new("Interface")
+        SettingPage::new(t(MessageKey::SettingsTabUi))
             .icon(IconName::Palette)
-            .description("Customize currency display, theme, transparency, and scrolling.")
+            .description(t(MessageKey::SettingsInterfaceDescription))
             .group(
                 SettingGroup::new()
-                    .item(group_header("Currency", None))
+                    .item(group_header(t(MessageKey::SettingsCurrency), None))
                     .item(
                         SettingItem::new(
-                            "Display Currency",
+                            t(MessageKey::SettingsDisplayCurrency),
                             SettingField::render({
                                 let st = s_curr.clone();
                                 move |_, _, cx| {
@@ -688,8 +698,9 @@ impl SettingsView {
                                             guard.ui.slices.prices.divine_icon.clone(),
                                         )
                                     };
-                                    let (active_label, active_icon) =
+                                    let (active_key, active_icon) =
                                         currency_meta(active_curr, divine_icon.as_deref());
+                                    let active_label = st.read(cx).locale.key(active_key);
                                     let pop_state = st.clone();
                                     Popover::new("settings-currency-pop")
                                         .anchor(Anchor::TopRight)
@@ -718,8 +729,10 @@ impl SettingsView {
                                                 Currency::Exalted,
                                                 Currency::Divine,
                                             ] {
-                                                let (label, icon_url) =
+                                                let (label_key, icon_url) =
                                                     currency_meta(curr, divine_icon.as_deref());
+                                                let label =
+                                                    pop_state.read(cx).locale.key(label_key);
                                                 let selected = curr == active_curr;
                                                 let click_state = pop_state.clone();
                                                 let pop = cx.entity();
@@ -795,19 +808,20 @@ impl SettingsView {
                                 },
                             ),
                         )
-                        .description("Currency unit used for net worth, charts, and item totals."),
+                        .description(t(MessageKey::SettingsDisplayCurrencyHelp)),
                     ),
             )
             .group(appearance)
     }
 
-    fn prices_page(&self, window: &Window) -> SettingPage {
+    fn prices_page(&self, window: &Window, cx: &App) -> SettingPage {
         let prices_view = self.prices_view.clone();
         let height = (f32::from(window.viewport_size().height) - 210.0).max(380.0);
-        SettingPage::new("Prices")
+        let locale = &self.app_state.read(cx).locale;
+        SettingPage::new(locale.key(MessageKey::SettingsTabPrices))
             .icon(IconName::CircleDollarSign)
             .resettable(false)
-            .description("Browse poe.ninja prices and configure custom item overrides.")
+            .description(locale.key(MessageKey::SettingsPricesDescription))
             .group(
                 SettingGroup::new().variant(GroupBoxVariant::Normal).item(
                     SettingItem::render(move |_, _, _| {
@@ -835,16 +849,26 @@ impl SettingsView {
         let reset_armed = self.reset_armed;
         let resetting = self.resetting;
         let error = self.error.clone();
+        let locale = &self.app_state.read(cx).locale;
+        let t = |key| SharedString::from(locale.key(key));
+        let export_label = t(MessageKey::ExportDiagnostics);
+        let log_folder_label = t(MessageKey::OpenLogFolder);
+        let legacy_label = t(MessageKey::SettingsLegacyImportScan);
+        let bug_label = t(MessageKey::SettingsReportBug);
+        let feature_label = t(MessageKey::SettingsRequestFeature);
+        let confirm_reset_label = t(MessageKey::SettingsResetDataConfirmRestart);
+        let cancel_reset_label = t(MessageKey::SettingsResetDataCancel);
+        let arm_reset_label = t(MessageKey::SettingsResetDataButton);
 
-        SettingPage::new("Advanced")
+        SettingPage::new(t(MessageKey::SettingsTabAdvanced))
             .icon(IconName::Wrench)
-            .description("Diagnostics, logs, legacy data import, feedback, and reset.")
+            .description(t(MessageKey::SettingsAdvancedDescription))
             .group(
                 SettingGroup::new()
-                    .item(group_header("Diagnostics", None))
+                    .item(group_header(t(MessageKey::SettingsDiagnostics), None))
                     .item(
                         SettingItem::new(
-                            "Debug Mode",
+                            t(MessageKey::SettingsDebugMode),
                             SettingField::switch(
                                 {
                                     let st = debug_state.clone();
@@ -863,17 +887,17 @@ impl SettingsView {
                             )
                             .default_value(false),
                         )
-                        .description("Write verbose diagnostic logs to disk."),
+                        .description(t(MessageKey::SettingsDebugModeNote)),
                     )
                     .item(
                         SettingItem::new(
-                            "Diagnostics Bundle",
+                            t(MessageKey::SettingsDiagnosticsBundle),
                             SettingField::render(move |_, _, _| {
                                 let st = export_state.clone();
                                 Button::new("export-diag")
                                     .outline()
                                     .small()
-                                    .label("Export Diagnostics")
+                                    .label(export_label.clone())
                                     .on_click(move |_, _, cx| {
                                         let core = Arc::clone(&st.read(cx).core);
                                         core.spawn({
@@ -885,38 +909,38 @@ impl SettingsView {
                                     })
                             }),
                         )
-                        .description("Export an anonymized diagnostics zip for troubleshooting."),
+                        .description(t(MessageKey::SettingsDiagnosticsNote)),
                     )
                     .item(
                         SettingItem::new(
-                            "Log Folder",
+                            t(MessageKey::SettingsLogFolder),
                             SettingField::render(move |_, _, _| {
                                 let st = log_dir_state.clone();
                                 Button::new("open-logs")
                                     .outline()
                                     .small()
-                                    .label("Open Log Folder")
+                                    .label(log_folder_label.clone())
                                     .on_click(move |_, _, cx| {
                                         let core = Arc::clone(&st.read(cx).core);
                                         let _ = diagnostics::open_log_folder(&core);
                                     })
                             }),
                         )
-                        .description("Open the directory containing application log files."),
+                        .description(t(MessageKey::SettingsLogFolderHelp)),
                     ),
             )
             .group(
                 SettingGroup::new()
-                    .item(group_header("Data & Migration", None))
+                    .item(group_header(t(MessageKey::SettingsDataMigration), None))
                     .item(
                         SettingItem::new(
-                            "Import from Exilence CE",
+                            t(MessageKey::LegacyImportTitle),
                             SettingField::render(move |_, _, _| {
                                 let st = legacy_state.clone();
                                 Button::new("scan-legacy")
                                     .outline()
                                     .small()
-                                    .label("Scan & Import")
+                                    .label(legacy_label.clone())
                                     .on_click(move |_, _, cx| {
                                         let core = Arc::clone(&st.read(cx).core);
                                         core.spawn({
@@ -928,21 +952,21 @@ impl SettingsView {
                                     })
                             }),
                         )
-                        .description("Scan for and import profiles from legacy Exilence CE."),
+                        .description(t(MessageKey::SettingsLegacyImportNote)),
                     ),
             )
             .group(
                 SettingGroup::new()
-                    .item(group_header("Feedback", None))
+                    .item(group_header(t(MessageKey::SettingsFeedback), None))
                     .item(
                         SettingItem::new(
-                            "Bug Report",
+                            t(MessageKey::SupportBugReport),
                             SettingField::render(move |_, _, _| {
                                 let st = bug_state.clone();
                                 Button::new("report-bug")
                                     .outline()
                                     .small()
-                                    .label("Report Bug")
+                                    .label(bug_label.clone())
                                     .on_click(move |_, _, cx| {
                                         let url = github::issue_template_url(
                                             github::REPOSITORY,
@@ -952,17 +976,17 @@ impl SettingsView {
                                     })
                             }),
                         )
-                        .description("Open a pre-filled bug report on GitHub."),
+                        .description(t(MessageKey::SettingsBugReportHelp)),
                     )
                     .item(
                         SettingItem::new(
-                            "Feature Request",
+                            t(MessageKey::SupportFeatureRequest),
                             SettingField::render(move |_, _, _| {
                                 let st = feature_state.clone();
                                 Button::new("request-feature")
                                     .outline()
                                     .small()
-                                    .label("Request Feature")
+                                    .label(feature_label.clone())
                                     .on_click(move |_, _, cx| {
                                         let url = github::issue_template_url(
                                             github::REPOSITORY,
@@ -972,18 +996,18 @@ impl SettingsView {
                                     })
                             }),
                         )
-                        .description("Suggest an improvement or new feature on GitHub."),
+                        .description(t(MessageKey::SettingsFeatureRequestHelp)),
                     ),
             )
             .group(
                 SettingGroup::new()
                     .item(group_header(
-                        "Danger Zone",
-                        Some("Irreversible actions that wipe local data."),
+                        t(MessageKey::SettingsDangerZone),
+                        Some(t(MessageKey::SettingsDangerZoneDescription)),
                     ))
                     .item(
                         SettingItem::new(
-                            "Reset Application Data",
+                            t(MessageKey::SettingsResetData),
                             SettingField::render(move |_, _, _| {
                                 let v_confirm = view_reset.clone();
                                 let v_cancel = view_reset.clone();
@@ -998,7 +1022,7 @@ impl SettingsView {
                                                 Button::new("confirm-reset")
                                                     .danger()
                                                     .small()
-                                                    .label("Confirm Reset Data & Restart")
+                                                    .label(confirm_reset_label.clone())
                                                     .disabled(resetting)
                                                     .loading(resetting)
                                                     .on_click(move |_, _, cx| {
@@ -1011,7 +1035,7 @@ impl SettingsView {
                                                 Button::new("cancel-reset")
                                                     .ghost()
                                                     .small()
-                                                    .label("Cancel")
+                                                    .label(cancel_reset_label.clone())
                                                     .on_click(move |_, _, cx| {
                                                         v_cancel.update(cx, |this, cx| {
                                                             this.reset_armed = false;
@@ -1024,7 +1048,7 @@ impl SettingsView {
                                         Button::new("arm-reset")
                                             .danger()
                                             .small()
-                                            .label("Reset Data...")
+                                            .label(arm_reset_label.clone())
                                             .on_click(move |_, _, cx| {
                                                 v_arm.update(cx, |this, cx| {
                                                     this.reset_armed = true;
@@ -1043,7 +1067,7 @@ impl SettingsView {
                                     })
                             }),
                         )
-                        .description("Delete all local profiles, snapshots, settings, and quit."),
+                        .description(t(MessageKey::SettingsResetDataDescription)),
                     ),
             )
     }
@@ -1051,17 +1075,20 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let locale = &self.app_state.read(cx).locale;
+        let application = locale.key(MessageKey::SettingsSectionApplication);
+        let system = locale.key(MessageKey::SettingsSectionSystem);
         let settings = Settings::new("app-settings")
             .sidebar_width(px(220.))
             .sidebar_size_range(px(180.)..px(300.))
             .with_group_variant(GroupBoxVariant::Fill)
             .section(
-                SettingSection::new("Application")
+                SettingSection::new(application)
                     .page(self.general_page(cx))
                     .page(self.interface_page(cx))
-                    .page(self.prices_page(window)),
+                    .page(self.prices_page(window, cx)),
             )
-            .section(SettingSection::new("System").page(self.advanced_page(cx)));
+            .section(SettingSection::new(system).page(self.advanced_page(cx)));
 
         div().size_full().bg(theme::pane_bg()).child(settings)
     }
@@ -1078,7 +1105,7 @@ mod tests {
         }
         for curr in [Currency::Chaos, Currency::Exalted, Currency::Divine] {
             let (label, icon) = currency_meta(curr, None);
-            assert!(!label.is_empty());
+            assert!(!ipc::Locale::english().key(label).is_empty());
             assert!(icon.starts_with("https://web.poecdn.com/"));
         }
         assert_eq!(

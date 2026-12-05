@@ -12,16 +12,11 @@ pub struct ChartPoint {
     pub value: f64,
 }
 
-/// Formats a chart value with at most 3 decimal places and the currency unit.
-pub fn format_chart_value(value: f64, currency_kind: Currency) -> SharedString {
+/// Formats a chart value with at most 3 decimal places and the localized currency `unit`.
+pub fn format_chart_value(value: f64, unit: &str) -> SharedString {
     let clean = if value.abs() < 0.0005 { 0.0 } else { value };
     let raw = format!("{clean:.3}");
     let trimmed = raw.trim_end_matches('0').trim_end_matches('.');
-    let unit = match currency_kind {
-        Currency::Chaos => "c",
-        Currency::Exalted => "ex",
-        Currency::Divine => "div",
-    };
     format!("{trimmed} {unit}").into()
 }
 
@@ -71,15 +66,20 @@ mod tests {
 
     #[test]
     fn format_chart_value_caps_decimals_and_adds_unit() {
+        let locale = ipc::Locale::english();
+        let unit = |c| locale.key(currency::short(c));
+        let div = unit(Currency::Divine);
         assert_eq!(
-            format_chart_value(214.265_328_522_532_8, Currency::Divine).as_ref(),
-            "214.265 div"
+            format_chart_value(214.265_328_522_532_8, &div).as_ref(),
+            format!("214.265 {div}")
         );
-        assert_eq!(format_chart_value(2.0, Currency::Divine).as_ref(), "2 div");
-        assert_eq!(format_chart_value(12.5, Currency::Chaos).as_ref(), "12.5 c");
+        assert_eq!(format_chart_value(2.0, &div).as_ref(), format!("2 {div}"));
+        let chaos = unit(Currency::Chaos);
         assert_eq!(
-            format_chart_value(-0.0001, Currency::Exalted).as_ref(),
-            "0 ex"
+            format_chart_value(12.5, &chaos).as_ref(),
+            format!("12.5 {chaos}")
         );
+        let ex = unit(Currency::Exalted);
+        assert_eq!(format_chart_value(-0.0001, &ex).as_ref(), format!("0 {ex}"));
     }
 }

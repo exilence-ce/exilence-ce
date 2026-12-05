@@ -12,6 +12,7 @@ use gpui_kit::{
     Styled as _, Subscription, Window, div, px,
 };
 use ipc::slices::LegacyImportOffer;
+use ipc::{Message, MessageKey};
 
 use crate::state::AppState;
 use crate::theme;
@@ -67,11 +68,21 @@ impl LegacyImportView {
 
 impl Render for LegacyImportView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (offer, running) = {
+        let (offer, running, title, intro, skip, import) = {
             let state = self.app_state.read(cx);
             (
                 state.ui.slices.legacy_import.offer.clone(),
                 state.ui.slices.legacy_import.running,
+                state.locale.key(MessageKey::LegacyImportTitle),
+                state.locale.key(MessageKey::LegacyImportIntro),
+                state
+                    .locale
+                    .key(MessageKey::LegacyImportSkip)
+                    .to_uppercase(),
+                state
+                    .locale
+                    .key(MessageKey::LegacyImportConfirm)
+                    .to_uppercase(),
             )
         };
         let Some(offer) = offer else {
@@ -83,11 +94,11 @@ impl Render for LegacyImportView {
             let checked = self.selected.contains(&account.name);
             let name = account.name.clone();
             let snap_count: u32 = account.profiles.iter().map(|p| p.snapshot_count).sum();
-            let label = format!(
-                "{} ({} profiles, {} snapshots)",
-                account.name,
-                account.profiles.len(),
-                snap_count
+            let label = self.app_state.read(cx).locale.text(
+                &Message::new(MessageKey::LegacyImportAccountSummary)
+                    .arg("account", account.name.as_str())
+                    .arg("profiles", account.profiles.len() as u64)
+                    .arg("snapshots", snap_count),
             );
             list = list.child(
                 Checkbox::new(("legacy-acc", idx))
@@ -126,17 +137,12 @@ impl Render for LegacyImportView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation();
             })
-            .child(
-                div()
-                    .text_lg()
-                    .font_semibold()
-                    .child("Import from Exilence CE"),
-            )
+            .child(div().text_lg().font_semibold().child(title))
             .child(
                 div()
                     .text_xs()
                     .text_color(theme::text_secondary())
-                    .child("Select legacy accounts to import into Exilence CE NG."),
+                    .child(intro),
             )
             .child(list)
             .child(
@@ -148,7 +154,7 @@ impl Render for LegacyImportView {
                         Button::new("legacy-import-skip")
                             .ghost()
                             .small()
-                            .label("SKIP")
+                            .label(skip)
                             .text_color(theme::primary_lighter())
                             .disabled(running)
                             .on_click(move |_, _, cx| {
@@ -165,7 +171,7 @@ impl Render for LegacyImportView {
                         Button::new("legacy-import-run")
                             .primary()
                             .small()
-                            .label("IMPORT")
+                            .label(import)
                             .disabled(import_names.is_empty() || running)
                             .loading(running)
                             .on_click(move |_, _, cx| {

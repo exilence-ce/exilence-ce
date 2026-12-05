@@ -18,6 +18,7 @@ use gpui_kit::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription,
     WeakEntity, Window, div, px, rgb, rgba,
 };
+use ipc::MessageKey;
 use ipc::command::{NewProfile, ProfileOptions};
 use ipc::slices::Profile;
 
@@ -74,16 +75,16 @@ pub fn build_new_profile(
     character_name: Option<String>,
     include_equipment: bool,
     include_inventory: bool,
-) -> Result<NewProfile, &'static str> {
+) -> Result<NewProfile, MessageKey> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("Profile name cannot be empty.");
+        return Err(MessageKey::ErrorProfileNameRequired);
     }
     if league_id.trim().is_empty() {
-        return Err("Select a league.");
+        return Err(MessageKey::ProfileLeagueRequired);
     }
     if price_league_id.trim().is_empty() {
-        return Err("Select a price league.");
+        return Err(MessageKey::ProfilePriceLeagueRequired);
     }
     Ok(NewProfile {
         name: name.to_owned(),
@@ -138,7 +139,11 @@ pub struct ProfilesView {
 impl ProfilesView {
     /// Creates `ProfilesView` subscribed to `app_state`.
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Profile name"));
+        let placeholder = app_state
+            .read(cx)
+            .locale
+            .key(MessageKey::ProfileNamePlaceholder);
+        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let _subscription = cx.observe(&app_state, |_, _, cx| cx.notify());
         Self {
             app_state,
@@ -269,8 +274,8 @@ impl ProfilesView {
             self.include_inventory,
         ) {
             Ok(p) => p,
-            Err(msg) => {
-                self.error = Some(msg.to_owned());
+            Err(key) => {
+                self.error = Some(self.app_state.read(cx).locale.key(key));
                 cx.notify();
                 return;
             }
@@ -317,8 +322,13 @@ impl ProfilesView {
         price_choices: &[String],
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
+        let label = self
+            .app_state
+            .read(cx)
+            .locale
+            .key(MessageKey::ProfilePriceLeague);
         let selected = if self.selected_price_league.is_empty() {
-            "Select pricing league".to_owned()
+            label.clone()
         } else {
             self.selected_price_league.clone()
         };
@@ -326,7 +336,7 @@ impl ProfilesView {
         let current = self.selected_price_league.clone();
         let view = cx.entity();
 
-        field_box("Select pricing league *").child(
+        field_box(&format!("{label} *")).child(
             Popover::new("prof-price-league-pop")
                 .anchor(Anchor::TopCenter)
                 .offset(px(14.))
@@ -384,8 +394,13 @@ impl ProfilesView {
     }
 
     fn render_league_field(&self, leagues: &[String], cx: &mut Context<Self>) -> gpui_kit::Div {
+        let label = self
+            .app_state
+            .read(cx)
+            .locale
+            .key(MessageKey::ProfileLeague);
         let selected = if self.selected_league.is_empty() {
-            "Select league".to_owned()
+            label.clone()
         } else {
             self.selected_league.clone()
         };
@@ -393,7 +408,7 @@ impl ProfilesView {
         let current = self.selected_league.clone();
         let view = cx.entity();
 
-        field_box("Select league *").child(
+        field_box(&format!("{label} *")).child(
             Popover::new("prof-league-pop")
                 .anchor(Anchor::TopCenter)
                 .offset(px(14.))
@@ -504,6 +519,14 @@ impl ProfilesView {
         let all_tabs = tabs.to_vec();
         let selected_tabs = self.selected_tabs.clone();
         let view = cx.entity();
+        let (tabs_label, tabs_placeholder, tabs_none) = {
+            let locale = &self.app_state.read(cx).locale;
+            (
+                locale.key(MessageKey::ProfileStashTabs),
+                locale.key(MessageKey::ProfileStashTabsPlaceholder),
+                locale.key(MessageKey::ProfileStashTabsNone),
+            )
+        };
 
         let picker = Popover::new("prof-tabs-pop")
             .anchor(Anchor::TopCenter)
@@ -514,7 +537,7 @@ impl ProfilesView {
                     .ghost()
                     .small()
                     .w_full()
-                    .label("Add/remove tabs")
+                    .label(tabs_placeholder)
                     .dropdown_caret(true),
             )
             .content(move |_, _, _cx| {
@@ -525,7 +548,7 @@ impl ProfilesView {
                             .p_2()
                             .text_xs()
                             .text_color(theme::text_secondary())
-                            .child("No stash tabs in this league."),
+                            .child(tabs_none.clone()),
                     );
                 } else {
                     for (idx, tab) in all_tabs.iter().enumerate() {
@@ -588,7 +611,7 @@ impl ProfilesView {
                     .overflow_y_scrollbar()
             });
 
-        field_box("Select stash tabs").child(
+        field_box(&tabs_label).child(
             v_flex()
                 .gap_1()
                 .when(!self.selected_tabs.is_empty(), |col| col.child(chips))
@@ -601,15 +624,22 @@ impl ProfilesView {
         characters: &[String],
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
+        let (char_label, none_label) = {
+            let locale = &self.app_state.read(cx).locale;
+            (
+                locale.key(MessageKey::ProfileCharacter),
+                locale.key(MessageKey::ProfileNoCharacter),
+            )
+        };
         let selected = self
             .selected_character
             .clone()
-            .unwrap_or_else(|| "None".to_owned());
+            .unwrap_or_else(|| none_label.clone());
         let chars = characters.to_vec();
         let current = self.selected_character.clone();
         let view = cx.entity();
 
-        field_box("Select character").child(
+        field_box(&char_label).child(
             Popover::new("prof-char-pop")
                 .anchor(Anchor::TopCenter)
                 .offset(px(14.))
@@ -642,7 +672,7 @@ impl ProfilesView {
                                     .border_color(theme::primary_light())
                             })
                             .when(current.is_some(), |r| r.hover(|s| s.bg(rgba(0xffffff14))))
-                            .child(div().text_sm().child("None"))
+                            .child(div().text_sm().child(none_label.clone()))
                             .on_click(move |_, window, cx| {
                                 view_none.update(cx, |this, cx| {
                                     this.selected_character = None;
@@ -701,17 +731,31 @@ impl Render for ProfilesView {
             return div().into_any_element();
         }
 
-        let (price_leagues, busy) = {
+        let editing = self.editing_id.is_some();
+        let (price_leagues, busy, title, loading, name_label, equipment, inventory, cancel, save) = {
             let state = self.app_state.read(cx);
+            let locale = &state.locale;
             (
                 state.ui.slices.profiles.price_leagues.clone(),
                 state.ui.slices.status.operation_running,
+                locale.key(if editing {
+                    MessageKey::ProfileDialogEditTitle
+                } else {
+                    MessageKey::ProfileDialogCreateTitle
+                }),
+                locale.key(MessageKey::ProfileOptionsLoading),
+                locale.key(MessageKey::ProfileName),
+                locale.key(MessageKey::ProfileIncludeEquipment),
+                locale.key(MessageKey::ProfileIncludeInventory),
+                locale.key(MessageKey::Cancel).to_uppercase(),
+                locale
+                    .key(if editing {
+                        MessageKey::ProfileDialogSave
+                    } else {
+                        MessageKey::ProfileDialogCreate
+                    })
+                    .to_uppercase(),
             )
-        };
-        let title = if self.editing_id.is_some() {
-            "Edit profile"
-        } else {
-            "Create profile"
         };
         let leagues = self
             .options
@@ -757,16 +801,11 @@ impl Render for ProfilesView {
                         .border_1()
                         .border_color(theme::primary_light())
                         .child(Spinner::new().small().color(theme::primary_light()))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_medium()
-                                .child("Loading leagues and stash tabs..."),
-                        ),
+                        .child(div().text_sm().font_medium().child(loading)),
                 )
             })
             .child(
-                field_box("Profile name *").child(
+                field_box(&format!("{name_label} *")).child(
                     h_flex()
                         .gap_2()
                         .items_center()
@@ -800,7 +839,7 @@ impl Render for ProfilesView {
                     .gap_2()
                     .child(
                         Checkbox::new("prof-include-eq")
-                            .label("Include equipment")
+                            .label(equipment)
                             .checked(self.include_equipment)
                             .disabled(!has_character)
                             .on_change(cx.listener(|this, checked, _, cx| {
@@ -810,7 +849,7 @@ impl Render for ProfilesView {
                     )
                     .child(
                         Checkbox::new("prof-include-inv")
-                            .label("Include inventory")
+                            .label(inventory)
                             .checked(self.include_inventory)
                             .disabled(!has_character)
                             .on_change(cx.listener(|this, checked, _, cx| {
@@ -832,7 +871,7 @@ impl Render for ProfilesView {
                         Button::new("prof-cancel")
                             .ghost()
                             .small()
-                            .label("CANCEL")
+                            .label(cancel)
                             .text_color(theme::primary_lighter())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.close(cx);
@@ -843,7 +882,7 @@ impl Render for ProfilesView {
                             .primary()
                             .small()
                             .icon(IconName::Save)
-                            .label("SAVE PROFILE")
+                            .label(save)
                             .disabled(self.saving || busy)
                             .loading(self.saving)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -907,7 +946,7 @@ mod tests {
         assert_eq!(none, "");
         assert_eq!(
             build_new_profile("Main", "Settlers", &none, &[], None, false, false).unwrap_err(),
-            "Select a price league."
+            MessageKey::ProfilePriceLeagueRequired
         );
     }
 }

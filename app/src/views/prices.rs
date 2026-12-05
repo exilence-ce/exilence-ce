@@ -22,6 +22,7 @@ use gpui_kit::{
     Styled as _, StyledImage as _, Subscription, WeakEntity, Window, div, img, px,
 };
 use ipc::command::{PriceKey, PriceTableRow};
+use ipc::{Locale, Message, MessageKey};
 
 use crate::smooth_scroll::{SmoothScroll, smooth_scroll_layer};
 use crate::state::AppState;
@@ -45,13 +46,16 @@ pub fn filter_price_rows(
 }
 
 /// Parses and validates a custom chaos price (`>= 0.0`, finite).
-pub fn parse_custom_price(text: &str) -> Result<f64, &'static str> {
+pub fn parse_custom_price(text: &str) -> Result<f64, MessageKey> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(MessageKey::ErrorCustomPriceRequired);
+    }
     let value = text
-        .trim()
         .parse::<f64>()
-        .map_err(|_| "Custom price must be a number.")?;
+        .map_err(|_| MessageKey::ErrorCustomPriceInvalid)?;
     if !value.is_finite() || value < 0.0 {
-        return Err("Custom price must be 0 or greater.");
+        return Err(MessageKey::ErrorCustomPriceInvalid);
     }
     Ok(value)
 }
@@ -99,13 +103,17 @@ pub struct PriceTableDelegate {
     columns: Vec<Column>,
     sort: Option<(PriceSortCol, bool)>,
     table_width: f32,
+    /// Column headers in column index order (icon, name, poe.ninja, custom, trend).
+    labels: [SharedString; 5],
+    /// For the trend sparklines' tooltips.
+    locale: Arc<Locale>,
 }
 
-impl Default for PriceTableDelegate {
-    fn default() -> Self {
+impl PriceTableDelegate {
+    fn new(labels: [SharedString; 5], locale: Arc<Locale>) -> Self {
         let col_order = vec![0, 1, 2, 3, 4];
         let table_width = 820.0;
-        let columns = Self::build_columns(None, &col_order, table_width);
+        let columns = Self::build_columns(&labels, None, &col_order, table_width);
         Self {
             rows: Vec::new(),
             divine_rate: None,
@@ -114,12 +122,13 @@ impl Default for PriceTableDelegate {
             columns,
             sort: None,
             table_width,
+            labels,
+            locale,
         }
     }
-}
 
-impl PriceTableDelegate {
     fn build_columns(
+        labels: &[SharedString; 5],
         sort: Option<(PriceSortCol, bool)>,
         col_order: &[usize],
         table_width: f32,
@@ -138,26 +147,26 @@ impl PriceTableDelegate {
         col_order
             .iter()
             .filter_map(|&idx| match idx {
-                0 => Some(Column::new("icon", "Icon").width(px(icon_w))),
+                0 => Some(Column::new("icon", labels[0].clone()).width(px(icon_w))),
                 1 => Some(
-                    Column::new("name", "Name")
+                    Column::new("name", labels[1].clone())
                         .width(px(name_w))
                         .sort(sort_for(PriceSortCol::Name)),
                 ),
                 2 => Some(
-                    Column::new("ninja", "poe.ninja (c)")
+                    Column::new("ninja", labels[2].clone())
                         .width(px(ninja_w))
                         .text_right()
                         .sort(sort_for(PriceSortCol::Price)),
                 ),
                 3 => Some(
-                    Column::new("custom", "Custom (c)")
+                    Column::new("custom", labels[3].clone())
                         .width(px(custom_w))
                         .text_right()
                         .sort(sort_for(PriceSortCol::Custom)),
                 ),
                 4 => Some(
-                    Column::new("trend", "7d Trend")
+                    Column::new("trend", labels[4].clone())
                         .width(px(trend_w))
                         .text_right()
                         .sort(sort_for(PriceSortCol::Trend)),
@@ -181,14 +190,16 @@ impl PriceTableDelegate {
 
     fn set_table_width(&mut self, width: f32) {
         self.table_width = width;
-        self.columns = Self::build_columns(self.sort, &self.col_order, self.table_width);
+        self.columns =
+            Self::build_columns(&self.labels, self.sort, &self.col_order, self.table_width);
     }
 
     fn resort(&mut self) {
         if let Some((col, desc)) = self.sort {
             sort_price_rows(&mut self.rows, col, desc);
         }
-        self.columns = Self::build_columns(self.sort, &self.col_order, self.table_width);
+        self.columns =
+            Self::build_columns(&self.labels, self.sort, &self.col_order, self.table_width);
     }
 }
 
@@ -241,7 +252,8 @@ impl TableDelegate for PriceTableDelegate {
         if col_ix < self.col_order.len() && to_ix < self.col_order.len() && col_ix != to_ix {
             let col = self.col_order.remove(col_ix);
             self.col_order.insert(to_ix, col);
-            self.columns = Self::build_columns(self.sort, &self.col_order, self.table_width);
+            self.columns =
+                Self::build_columns(&self.labels, self.sort, &self.col_order, self.table_width);
             cx.notify();
         }
     }
@@ -326,6 +338,7 @@ impl TableDelegate for PriceTableDelegate {
                             &pts,
                             self.divine_rate,
                             self.divine_icon.clone(),
+                            &self.locale,
                         );
                         (pts, color, data)
                     },
@@ -410,11 +423,28 @@ pub struct PricesView {
 impl PricesView {
     /// Creates `PricesView` and loads the active price league table.
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter items..."));
-        let custom_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Custom chaos price"));
+        let (labels, locale, filter_placeholder, custom_placeholder) = {
+            let locale = &app_state.read(cx).locale;
+            let chaos = locale.key(MessageKey::CurrencyChaos);
+            let column = |key| locale.text(&Message::new(key).arg("unit", chaos.as_str()));
+            (
+                [
+                    locale.key(MessageKey::CustomPricesIcon).into(),
+                    locale.key(MessageKey::CustomPricesName).into(),
+                    column(MessageKey::CustomPricesNinjaColumn).into(),
+                    column(MessageKey::CustomPricesCustomColumn).into(),
+                    locale.key(MessageKey::ItemTableTrend).into(),
+                ],
+                Arc::clone(locale),
+                locale.key(MessageKey::CustomPricesFilter),
+                locale.key(MessageKey::CustomPriceDialogPlaceholder),
+            )
+        };
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(filter_placeholder));
+        let custom_input = cx.new(|cx| InputState::new(window, cx).placeholder(custom_placeholder));
         let table_state = cx.new(|cx| {
-            TableState::new(PriceTableDelegate::default(), window, cx).col_selectable(false)
+            TableState::new(PriceTableDelegate::new(labels, locale), window, cx)
+                .col_selectable(false)
         });
 
         let selected_league = default_price_league(app_state.read(cx));
@@ -539,8 +569,8 @@ impl PricesView {
         let text = self.custom_input.read(cx).value().to_string();
         let value = match parse_custom_price(&text) {
             Ok(v) => v,
-            Err(msg) => {
-                self.error = Some(msg.to_owned());
+            Err(key) => {
+                self.error = Some(self.app_state.read(cx).locale.key(key));
                 cx.notify();
                 return;
             }
@@ -650,6 +680,18 @@ impl Render for PricesView {
             });
         }
         let row_count = self.table_state.read(cx).delegate().rows.len();
+        let (entries, refresh, custom_only, set_custom, clear_custom) = {
+            let locale = &self.app_state.read(cx).locale;
+            (
+                locale.text(
+                    &Message::new(MessageKey::CustomPricesEntries).arg("count", row_count as u64),
+                ),
+                locale.key(MessageKey::CustomPricesRefresh),
+                locale.key(MessageKey::CustomPricesCustomOnly),
+                locale.key(MessageKey::CustomPricesSet),
+                locale.key(MessageKey::CustomPricesRemove),
+            )
+        };
 
         let mut league_pills = h_flex().gap_2().flex_wrap();
         for (idx, league) in price_leagues.iter().enumerate() {
@@ -684,14 +726,14 @@ impl Render for PricesView {
                                 div()
                                     .text_sm()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child(format!("{row_count} entries")),
+                                    .child(entries),
                             )
                             .child(
                                 Button::new("prices-refresh")
                                     .outline()
                                     .small()
                                     .icon(IconName::RefreshCw)
-                                    .label("Refresh")
+                                    .label(refresh)
                                     .disabled(self.loading || self.selected_league.is_empty())
                                     .loading(self.loading)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -714,7 +756,7 @@ impl Render for PricesView {
                     )
                     .child(
                         Checkbox::new("prices-custom-only")
-                            .label("Custom only")
+                            .label(custom_only)
                             .checked(self.custom_only)
                             .on_change(cx.listener(|this, checked, _, cx| {
                                 this.custom_only = *checked;
@@ -745,7 +787,7 @@ impl Render for PricesView {
                             Button::new("set-custom-price")
                                 .primary()
                                 .small()
-                                .label("Set Custom")
+                                .label(set_custom)
                                 .disabled(self.saving)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.set_custom(cx);
@@ -755,7 +797,7 @@ impl Render for PricesView {
                             Button::new("clear-custom-price")
                                 .outline()
                                 .small()
-                                .label("Clear")
+                                .label(clear_custom)
                                 .disabled(self.saving)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.clear_custom(cx);
@@ -817,7 +859,7 @@ mod tests {
 
     #[test]
     fn price_table_delegate_starts_with_icon_column() {
-        let mut delegate = PriceTableDelegate::default();
+        let mut delegate = PriceTableDelegate::new(Default::default(), Arc::new(Locale::english()));
         assert_eq!(delegate.columns.len(), 5);
         assert_eq!(delegate.columns[0].key.as_ref(), "icon");
         assert_eq!(delegate.columns[1].key.as_ref(), "name");

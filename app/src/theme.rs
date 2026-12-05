@@ -10,6 +10,7 @@ use gpui_kit::{
     App, Background, Hsla, Window, WindowBackgroundAppearance, linear_color_stop, linear_gradient,
     px, rgb, rgba,
 };
+use ipc::MessageKey;
 use serde::{Deserialize, Serialize};
 
 /// Selectable dark theme preset.
@@ -57,15 +58,16 @@ impl AccentColor {
         Self::Neutral,
     ];
 
-    pub fn name(self) -> &'static str {
+    /// The color's name in the locale resources.
+    pub fn message_key(self) -> MessageKey {
         match self {
-            Self::Pink => "Pink",
-            Self::Blue => "Blue",
-            Self::Purple => "Purple",
-            Self::Red => "Red",
-            Self::Amber => "Amber",
-            Self::Emerald => "Emerald",
-            Self::Neutral => "Neutral",
+            Self::Pink => MessageKey::SettingsAccentPink,
+            Self::Blue => MessageKey::SettingsAccentBlue,
+            Self::Purple => MessageKey::SettingsAccentPurple,
+            Self::Red => MessageKey::SettingsAccentRed,
+            Self::Amber => MessageKey::SettingsAccentAmber,
+            Self::Emerald => MessageKey::SettingsAccentEmerald,
+            Self::Neutral => MessageKey::SettingsAccentNeutral,
         }
     }
 

@@ -29,11 +29,11 @@ impl Route {
     /// Sidebar navigation order.
     pub const ALL: [Self; 2] = [Self::NetWorth, Self::Settings];
 
-    /// Human-readable navigation label.
-    pub const fn label(self) -> &'static str {
+    /// The navigation label in the locale resources.
+    pub const fn message_key(self) -> MessageKey {
         match self {
-            Self::NetWorth => "Net worth",
-            Self::Settings => "Settings",
+            Self::NetWorth => MessageKey::NavNetWorth,
+            Self::Settings => MessageKey::NavSettings,
         }
     }
 }
@@ -82,7 +82,9 @@ pub struct AppState {
     pub updater: Arc<Updater>,
     pub host_tx: mpsc::UnboundedSender<HostCommand>,
     pub ui: UiSlices,
-    pub locale: Locale,
+    /// Shared with views that resolve text outside a render, such as the
+    /// sparkline tooltips.
+    pub locale: Arc<Locale>,
     pub route: Route,
     pub selected_platform: Platform,
 }
@@ -101,7 +103,7 @@ impl AppState {
             updater,
             host_tx,
             ui,
-            locale: Locale::english(),
+            locale: Arc::new(Locale::english()),
             route: Route::NetWorth,
             selected_platform,
         }

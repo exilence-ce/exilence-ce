@@ -5,8 +5,10 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
+use gpui_kit::component::TitleBar;
 use gpui_kit::{
-    Bounds, Pixels, Window, WindowBounds, WindowDecorations, WindowOptions, bounds, point, px, size,
+    Bounds, Pixels, SharedString, TitlebarOptions, Window, WindowBounds, WindowDecorations,
+    WindowOptions, bounds, point, px, size,
 };
 use serde::{Deserialize, Serialize};
 
@@ -71,8 +73,9 @@ impl WindowState {
         self
     }
 
-    /// Builds GPUI [`WindowOptions`] matching the saved geometry.
-    pub fn to_window_options(&self) -> WindowOptions {
+    /// Builds GPUI [`WindowOptions`] matching the saved geometry, with the
+    /// window title the OS shows in its task switcher.
+    pub fn to_window_options(&self, title: SharedString) -> WindowOptions {
         let clamped = self.clone().clamped();
         let size = size(px(clamped.width), px(clamped.height));
         let origin = match (clamped.x, clamped.y) {
@@ -86,13 +89,17 @@ impl WindowState {
             WindowBounds::Windowed(bounds)
         };
         WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some(title),
+                ..TitleBar::title_bar_options()
+            }),
             window_bounds: Some(window_bounds),
             window_min_size: Some(gpui_kit::size(px(840.0), px(560.0))),
             window_background: crate::theme::window_backdrop(),
             window_decorations: Some(WindowDecorations::Client),
             app_id: Some(APP_ID.to_owned()),
             icon: window_icon(),
-            ..gpui_kit::component::TitleBar::window_options()
+            ..TitleBar::window_options()
         }
     }
 }
@@ -141,7 +148,7 @@ mod tests {
     fn missing_or_corrupt_file_returns_default() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(load(dir.path()), WindowState::default());
-        let opts = WindowState::default().to_window_options();
+        let opts = WindowState::default().to_window_options("Exilence CE NG".into());
         assert_eq!(opts.window_decorations, Some(WindowDecorations::Client));
         assert_eq!(opts.app_id.as_deref(), Some(APP_ID));
         assert!(

@@ -11,6 +11,7 @@ use gpui_kit::{
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowKind,
     WindowOptions, bounds, div, point, px, size,
 };
+use ipc::MessageKey;
 
 use crate::state::AppState;
 use crate::theme;
@@ -42,12 +43,17 @@ impl Render for OverlayView {
             window.set_background_appearance(backdrop);
         }
 
-        let (total_text, income_text) = {
+        let (total_text, income_text, title, total_label, income_label, hour_suffix) = {
             let state = self.app_state.read(cx);
             let nw = &state.ui.slices.net_worth;
+            let locale = &state.locale;
             (
                 state.format_currency(nw.total, false),
                 state.format_currency(nw.income, true),
+                locale.key(MessageKey::NetWorth),
+                locale.key(MessageKey::OverlayTotal),
+                locale.key(MessageKey::NetWorthIncome),
+                locale.key(MessageKey::NetWorthHourSuffix),
             )
         };
 
@@ -84,7 +90,7 @@ impl Render for OverlayView {
                             .text_xs()
                             .font_semibold()
                             .text_color(theme::primary_light())
-                            .child("Net worth"),
+                            .child(title),
                     )
                     .child(
                         Button::new("overlay-close")
@@ -111,7 +117,7 @@ impl Render for OverlayView {
                                 div()
                                     .text_xs()
                                     .text_color(theme::text_secondary())
-                                    .child("Total"),
+                                    .child(total_label),
                             )
                             .child(
                                 div()
@@ -129,7 +135,7 @@ impl Render for OverlayView {
                                 div()
                                     .text_xs()
                                     .text_color(theme::text_secondary())
-                                    .child("Income"),
+                                    .child(income_label),
                             )
                             .child(
                                 h_flex()
@@ -146,7 +152,7 @@ impl Render for OverlayView {
                                         div()
                                             .text_xs()
                                             .text_color(theme::text_secondary())
-                                            .child("/ h"),
+                                            .child(hour_suffix),
                                     ),
                             ),
                     ),

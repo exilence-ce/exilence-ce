@@ -21,10 +21,10 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, WeakEntity,
     Window, div, img, px, rgb, rgba,
 };
-use ipc::Locale;
 use ipc::command::{IssueTemplate, SettingsPatch};
 use ipc::links as allowed_links;
 use ipc::slices::{LoginState, NotificationKind, Toast, UpdateState};
+use ipc::{Locale, Message, MessageKey};
 
 use crate::state::{AppState, Route};
 use crate::theme;
@@ -206,7 +206,7 @@ impl ShellView {
             .as_deref()
             .and_then(|id| slices.profiles.profiles.iter().find(|p| p.id == id))
             .map(|p| p.name.clone())
-            .unwrap_or_else(|| "No profile".to_owned());
+            .unwrap_or_else(|| state.locale.key(MessageKey::ShellNoProfile));
         let profiles = slices
             .profiles
             .profiles
@@ -216,7 +216,13 @@ impl ShellView {
         let progress_label = slices
             .status
             .snapshot_progress
-            .map(|p| format!("Fetching tab {}/{}", p.tab, p.count))
+            .map(|p| {
+                state.locale.text(
+                    &Message::new(MessageKey::StatusSnapshotProgress)
+                        .arg("tab", p.tab)
+                        .arg("count", p.count),
+                )
+            })
             .or_else(|| slices.status.message.as_ref().map(|m| state.locale.text(m)));
         let notification_items = slices
             .notifications
@@ -287,6 +293,14 @@ impl ShellView {
                 let pop_credits = popover;
                 let view_wn = shell_view.clone();
                 let view_cr = shell_view.clone();
+                let locale = &diag_state.read(cx).locale;
+                let discord_label = locale.key(MessageKey::SupportDiscord);
+                let whats_new_label = locale.key(MessageKey::SupportWhatsNew);
+                let bug_label = locale.key(MessageKey::SupportBugReport);
+                let feature_label = locale.key(MessageKey::SupportFeatureRequest);
+                let diag_label = locale.key(MessageKey::ExportDiagnostics);
+                let support_label = locale.key(MessageKey::SupportUs);
+                let credits_label = locale.key(MessageKey::SupportCredits);
                 v_flex()
                     .w(px(210.))
                     .gap_1()
@@ -295,7 +309,7 @@ impl ShellView {
                             .ghost()
                             .xsmall()
                             .justify_start()
-                            .label("Discord")
+                            .label(discord_label)
                             .on_click(move |_, window, cx| {
                                 let _ = links::open(allowed_links::DISCORD);
                                 pop_discord.update(cx, |p, cx| p.dismiss(window, cx));
@@ -307,7 +321,7 @@ impl ShellView {
                             .xsmall()
                             .justify_start()
                             .icon(IconName::Star)
-                            .label("What's new")
+                            .label(whats_new_label)
                             .on_click(move |_, window, cx| {
                                 view_wn.update(cx, |this, cx| {
                                     this.info_modal = InfoModal::WhatsNew;
@@ -321,7 +335,7 @@ impl ShellView {
                             .ghost()
                             .xsmall()
                             .justify_start()
-                            .label("Bug report")
+                            .label(bug_label)
                             .on_click(move |_, window, cx| {
                                 let url = github::issue_template_url(
                                     github::REPOSITORY,
@@ -336,7 +350,7 @@ impl ShellView {
                             .ghost()
                             .xsmall()
                             .justify_start()
-                            .label("Feature request")
+                            .label(feature_label)
                             .on_click(move |_, window, cx| {
                                 let url = github::issue_template_url(
                                     github::REPOSITORY,
@@ -351,7 +365,7 @@ impl ShellView {
                             .ghost()
                             .xsmall()
                             .justify_start()
-                            .label("Export diagnostics")
+                            .label(diag_label)
                             .on_click(move |_, window, cx| {
                                 let core = Arc::clone(&diag_state.read(cx).core);
                                 core.spawn({
@@ -369,7 +383,7 @@ impl ShellView {
                             .xsmall()
                             .justify_start()
                             .icon(IconName::Heart)
-                            .label("Support us")
+                            .label(support_label)
                             .text_color(theme::primary_lighter())
                             .on_click(move |_, window, cx| {
                                 let _ = links::open(allowed_links::KOFI);
@@ -382,7 +396,7 @@ impl ShellView {
                             .xsmall()
                             .justify_start()
                             .icon(IconName::Gift)
-                            .label("Credits")
+                            .label(credits_label)
                             .on_click(move |_, window, cx| {
                                 view_cr.update(cx, |this, cx| {
                                     this.info_modal = InfoModal::Credits;
@@ -393,6 +407,12 @@ impl ShellView {
                     )
             });
 
+        let locale = &self.app_state.read(cx).locale;
+        let app_title = locale.key(MessageKey::AppTitle).to_uppercase();
+        let version_label = locale.text(
+            &Message::new(MessageKey::TitleBarVersion).arg("version", env!("CARGO_PKG_VERSION")),
+        );
+        let kofi_label = locale.key(MessageKey::TitleBarKofi);
         TitleBar::new()
             .h(px(35.))
             .bg(theme::title_bar())
@@ -412,13 +432,13 @@ impl ShellView {
                                     .text_xs()
                                     .font_bold()
                                     .text_color(theme::primary_light())
-                                    .child("EXILENCE CE NG"),
+                                    .child(app_title),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(theme::text_secondary())
-                                    .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                                    .child(version_label),
                             ),
                     )
                     .child(
@@ -427,9 +447,9 @@ impl ShellView {
                             .items_center()
                             .occlude()
                             .map(|row| {
-                                let update_state =
-                                    self.app_state.read(cx).ui.slices.update.state.clone();
-                                match update_state {
+                                let app_state = self.app_state.read(cx);
+                                let locale = &app_state.locale;
+                                match app_state.ui.slices.update.state.clone() {
                                     UpdateState::Downloading { version, percent } => row.child(
                                         h_flex()
                                             .gap_1p5()
@@ -447,9 +467,15 @@ impl ShellView {
                                                 div()
                                                     .text_xs()
                                                     .text_color(cx.theme().foreground)
-                                                    .child(format!(
-                                                        "Downloading v{version} ({percent}%)"
-                                                    )),
+                                                    .child(
+                                                    locale.text(
+                                                        &Message::new(
+                                                            MessageKey::TitleBarUpdateDownloading,
+                                                        )
+                                                        .arg("version", version)
+                                                        .arg("percent", u32::from(percent)),
+                                                    ),
+                                                ),
                                             ),
                                     ),
                                     UpdateState::Ready { version } => {
@@ -462,7 +488,12 @@ impl ShellView {
                                                 .px_2()
                                                 .rounded_sm()
                                                 .icon(IconName::ArrowUp)
-                                                .label(format!("Update to v{version}"))
+                                                .label(
+                                                    locale.text(
+                                                        &Message::new(MessageKey::TitleBarUpdateTo)
+                                                            .arg("version", version),
+                                                    ),
+                                                )
                                                 .on_click(move |_, _, cx| {
                                                     state_install.read(cx).install_update();
                                                 }),
@@ -480,7 +511,7 @@ impl ShellView {
                                     .rounded_sm()
                                     .bg(rgb(0xffffff))
                                     .icon(IconName::Heart)
-                                    .label("Support me on Ko-fi")
+                                    .label(kofi_label)
                                     .text_color(rgb(0x151515))
                                     .on_click(|_, _, _| {
                                         let _ = links::open(allowed_links::KOFI);
@@ -491,7 +522,7 @@ impl ShellView {
             )
     }
 
-    fn render_sidebar(&self, route: Route, nav_open: bool) -> gpui_kit::Div {
+    fn render_sidebar(&self, route: Route, nav_open: bool, cx: &gpui_kit::App) -> gpui_kit::Div {
         let nav_width = if nav_open { px(240.) } else { px(57.) };
         let nav_toggle_state = self.app_state.clone();
         let mut sidebar = v_flex()
@@ -529,6 +560,7 @@ impl ShellView {
         for item in Route::ALL {
             let active = item == route;
             let state_handle = self.app_state.clone();
+            let label = self.app_state.read(cx).locale.key(item.message_key());
             let icon = match item {
                 Route::NetWorth => IconName::CircleDollarSign,
                 Route::Settings => IconName::Settings,
@@ -545,7 +577,7 @@ impl ShellView {
                             .gap_4()
                             .items_center()
                             .child(icon)
-                            .child(item.label()),
+                            .child(label),
                     )
                 })
                 .when(!nav_open, |b| b.icon(icon))
@@ -575,6 +607,13 @@ impl ShellView {
         let switch_state = self.app_state.clone();
         let remove_state = self.app_state.clone();
         let can_remove = !busy && profile_items.len() >= 2 && active_id.is_some();
+        let locale = &self.app_state.read(cx).locale;
+        let remove_label = locale.key(MessageKey::ProfileRemove);
+        let remove_body = locale.key(MessageKey::ProfileRemoveBody);
+        let cancel_label = locale.key(MessageKey::Cancel);
+        let confirm_label = locale.key(MessageKey::ProfileRemoveConfirm);
+        let edit_label = locale.key(MessageKey::ProfileEdit);
+        let create_label = locale.key(MessageKey::ProfileCreate);
 
         let switcher = Popover::new("profile-switcher-popover")
             .anchor(Anchor::TopCenter)
@@ -584,7 +623,7 @@ impl ShellView {
                     .ghost()
                     .small()
                     .min_w(px(150.))
-                    .tooltip("Switch profile")
+                    .tooltip(locale.key(MessageKey::ProfileSwitcher))
                     .disabled(busy || profile_items.is_empty())
                     .border_b_1()
                     .border_color(rgba(0xffffffb3))
@@ -595,7 +634,7 @@ impl ShellView {
                             .justify_between()
                             .items_center()
                             .gap_2()
-                            .child(active_name.clone())
+                            .child(active_name)
                             .child(IconName::ChevronDown),
                     ),
             )
@@ -651,7 +690,7 @@ impl ShellView {
                         .ghost()
                         .small()
                         .icon(IconName::Trash)
-                        .tooltip("Remove profile"),
+                        .tooltip(remove_label.clone()),
                 )
                 .content(move |_, _, cx| {
                     let popover = cx.entity();
@@ -661,7 +700,7 @@ impl ShellView {
                     v_flex()
                         .w(px(220.))
                         .gap_2()
-                        .child(div().text_xs().child(format!("Remove \"{active_name}\"?")))
+                        .child(div().text_xs().child(remove_body.clone()))
                         .child(
                             h_flex()
                                 .gap_2()
@@ -670,7 +709,7 @@ impl ShellView {
                                     Button::new("cancel-remove-profile")
                                         .ghost()
                                         .xsmall()
-                                        .label("Cancel")
+                                        .label(cancel_label.clone())
                                         .on_click(move |_, window, cx| {
                                             pop_cancel.update(cx, |p, cx| p.dismiss(window, cx));
                                         }),
@@ -679,7 +718,7 @@ impl ShellView {
                                     Button::new("confirm-remove-profile")
                                         .danger()
                                         .xsmall()
-                                        .label("Remove")
+                                        .label(confirm_label.clone())
                                         .on_click(move |_, window, cx| {
                                             if let Some(id) = id.clone() {
                                                 let core = Arc::clone(&state.read(cx).core);
@@ -707,7 +746,7 @@ impl ShellView {
                 .ghost()
                 .small()
                 .icon(IconName::Trash)
-                .tooltip("Remove profile")
+                .tooltip(remove_label)
                 .disabled(true)
                 .into_any_element()
         };
@@ -721,7 +760,7 @@ impl ShellView {
                     .ghost()
                     .small()
                     .icon(IconName::Settings)
-                    .tooltip("Edit profile")
+                    .tooltip(edit_label)
                     .disabled(busy || snap.active_profile_id.is_none())
                     .on_click(cx.listener(|this, _, window, cx| {
                         let active = {
@@ -750,7 +789,7 @@ impl ShellView {
                     .ghost()
                     .small()
                     .icon(IconName::Plus)
-                    .tooltip("Create profile")
+                    .tooltip(create_label)
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.profiles.update(cx, |p, cx| p.open_create(window, cx));
@@ -771,6 +810,8 @@ impl ShellView {
             && !snap.operation_running
             && !snap.snapshot_running
             && !snap.rate_limited;
+        let locale = &self.app_state.read(cx).locale;
+        let take_label = locale.key(MessageKey::SnapshotTake);
 
         h_flex()
             .px_2()
@@ -784,8 +825,8 @@ impl ShellView {
                     .border_1()
                     .border_color(rgba(0xffffff33))
                     .icon(IconName::RefreshCw)
-                    .label("TAKE SNAPSHOT")
-                    .tooltip("Take snapshot")
+                    .label(take_label.to_uppercase())
+                    .tooltip(take_label)
                     .disabled(!can_snapshot)
                     .on_click(move |_, _, cx| {
                         let core = Arc::clone(&snap_state.read(cx).core);
@@ -804,7 +845,7 @@ impl ShellView {
                     .ghost()
                     .small()
                     .icon(IconName::CircleX)
-                    .tooltip("Cancel snapshot")
+                    .tooltip(locale.key(MessageKey::SnapshotCancel))
                     .disabled(!snap.snapshot_running || snap.snapshot_saving)
                     .on_click(move |_, _, cx| {
                         let core = Arc::clone(&cancel_state.read(cx).core);
@@ -816,7 +857,7 @@ impl ShellView {
                     .ghost()
                     .small()
                     .icon(IconName::ListX)
-                    .tooltip("Manage snapshots")
+                    .tooltip(locale.key(MessageKey::SnapshotsRemove))
                     .disabled(
                         snap.snapshot_running
                             || snap.operation_running
@@ -838,6 +879,9 @@ impl ShellView {
         let unread = snap.unread_notifications;
         let notification_items = snap.notification_items.clone();
         let warning_color = cx.theme().warning;
+        let locale = &self.app_state.read(cx).locale;
+        let notifications_empty = locale.key(MessageKey::NotificationsEmpty);
+        let sign_out_label = locale.key(MessageKey::AccountSignOut);
 
         let notifs_popover = Popover::new("notifs-popover")
             .anchor(Anchor::TopRight)
@@ -851,7 +895,7 @@ impl ShellView {
                     .ghost()
                     .small()
                     .icon(IconName::Bell)
-                    .tooltip("Notifications"),
+                    .tooltip(locale.key(MessageKey::Notifications)),
             )
             .content(move |_, _, _| {
                 let mut list = v_flex().w(px(340.)).gap_2();
@@ -860,7 +904,7 @@ impl ShellView {
                         div()
                             .text_xs()
                             .text_color(theme::text_secondary())
-                            .child("No notifications yet."),
+                            .child(notifications_empty.clone()),
                     );
                 } else {
                     for (kind, title, desc, at) in &notification_items {
@@ -923,9 +967,12 @@ impl ShellView {
             });
 
         let account_tip = if account_name.is_empty() {
-            "Account".to_owned()
+            locale.key(MessageKey::AccountMenu)
         } else {
-            format!("Account ({account_name})")
+            locale.text(
+                &Message::new(MessageKey::AccountMenuSignedIn)
+                    .arg("account", account_name.as_str()),
+            )
         };
         let account_menu = Popover::new("account-menu-popover")
             .anchor(Anchor::TopRight)
@@ -984,7 +1031,7 @@ impl ShellView {
                                     })
                             })
                             .child(Icon::new(IconName::LogOut).size(px(14.)))
-                            .child(div().text_sm().child("Sign Out")),
+                            .child(div().text_sm().child(sign_out_label.clone())),
                     )
             });
 
@@ -1026,6 +1073,18 @@ impl ShellView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let in_group = snap.group_name.is_some();
+        let locale = &self.app_state.read(cx).locale;
+        let divine_label = locale.key(MessageKey::ToolbarDivineRate);
+        let divine_value = snap.divine_rate.map(|c| format_divine_price(c, locale));
+        let mirror_label = locale.key(MessageKey::ToolbarMirrorRate);
+        let mirror_value = snap
+            .mirror_rate
+            .map(|c| format_mirror_price(c, snap.divine_rate, locale));
+        let rate_limited_label = locale.key(MessageKey::ToolbarRateLimited);
+        let offline_label = locale.key(MessageKey::ToolbarOffline);
+        let debug_label = locale.key(MessageKey::DebugMarker);
+        let overlay_label = locale.key(MessageKey::OverlayOpen);
+        let group_label = locale.key(MessageKey::GroupOpen);
 
         h_flex()
             .h(px(50.))
@@ -1044,8 +1103,8 @@ impl ShellView {
                         row.when_some(snap.divine_rate.filter(|&v| v > 0.0), |row, div_c| {
                             row.child(rate_pill(
                                 "div-rate-pill",
-                                "Div",
-                                format_divine_price(div_c),
+                                &divine_label,
+                                divine_value.unwrap_or_default(),
                                 snap.divine_icon.clone(),
                                 currency_tooltip(
                                     Some("Divine Orb".to_owned()),
@@ -1060,8 +1119,8 @@ impl ShellView {
                         row.when_some(snap.mirror_rate.filter(|&v| v > 0.0), |row, mir_c| {
                             row.child(rate_pill(
                                 "mirror-rate-pill",
-                                "Mirror",
-                                format_mirror_price(mir_c, snap.divine_rate),
+                                &mirror_label,
+                                mirror_value.unwrap_or_default(),
                                 snap.mirror_icon.clone(),
                                 currency_tooltip(
                                     Some("Mirror of Kalandra".to_owned()),
@@ -1097,7 +1156,7 @@ impl ShellView {
                                 .font_medium()
                                 .text_color(cx.theme().warning)
                                 .child(Icon::new(IconName::TriangleAlert).size(px(13.)))
-                                .child("Rate limited"),
+                                .child(rate_limited_label),
                         )
                     })
                     .when(snap.offline, |row| {
@@ -1109,7 +1168,7 @@ impl ShellView {
                                 .font_medium()
                                 .text_color(cx.theme().warning)
                                 .child(Icon::new(IconName::TriangleAlert).size(px(13.)))
-                                .child("Offline"),
+                                .child(offline_label),
                         )
                     })
                     .when(snap.debug_mode, |row| {
@@ -1117,7 +1176,7 @@ impl ShellView {
                             div()
                                 .text_xs()
                                 .text_color(theme::primary_lighter())
-                                .child("DEBUG"),
+                                .child(debug_label),
                         )
                     }),
             )
@@ -1132,7 +1191,7 @@ impl ShellView {
                         .ghost()
                         .small()
                         .icon(IconName::CopyPlus)
-                        .tooltip("Toggle net worth overlay")
+                        .tooltip(overlay_label)
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(handle) = this.overlay_window.take()
                                 && handle
@@ -1155,7 +1214,7 @@ impl ShellView {
                         .ghost()
                         .small()
                         .icon(IconName::Users)
-                        .tooltip("Group")
+                        .tooltip(group_label)
                         .when(in_group, |btn| btn.text_color(theme::primary_lighter()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.group_open = !this.group_open;
@@ -1209,7 +1268,7 @@ impl Render for ShellView {
 
         let snap = self.snapshot(cx);
         let sidebar = self
-            .render_sidebar(snap.route, snap.nav_open)
+            .render_sidebar(snap.route, snap.nav_open, cx)
             .rounded_bl(radii.bottom_left);
         let viewport_w = f32::from(window.viewport_size().width);
         let toolbar = self.render_toolbar(&snap, viewport_w, cx);
@@ -1245,6 +1304,7 @@ impl Render for ShellView {
             self.group_anim_last = Some(now);
             window.request_animation_frame();
         }
+        let group_title = self.app_state.read(cx).locale.key(MessageKey::GroupOpen);
         let group_drawer = (self.group_progress > 0.005).then(|| {
             div()
                 .w(px(460.0 * self.group_progress))
@@ -1252,7 +1312,7 @@ impl Render for ShellView {
                 .overflow_hidden()
                 .flex_shrink_0()
                 .child(
-                    drawer_shell(px(460.), "Group", cx)
+                    drawer_shell(px(460.), &group_title, cx)
                         .child(div().flex_1().min_h_0().child(self.group.clone())),
                 )
         });
@@ -1293,13 +1353,17 @@ impl Render for ShellView {
                 )
             })
             .when(info_modal != InfoModal::None, |root| {
+                let locale = &self.app_state.read(cx).locale;
                 let (title, body) = match info_modal {
-                    InfoModal::WhatsNew => ("What's new", CHANGELOG_MD),
-                    InfoModal::Credits => (
-                        "Credits",
-                        "Exilence CE NG\n\nOriginal Exilence CE by Viktorgullmark and contributors.\nRewritten with Rust, exilence-core, and GPUI.",
+                    InfoModal::WhatsNew => (
+                        locale.key(MessageKey::WhatsNewTitle),
+                        CHANGELOG_MD.to_owned(),
                     ),
-                    InfoModal::None => ("", ""),
+                    InfoModal::Credits => (
+                        locale.key(MessageKey::SupportCredits),
+                        locale.key(MessageKey::ShellCreditsBody),
+                    ),
+                    InfoModal::None => (String::new(), String::new()),
                 };
                 root.child(
                     div()
@@ -1357,7 +1421,7 @@ impl Render for ShellView {
                                         .overflow_y_scroll()
                                         .text_xs()
                                         .text_color(theme::text_secondary())
-                                        .child(body.to_owned()),
+                                        .child(body),
                                 ),
                         ),
                 )
@@ -1420,10 +1484,12 @@ impl Render for ShellView {
                                         .justify_between()
                                         .items_center()
                                         .child(
-                                            div()
-                                                .text_lg()
-                                                .font_semibold()
-                                                .child("Remove snapshots"),
+                                            div().text_lg().font_semibold().child(
+                                                self.app_state
+                                                    .read(cx)
+                                                    .locale
+                                                    .key(MessageKey::SnapshotsRemove),
+                                            ),
                                         )
                                         .child(
                                             Button::new("close-snapshots-modal")
@@ -1476,21 +1542,26 @@ fn drawer_shell(
         .child(div().font_semibold().child(title.to_owned()))
 }
 
-fn format_divine_price(div_chaos: f64) -> String {
-    format!("{div_chaos:.1} c")
+fn format_divine_price(div_chaos: f64, locale: &Locale) -> String {
+    let chaos = locale.key(MessageKey::CurrencyChaos);
+    format!("{div_chaos:.1} {chaos}")
 }
 
-fn format_mirror_price(mirror_chaos: f64, divine_rate: Option<f64>) -> String {
+fn format_mirror_price(mirror_chaos: f64, divine_rate: Option<f64>, locale: &Locale) -> String {
     match divine_rate {
         Some(d) if d > 0.0 => {
             let divs = mirror_chaos / d;
+            let divine = locale.key(MessageKey::CurrencyDivine);
             if divs >= 10.0 {
-                format!("{divs:.0} div")
+                format!("{divs:.0} {divine}")
             } else {
-                format!("{divs:.1} div")
+                format!("{divs:.1} {divine}")
             }
         }
-        _ => format!("{mirror_chaos:.0} c"),
+        _ => {
+            let chaos = locale.key(MessageKey::CurrencyChaos);
+            format!("{mirror_chaos:.0} {chaos}")
+        }
     }
 }
 
@@ -1576,10 +1647,14 @@ mod tests {
 
     #[test]
     fn currency_rate_formatting_works() {
-        assert_eq!(format_divine_price(173.7), "173.7 c");
-        assert_eq!(format_mirror_price(150_000.0, Some(150.0)), "1000 div");
-        assert_eq!(format_mirror_price(750.0, Some(150.0)), "5.0 div");
-        assert_eq!(format_mirror_price(150_000.0, None), "150000 c");
+        let locale = Locale::english();
+        assert_eq!(format_divine_price(173.7, &locale), "173.7 c");
+        assert_eq!(
+            format_mirror_price(150_000.0, Some(150.0), &locale),
+            "1000 div"
+        );
+        assert_eq!(format_mirror_price(750.0, Some(150.0), &locale), "5.0 div");
+        assert_eq!(format_mirror_price(150_000.0, None, &locale), "150000 c");
     }
 
     #[test]
