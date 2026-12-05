@@ -12,7 +12,7 @@ use ipc::slices::{
     Currency, ExitAction, LegacyAccount, LegacyImport, LegacyImportOffer, LegacyProfile, NetWorth,
     NotificationKind, Notifications, Profiles, Settings, Status, TimeSpan, Toast,
 };
-use ipc::{IpcError, Message, MessageKey, TOAST_EVENT};
+use ipc::{IpcError, Message, MessageKey};
 use tonic::{Code, Status as GrpcStatus};
 use wire::v1::{ErrorReason, Profile};
 
@@ -470,7 +470,7 @@ fn f21_golden_import_of_every_fixture_maps_the_rows_and_a_second_run_adds_nothin
 
     // Data older than `migration.current` 3 is not offered.
     let old = Harness::for_legacy_import(&backend.url, &fixture_set("old-migration"));
-    let toasts = old.events(TOAST_EVENT);
+    let toasts = old.toasts();
     old.scan_legacy().unwrap();
     assert_eq!(
         next_toast(&toasts),
@@ -491,7 +491,7 @@ fn f21_a_failure_at_any_step_writes_nothing_and_shows_a_toast() {
     let app_data = tempfile::tempdir().unwrap();
     copy_dir(&fixture_set("both"), app_data.path());
     let harness = Harness::for_legacy_import(&backend.url, app_data.path());
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
     harness.scan_legacy().unwrap();
     std::fs::write(
         app_data.path().join("exilence-ce-app/local-settings.json"),
@@ -513,7 +513,7 @@ fn f21_a_failure_at_any_step_writes_nothing_and_shows_a_toast() {
 
     // The backend unreachable.
     let harness = Harness::for_legacy_import(NO_BACKEND, &fixture_set("both"));
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
     harness.scan_legacy().unwrap();
     assert_eq!(harness.import_legacy(&["Foo"]), Err(IpcError::Offline));
     assert_eq!(next_toast(&toasts), import_failed(MessageKey::ErrorOffline));
@@ -528,7 +528,7 @@ fn f21_a_failure_at_any_step_writes_nothing_and_shows_a_toast() {
         refused(Code::Unauthenticated, ErrorReason::Superseded),
     ]);
     let harness = Harness::for_legacy_import(&backend.url, &fixture_set("both"));
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
     harness.scan_legacy().unwrap();
     assert_eq!(
         harness.import_legacy(&["Foo", "Foo#1234"]),
@@ -551,7 +551,7 @@ fn f21_a_failure_at_any_step_writes_nothing_and_shows_a_toast() {
         refused(Code::Unauthenticated, ErrorReason::SessionExpired),
     ]);
     let harness = Harness::for_legacy_import(&backend.url, &fixture_set("both"));
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
     harness.scan_legacy().unwrap();
     assert_eq!(
         harness.import_legacy(&["Foo", "Foo#1234"]),

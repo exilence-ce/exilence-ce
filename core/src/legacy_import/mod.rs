@@ -247,7 +247,7 @@ pub async fn run(
     let message = Message::new(MessageKey::NotificationLegacyImportSucceeded)
         .arg("profiles", imported.profiles)
         .arg("snapshots", imported.snapshots);
-    state::push(core, NotificationKind::Success, message, None);
+    state::notify(core, NotificationKind::Success, message, None);
     first_profile_if_none(core, &account_id).await;
     Ok(())
 }
@@ -363,7 +363,7 @@ async fn failed(core: &Arc<AppCore>, failure: Failure) -> IpcError {
         auth::send_to_login(core).await;
         return error;
     }
-    state::push(
+    state::notify(
         core,
         NotificationKind::Error,
         MessageKey::NotificationLegacyImportFailed.into(),

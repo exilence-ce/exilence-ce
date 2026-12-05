@@ -20,7 +20,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use ipc::slices::{NotificationKind, Session};
-use ipc::{BackendReason, IpcError, MessageKey};
+use ipc::{IpcError, MessageKey};
+use wire::v1::ErrorReason;
 
 use crate::AppCore;
 use crate::auth::{self, TokenCheck};
@@ -130,7 +131,7 @@ pub async fn reconnect(core: &Arc<AppCore>) {
             auto_snapshot::group_reconnected(core);
         }
         Err(IpcError::Backend {
-            reason: BackendReason::NotInGroup,
+            reason: ErrorReason::NotInGroup,
         }) => grace_ran_out(core).await,
         Err(error) => failed(core, error).await,
     }
@@ -161,7 +162,7 @@ async fn grace_ran_out(core: &Arc<AppCore>) {
     }
     log::info!("the Group's grace ran out: left the Group");
     group::close(core).await;
-    state::push(
+    state::notify(
         core,
         NotificationKind::Warning,
         MessageKey::ErrorNotInGroup.into(),

@@ -209,7 +209,7 @@ async fn run(core: &Arc<AppCore>, started: oneshot::Sender<Result<(), IpcError>>
     core.items_cache.hold(taken.snapshot.id.clone(), detail);
     items::push(core).await;
     charts::push(core).await;
-    state::push(
+    state::notify(
         core,
         NotificationKind::Success,
         MessageKey::NotificationSnapshotSucceeded.into(),
@@ -261,7 +261,7 @@ fn set_status(core: &AppCore, change: impl FnOnce(&mut Status)) {
 /// A failed Snapshot: a toast saying why (F3, F18).
 fn failed(core: &AppCore, description: Message) {
     log::warn!("Snapshot failed: {}", description.key.id());
-    state::push(
+    state::notify(
         core,
         NotificationKind::Error,
         MessageKey::NotificationSnapshotFailed.into(),

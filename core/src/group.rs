@@ -19,16 +19,16 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use domain::net_worth::SnapshotTotal;
 use ipc::command::GroupForm;
 use ipc::slices::{Group, GroupMember, NotificationKind};
-use ipc::{BackendReason, Field, IpcError, MessageKey};
+use ipc::{Field, IpcError, MessageKey};
 use prost::Message as _;
 use sqlx::SqlitePool;
 use tokio::task::JoinHandle;
 use tonic::Streaming;
 use wire::v1::group_event::Event;
 use wire::v1::{
-    CheckGroupNameRequest, CreateGroupRequest, GetItemDefinitionsRequest, GroupEvent, GroupSync,
-    ItemDefinition, JoinGroupRequest, LeaveGroupRequest, MemberCursor, OpenGroupStreamRequest,
-    SnapshotBody,
+    CheckGroupNameRequest, CreateGroupRequest, ErrorReason, GetItemDefinitionsRequest, GroupEvent,
+    GroupSync, ItemDefinition, JoinGroupRequest, LeaveGroupRequest, MemberCursor,
+    OpenGroupStreamRequest, SnapshotBody,
 };
 
 use crate::AppCore;
@@ -315,13 +315,13 @@ fn valid(mut form: GroupForm) -> Result<GroupForm, IpcError> {
 fn on_field(error: IpcError) -> IpcError {
     let (field, key) = match error {
         IpcError::Backend {
-            reason: BackendReason::GroupNameTaken,
+            reason: ErrorReason::GroupNameTaken,
         } => (Field::GroupName, MessageKey::ErrorGroupNameTaken),
         IpcError::Backend {
-            reason: BackendReason::GroupNotFound,
+            reason: ErrorReason::GroupNotFound,
         } => (Field::GroupName, MessageKey::ErrorGroupNotFound),
         IpcError::Backend {
-            reason: BackendReason::WrongPassword,
+            reason: ErrorReason::WrongPassword,
         } => (Field::GroupPassword, MessageKey::ErrorWrongPassword),
         error => return error,
     };
@@ -370,7 +370,7 @@ pub async fn enter(core: &Arc<AppCore>, entry: Entry, form: GroupForm) -> Result
     .await;
     match done {
         Ok(()) => {
-            state::push(
+            state::notify(
                 core,
                 NotificationKind::Success,
                 MessageKey::NotificationGroupJoined.into(),
@@ -382,7 +382,7 @@ pub async fn enter(core: &Arc<AppCore>, entry: Entry, form: GroupForm) -> Result
         // toasts, a refused name too (F18).
         Err(
             error @ IpcError::Backend {
-                reason: BackendReason::WrongPassword,
+                reason: ErrorReason::WrongPassword,
             },
         ) => {
             log::warn!("{}: {error}", MessageKey::NotificationGroupJoinFailed.id());
@@ -409,7 +409,7 @@ pub async fn leave(core: &Arc<AppCore>) -> Result<(), IpcError> {
             Ok(_) => {}
             Err(status) => match backend::failure(core, &status) {
                 IpcError::Backend {
-                    reason: BackendReason::NotInGroup,
+                    reason: ErrorReason::NotInGroup,
                 } => log::info!("LeaveGroup: not in a Group any more"),
                 error => return Err(error),
             },
@@ -421,7 +421,7 @@ pub async fn leave(core: &Arc<AppCore>) -> Result<(), IpcError> {
     match done {
         Ok(()) => {
             log::info!("left the Group");
-            state::push(
+            state::notify(
                 core,
                 NotificationKind::Success,
                 MessageKey::NotificationGroupLeft.into(),
@@ -459,7 +459,7 @@ pub async fn rejoin(core: &Arc<AppCore>) {
     match open_stream(core).await {
         Ok(()) => log::info!("rejoined the Group"),
         Err(IpcError::Backend {
-            reason: BackendReason::NotInGroup,
+            reason: ErrorReason::NotInGroup,
         }) => log::info!("the account is no longer in its Group"),
         Err(IpcError::SessionExpired) => auth::send_to_login(core).await,
         Err(IpcError::Superseded) => {}

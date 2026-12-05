@@ -6,7 +6,7 @@ use super::block_on;
 use exilence_core::{profiles, session_start, snapshot_removal};
 use ipc::command::SnapshotEntry;
 use ipc::slices::{NetWorth, NotificationKind, Toast};
-use ipc::{IpcError, MessageKey, TOAST_EVENT};
+use ipc::{IpcError, MessageKey};
 use tonic::Status;
 
 use super::fake_backend::{ACCOUNT_ID, FakeBackend, ProfileCall, session, signed_in};
@@ -230,7 +230,7 @@ fn d5_d26_pending_removals_are_sent_again_after_a_successful_start_session() {
 fn f12_removal_is_busy_while_the_operation_slot_is_held() {
     let backend = FakeBackend::start(signed_in());
     let harness = Harness::with_snapshots(&backend.url);
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
     // A running Snapshot holds the slot.
     let core = harness.core();
     let snapshot = core.slot.try_hold().unwrap();

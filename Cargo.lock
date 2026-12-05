@@ -4058,7 +4058,7 @@ dependencies = [
  "fluent-bundle",
  "fluent-syntax",
  "serde",
- "serde_json",
+ "wire",
 ]
 
 [[package]]

@@ -1,5 +1,5 @@
 //! Message keys with their arguments: the only form in which user-facing text
-//! crosses IPC (D10). [`crate::locale`] turns them into English.
+//! leaves the core (D10). [`crate::locale`] turns them into English.
 
 use std::collections::BTreeMap;
 
@@ -809,26 +809,5 @@ impl Message {
 impl From<MessageKey> for Message {
     fn from(key: MessageKey) -> Self {
         Self::new(key)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Text crosses IPC as a key with arguments, never resolved (D10).
-    #[test]
-    fn d10_messages_cross_ipc_as_keys() {
-        let message = Message::new(MessageKey::NotificationsUnread).arg("count", 3u32);
-        let json = serde_json::to_string(&message).unwrap();
-        assert_eq!(
-            json,
-            r#"{"key":"notifications-unread","args":{"count":3.0}}"#
-        );
-        assert_eq!(serde_json::from_str::<Message>(&json).unwrap(), message);
-        assert_eq!(
-            serde_json::to_string(&Message::new(MessageKey::AppTitle)).unwrap(),
-            r#"{"key":"app-title"}"#
-        );
     }
 }

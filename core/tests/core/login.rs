@@ -8,7 +8,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
 use exilence_core::auth;
 use ipc::slices::{LoginState, NotificationKind, Notifications, Platform, Session, Settings};
-use ipc::{BackendReason, Event, IpcError, MessageKey, SliceName, TOAST_EVENT};
+use ipc::{Event, IpcError, MessageKey, SliceName};
 use sha2::{Digest, Sha256};
 use tonic::{Code, Status};
 use url::Url;
@@ -76,7 +76,7 @@ pub(super) fn wait_for_login(events: &mpsc::Receiver<Event>, login: LoginState) 
 fn d18_d20_each_login_attempt_has_pkce_s256_and_a_fresh_ng_state() {
     let backend = FakeBackend::start(signed_in());
     let harness = Harness::with_backend(&backend.url);
-    let sessions = harness.events(SliceName::Session.event_name());
+    let sessions = harness.events(SliceName::Session);
 
     let first = harness.start_login(Platform::Xbox);
     let second = harness.start_login(Platform::Xbox);
@@ -174,8 +174,8 @@ fn f1_deep_link_signs_in_stores_the_login_and_starts_the_session() {
         clock,
         ..Fakes::default()
     });
-    let sessions = harness.events(SliceName::Session.event_name());
-    let toasts = harness.events(TOAST_EVENT);
+    let sessions = harness.events(SliceName::Session);
+    let toasts = harness.toasts();
     let url = harness.start_login(Platform::Pc);
 
     harness.deep_link(&callback(&param(&url, "state"), "code-123"));
@@ -246,8 +246,8 @@ fn f1_deep_link_signs_in_stores_the_login_and_starts_the_session() {
 fn d18_mismatching_deep_link_is_rejected() {
     let backend = FakeBackend::start(signed_in());
     let harness = Harness::with_backend(&backend.url);
-    let sessions = harness.events(SliceName::Session.event_name());
-    let toasts = harness.events(TOAST_EVENT);
+    let sessions = harness.events(SliceName::Session);
+    let toasts = harness.toasts();
     let url = harness.start_login(Platform::Pc);
 
     harness.deep_link(&callback("ng-forged", "stolen-code"));
@@ -285,8 +285,8 @@ fn f1_failed_sign_in_shows_a_toast_and_returns_to_login() {
     let refused = Status::with_details(Code::Unauthenticated, "refused", detail.into());
     let backend = FakeBackend::start(Err(refused));
     let harness = Harness::with_backend(&backend.url);
-    let sessions = harness.events(SliceName::Session.event_name());
-    let toasts = harness.events(TOAST_EVENT);
+    let sessions = harness.events(SliceName::Session);
+    let toasts = harness.toasts();
     let url = harness.start_login(Platform::Pc);
 
     harness.deep_link(&callback(&param(&url, "state"), "code-123"));
@@ -299,7 +299,7 @@ fn f1_failed_sign_in_shows_a_toast_and_returns_to_login() {
         toast.description,
         Some(
             IpcError::Backend {
-                reason: BackendReason::GggAuthFailed
+                reason: ErrorReason::GggAuthFailed
             }
             .message()
         )
@@ -327,8 +327,8 @@ fn f1_ggg_unavailable_during_sign_in_shows_not_connected_and_returns_to_login() 
     // cannot be reached during the code exchange or the profile check.
     let backend = FakeBackend::start(Err(Status::unavailable("GGG unreachable")));
     let harness = Harness::with_backend(&backend.url);
-    let sessions = harness.events(SliceName::Session.event_name());
-    let toasts = harness.events(TOAST_EVENT);
+    let sessions = harness.events(SliceName::Session);
+    let toasts = harness.toasts();
     let url = harness.start_login(Platform::Pc);
 
     harness.deep_link(&callback(&param(&url, "state"), "code-123"));
@@ -343,7 +343,7 @@ fn f1_ggg_unavailable_during_sign_in_shows_not_connected_and_returns_to_login() 
 #[test]
 fn f1_refused_authorization_or_unreachable_backend_shows_a_toast() {
     let harness = Harness::new();
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     let url = harness.start_login(Platform::Pc);
     harness.deep_link(&format!(

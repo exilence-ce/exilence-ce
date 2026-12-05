@@ -11,7 +11,7 @@ use exilence_core::ggg::{self, Request};
 use exilence_core::scheduler::{self, Deadline};
 use exilence_core::session_start;
 use ipc::slices::{LoginState, NotificationKind, Notifications, Profiles, RateLimit, Session};
-use ipc::{Event, IpcError, MessageKey, SliceName, TOAST_EVENT};
+use ipc::{Event, IpcError, MessageKey, SliceName};
 use tonic::{Code, Status};
 use wire::v1::ErrorReason;
 use wiremock::matchers::{any, header, path};
@@ -129,7 +129,7 @@ fn f1_a_failed_ggg_load_shows_a_toast_and_retries_after_45_s() {
         server
     });
     let harness = Harness::launched(&backend.url, &ggg, ACCESS_TOKEN_EXPIRES_AT);
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     harness.start_session();
 
@@ -193,7 +193,7 @@ fn d6_a_401_refreshes_the_token_once_and_sends_the_request_again() {
     backend.script_refreshes([refreshed(FRESH_TOKEN, START + 28 * DAY)]);
     let ggg = ggg_accepting(FRESH_TOKEN);
     let harness = Harness::launched(&backend.url, &ggg, ACCESS_TOKEN_EXPIRES_AT);
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     let characters = block_on(harness.core().ggg.characters(&harness.core())).unwrap();
 
@@ -215,7 +215,7 @@ fn sent_to_login_after_refresh(
     backend.script_refreshes([refresh]);
     let ggg = ggg_accepting("a token GGG would accept");
     let harness = Harness::launched(&backend.url, &ggg, ACCESS_TOKEN_EXPIRES_AT);
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     block_on(session_start::retry_ggg(&harness.core()));
 
@@ -274,7 +274,7 @@ fn d6_an_unreachable_backend_keeps_a_token_that_is_still_valid() {
         .ggg_expires_at(START + DAY)
         .profiles(&profiles(&["p1"]), "p1")
         .build();
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     harness.start_session();
 
@@ -290,7 +290,7 @@ fn d6_an_unreachable_backend_keeps_a_token_that_is_still_valid() {
 fn d6_an_expired_token_that_cannot_be_refreshed_fails_with_a_toast_and_stays_signed_in() {
     let ggg = ggg_accepting(ACCESS_TOKEN);
     let harness = Harness::launched(NO_BACKEND, &ggg, START - 1);
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     harness.start_session();
 
@@ -318,9 +318,9 @@ fn d25_d26_nothing_is_visible_while_the_backend_is_down_solo_and_the_retries_bac
     backend.script_start_sessions([down(), down(), down(), session(profiles(&["p1"]), "p1")]);
     let ggg = ggg_accepting(ACCESS_TOKEN);
     let harness = Harness::launched(&backend.url, &ggg, ACCESS_TOKEN_EXPIRES_AT);
-    let toasts = harness.events(TOAST_EVENT);
-    let sessions = harness.events(SliceName::Session.event_name());
-    let notifications = harness.events(SliceName::Notifications.event_name());
+    let toasts = harness.toasts();
+    let sessions = harness.events(SliceName::Session);
+    let notifications = harness.events(SliceName::Notifications);
 
     harness.start_session();
     harness.wait_for_characters();
@@ -384,7 +384,7 @@ fn f2_f3_without_a_local_profile_the_session_is_ready_once_start_session_brought
     backend.script_start_sessions([down(), session(profiles(&["p1"]), "p1")]);
     let ggg = ggg_accepting(ACCESS_TOKEN);
     let harness = Harness::launched(&backend.url, &ggg, ACCESS_TOKEN_EXPIRES_AT);
-    let sessions = harness.events(SliceName::Session.event_name());
+    let sessions = harness.events(SliceName::Session);
 
     harness.start_session();
     harness.wait_for_characters();
@@ -415,7 +415,7 @@ fn d25_superseded_stays_offline_until_restarted() {
         .ggg(&ggg.uri())
         .profiles(&profiles(&["p1"]), "p1")
         .build();
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     harness.start_session();
     harness.wait_for_ready();
@@ -458,7 +458,7 @@ fn f1_session_expired_on_start_session_sends_to_login() {
     ))]);
     let ggg = ggg_accepting(ACCESS_TOKEN);
     let harness = Harness::launched(&backend.url, &ggg, ACCESS_TOKEN_EXPIRES_AT);
-    let toasts = harness.events(TOAST_EVENT);
+    let toasts = harness.toasts();
 
     harness.start_session();
 
@@ -564,7 +564,7 @@ fn f7_overdue_deadlines_fire_once_after_a_clock_jump() {
         server
     });
     let harness = Harness::launched(&backend.url, &ggg, ACCESS_TOKEN_EXPIRES_AT);
-    let rate_limits = harness.events(SliceName::RateLimit.event_name());
+    let rate_limits = harness.events(SliceName::RateLimit);
     let stash = block_on(harness.core().ggg.get::<serde_json::Value>(
         &harness.core(),
         Request::Stash {

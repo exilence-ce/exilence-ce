@@ -318,15 +318,24 @@ impl Harness {
         Self::open(dir, fakes)
     }
 
-    /// Collects the events emitted under `name` from now on.
-    fn events(&self, name: &str) -> mpsc::Receiver<Event> {
+    /// Collects the events carrying slice `slice` from now on.
+    fn events(&self, slice: SliceName) -> mpsc::Receiver<Event> {
+        self.collect(Some(slice))
+    }
+
+    /// Collects the toasts from now on.
+    fn toasts(&self) -> mpsc::Receiver<Event> {
+        self.collect(None)
+    }
+
+    /// Collects the events carrying `slice` (`None`: toasts) from now on.
+    fn collect(&self, slice: Option<SliceName>) -> mpsc::Receiver<Event> {
         let mut rx = self.core.subscribe();
         let (tx, out) = mpsc::channel();
-        let target = name.to_owned();
         spawn(async move {
             loop {
                 match rx.recv().await {
-                    Ok(event) if event.name() == target => {
+                    Ok(event) if event.slice() == slice => {
                         if tx.send(event).is_err() {
                             break;
                         }
@@ -478,7 +487,7 @@ fn command_pushes_its_slice_whole() {
         n.newest.push(unread.clone());
         n.unread = 1;
     });
-    let events = harness.events(SliceName::Notifications.event_name());
+    let events = harness.events(SliceName::Notifications);
 
     state::mark_notifications_read(&harness.core);
 
@@ -506,7 +515,7 @@ fn f18_notification_times_come_from_the_clock() {
     let harness = Harness::new();
     let core = harness.core();
     let notify = || {
-        state::push(
+        state::notify(
             &core,
             NotificationKind::Info,
             Message::new(MessageKey::ErrorOffline),
@@ -526,9 +535,9 @@ fn f18_notification_times_come_from_the_clock() {
 fn get_state_returns_every_slice_in_order() {
     let harness = Harness::new();
     let state = harness.core.store.get(SliceName::ALL);
-    let names: Vec<_> = state.iter().map(Event::name).collect();
-    let expected: Vec<_> = SliceName::ALL.iter().map(|s| s.event_name()).collect();
-    assert_eq!(names, expected);
+    let slices: Vec<_> = state.iter().map(Event::slice).collect();
+    let expected: Vec<_> = SliceName::ALL.iter().copied().map(Some).collect();
+    assert_eq!(slices, expected);
 }
 
 #[test]
@@ -614,7 +623,7 @@ fn settings_slice(harness: &Harness) -> Settings {
 fn f15_exit_action_and_nav_drawer_are_stored_and_survive_a_restart() {
     let harness = Harness::new();
     assert_eq!(settings_slice(&harness), Settings::default());
-    let events = harness.events(SliceName::Settings.event_name());
+    let events = harness.events(SliceName::Settings);
 
     update_settings(
         &harness,

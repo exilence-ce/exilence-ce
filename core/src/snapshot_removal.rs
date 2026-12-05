@@ -78,7 +78,7 @@ pub async fn remove(core: &Arc<AppCore>, snapshot_ids: Vec<String>) -> Result<()
     .await;
     if let Err(error) = done {
         log::warn!("removing Snapshots failed: {error}");
-        state::push(
+        state::notify(
             core,
             NotificationKind::Error,
             MessageKey::NotificationSnapshotsRemoveFailed.into(),
