@@ -3,23 +3,27 @@
 //! Release builds (non-distro) check `latest.json` or `beta.json` on the
 //! `updater` GitHub release at launch and every 5 minutes, download any newer
 //! release for this platform, verify its minisign signature + signed version,
-//! and install it when the user clicks the title bar banner.
+//! and install it when the user clicks the title bar banner. The flow lives
+//! here; `source` fetches update files and `install` installs them.
 
-use std::collections::BTreeMap;
+mod install;
+mod source;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use exilence_core::scheduler::Deadline;
-use exilence_core::{AppCore, DISTRO_PACKAGE, auth, diagnostics, github, slot};
-use ipc::slices::{ReleaseChannel, Update, UpdateState};
+use exilence_core::{AppCore, DISTRO_PACKAGE, diagnostics, slot};
+use ipc::slices::{Update, UpdateState};
 use minisign_verify::{PublicKey, Signature};
 use semver::Version;
-use serde::Deserialize;
 use tokio::sync::mpsc;
 
 use crate::desktop::HostCommand;
+use install::{Installer, PlatformInstaller};
+use source::{GithubSource, UpdateSource};
 
 /// Whether this build checks for updates: release builds not managed by a distro package manager.
 pub const ENABLED: bool = cfg!(not(debug_assertions)) && !DISTRO_PACKAGE;
@@ -27,35 +31,51 @@ pub const ENABLED: bool = cfg!(not(debug_assertions)) && !DISTRO_PACKAGE;
 /// Time from the end of one check to the next, in milliseconds.
 pub const CHECK_INTERVAL_MS: i64 = 5 * 60 * 1000;
 
-/// Tag of the fixed GitHub release holding `latest.json` and `beta.json`.
-const UPDATER_TAG: &str = "updater";
-
 /// Base64-encoded minisign public key matching the release signing key.
 const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY1MUQyRDRCNTQ2N0JEMTgKUldRWXZXZFVTeTBkOVJKNlg5UTErakV0T1JPR3UvTUVEMlRBTFpUTnoxN3BIOEhIWS92UXlzVFQK";
 
-#[derive(Debug, Deserialize)]
-struct UpdateManifest {
-    version: String,
-    platforms: BTreeMap<String, PlatformAsset>,
+/// What a build is and trusts: its version, the update file entries it
+/// reads, its own first, and the key its updates are signed with.
+#[derive(Clone, Copy, Debug)]
+struct Release {
+    version: &'static str,
+    platform_keys: &'static [&'static str],
+    pubkey: &'static str,
 }
 
-#[derive(Debug, Deserialize)]
-struct PlatformAsset {
-    url: String,
-    signature: String,
+impl Release {
+    fn this_build() -> Self {
+        Self {
+            version: env!("CARGO_PKG_VERSION"),
+            platform_keys: platform_keys(),
+            pubkey: PUBKEY,
+        }
+    }
 }
 
-struct Ready {
+/// A downloaded update whose signature matched.
+pub struct Ready {
     version: String,
     signature: String,
     bytes: Vec<u8>,
 }
 
-/// Manages background update checks, signature-verified downloads, and installs.
-#[derive(Default)]
-pub struct Updater {
+/// Checks for updates, downloads and verifies them, and installs them. Only
+/// the updater writes the Update slice's state:
+/// `None → Available → Downloading → Ready`, back to `None` when a check
+/// fails.
+pub struct Updater<S = GithubSource, I = PlatformInstaller> {
+    release: Release,
+    source: S,
+    installer: I,
     checking: AtomicBool,
     ready: Mutex<Option<Ready>>,
+}
+
+impl Default for Updater {
+    fn default() -> Self {
+        Self::new(Release::this_build(), GithubSource, PlatformInstaller)
+    }
 }
 
 /// Whether this copy can choose its release channel (ADR 0006): not a distro
@@ -136,23 +156,6 @@ static LINUX_PACKAGE: std::sync::LazyLock<Option<LinuxPackage>> = std::sync::Laz
 #[cfg(target_os = "linux")]
 fn linux_package() -> Option<LinuxPackage> {
     *LINUX_PACKAGE
-}
-
-/// Static update manifest file name for `channel`.
-pub const fn update_file(channel: ReleaseChannel) -> &'static str {
-    match channel {
-        ReleaseChannel::Latest => "latest.json",
-        ReleaseChannel::Beta => "beta.json",
-    }
-}
-
-/// Download URL for `channel`'s update manifest on the `updater` release.
-pub fn endpoint(channel: ReleaseChannel) -> String {
-    format!(
-        "https://github.com/{}/releases/download/{UPDATER_TAG}/{}",
-        github::REPOSITORY,
-        update_file(channel)
-    )
 }
 
 /// Whether `remote` is a strictly higher semantic version than `current`.
@@ -250,65 +253,77 @@ fn set_state(core: &AppCore, state: UpdateState) {
     core.store.update::<Update>(|u| u.state = state);
 }
 
-impl Updater {
-    /// Checks for updates in the background if enabled, not already checking, and no update is ready.
+impl<S: UpdateSource, I: Installer> Updater<S, I> {
+    const fn new(release: Release, source: S, installer: I) -> Self {
+        Self {
+            release,
+            source,
+            installer,
+            checking: AtomicBool::new(false),
+            ready: Mutex::new(None),
+        }
+    }
+
+    fn take_ready(&self) -> Option<Ready> {
+        self.ready
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    fn keep_ready(&self, ready: Ready) {
+        *self.ready.lock().unwrap_or_else(PoisonError::into_inner) = Some(ready);
+    }
+
+    /// Checks for updates in the background if this build updates itself.
     pub fn check_now(self: &Arc<Self>, core: &Arc<AppCore>) {
+        if !ENABLED {
+            return;
+        }
+        let this = Arc::clone(self);
+        let core_handle = Arc::clone(core);
+        core.spawn(async move { this.check(&core_handle).await });
+    }
+
+    /// One check, unless one runs or an update is ready: once one is ready,
+    /// checking stops until the next start. Otherwise the next check is in
+    /// five minutes.
+    async fn check(&self, core: &Arc<AppCore>) {
         let ready = self
             .ready
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .is_some();
-        if !ENABLED || ready || self.checking.swap(true, Ordering::SeqCst) {
+        if ready || self.checking.swap(true, Ordering::SeqCst) {
             return;
         }
-        let this = Arc::clone(self);
-        let core_handle = Arc::clone(core);
-        core.spawn(async move {
-            let ready = this.check_and_download(&core_handle).await;
-            this.checking.store(false, Ordering::SeqCst);
-            if ready {
-                core_handle.scheduler.clear(Deadline::UpdateCheck);
-            } else {
-                core_handle.scheduler.set(
-                    Deadline::UpdateCheck,
-                    next_check_at(core_handle.scheduler.now()),
-                );
-            }
-        });
-    }
-
-    async fn check_and_download(&self, core: &Arc<AppCore>) -> bool {
         let channel = core.store.read(|u: &Update| u.channel);
-        match self.try_download(core, channel).await {
+        let ready = match self.download(core, channel).await {
             Ok(ready) => ready,
             Err(error) => {
                 log::error!("update check on {channel:?} failed: {error}");
                 set_state(core, UpdateState::None);
                 false
             }
+        };
+        self.checking.store(false, Ordering::SeqCst);
+        if ready {
+            core.scheduler.clear(Deadline::UpdateCheck);
+        } else {
+            core.scheduler
+                .set(Deadline::UpdateCheck, next_check_at(core.scheduler.now()));
         }
     }
 
-    async fn try_download(
+    /// Reads `channel`'s update file and downloads a newer update for this
+    /// platform; returns whether one is ready.
+    async fn download(
         &self,
         core: &Arc<AppCore>,
-        channel: ReleaseChannel,
+        channel: ipc::slices::ReleaseChannel,
     ) -> Result<bool, String> {
-        let client = ninja::http::client(auth::user_agent())
-            .map_err(|e| format!("cannot build update HTTP client: {e}"))?;
-
-        let manifest: UpdateManifest = client
-            .get(endpoint(channel))
-            .send()
-            .await
-            .map_err(|e| format!("update manifest request failed: {e}"))?
-            .error_for_status()
-            .map_err(|e| format!("update manifest HTTP error: {e}"))?
-            .json()
-            .await
-            .map_err(|e| format!("invalid update manifest JSON: {e}"))?;
-
-        let current = Version::parse(env!("CARGO_PKG_VERSION"))
+        let manifest = self.source.manifest(channel).await?;
+        let current = Version::parse(self.release.version)
             .map_err(|e| format!("invalid current version: {e}"))?;
         let remote = Version::parse(&manifest.version)
             .map_err(|e| format!("invalid remote version {}: {e}", manifest.version))?;
@@ -316,8 +331,9 @@ impl Updater {
             set_state(core, UpdateState::None);
             return Ok(false);
         }
-
-        let Some(asset) = platform_keys()
+        let Some(asset) = self
+            .release
+            .platform_keys
             .iter()
             .find_map(|key| manifest.platforms.get(*key))
         else {
@@ -332,44 +348,26 @@ impl Updater {
                 version: version.clone(),
             },
         );
-
-        let mut response = client
-            .get(&asset.url)
-            .timeout(std::time::Duration::from_secs(300))
-            .send()
-            .await
-            .map_err(|e| format!("update download request failed: {e}"))?
-            .error_for_status()
-            .map_err(|e| format!("update download HTTP error: {e}"))?;
-
-        let total = response.content_length();
-        let mut bytes = Vec::with_capacity(total.unwrap_or(0) as usize);
-        let mut received = 0u64;
         let mut shown = None;
+        let bytes = self
+            .source
+            .download(&asset.url, |received, total| {
+                let pct = percent(received, total);
+                if shown != Some(pct) {
+                    shown = Some(pct);
+                    set_state(
+                        core,
+                        UpdateState::Downloading {
+                            version: version.clone(),
+                            percent: pct,
+                        },
+                    );
+                }
+            })
+            .await?;
+        verify_signature(&bytes, &asset.signature, self.release.pubkey, &version)?;
 
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| format!("update download stream failed: {e}"))?
-        {
-            received += chunk.len() as u64;
-            bytes.extend_from_slice(&chunk);
-            let pct = percent(received, total);
-            if shown != Some(pct) {
-                shown = Some(pct);
-                set_state(
-                    core,
-                    UpdateState::Downloading {
-                        version: version.clone(),
-                        percent: pct,
-                    },
-                );
-            }
-        }
-
-        verify_signature(&bytes, &asset.signature, PUBKEY, &version)?;
-
-        *self.ready.lock().unwrap_or_else(PoisonError::into_inner) = Some(Ready {
+        self.keep_ready(Ready {
             version: version.clone(),
             signature: asset.signature.clone(),
             bytes,
@@ -378,8 +376,9 @@ impl Updater {
         Ok(true)
     }
 
-    /// Re-verifies the downloaded update, marks clean exit, launches the platform
-    /// installer/replacement, and requests app quit.
+    /// Re-verifies the downloaded update, cancels a running Snapshot, marks a
+    /// clean exit, runs the installer and quits. A failed install keeps the
+    /// update ready and the app running.
     pub async fn install(
         self: &Arc<Self>,
         core: &Arc<AppCore>,
@@ -388,14 +387,16 @@ impl Updater {
         let _held = slot::cancel_and_hold(core).await;
 
         let ready = self
-            .ready
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+            .take_ready()
             .ok_or_else(|| "no downloaded update is ready".to_owned())?;
 
-        if let Err(err) = verify_signature(&ready.bytes, &ready.signature, PUBKEY, &ready.version) {
-            *self.ready.lock().unwrap_or_else(PoisonError::into_inner) = Some(ready);
+        if let Err(err) = verify_signature(
+            &ready.bytes,
+            &ready.signature,
+            self.release.pubkey,
+            &ready.version,
+        ) {
+            self.keep_ready(ready);
             return Err(err);
         }
 
@@ -403,15 +404,16 @@ impl Updater {
         log::info!("installing update v{}", ready.version);
 
         // A package install waits for the admin password: off the async workers.
+        let this = Arc::clone(self);
         let (ready, installed) = tokio::task::spawn_blocking(move || {
-            let installed = apply_platform_install(&ready);
+            let installed = this.installer.install(&ready);
             (ready, installed)
         })
         .await
         .map_err(|e| format!("update install task failed: {e}"))?;
         if let Err(err) = installed {
             log::warn!("update v{} not installed: {err}", ready.version);
-            *self.ready.lock().unwrap_or_else(PoisonError::into_inner) = Some(ready);
+            self.keep_ready(ready);
             if let Err(mark_err) = diagnostics::mark_running(&core.pool).await {
                 log::warn!("cannot restore running session marker: {mark_err}");
             }
@@ -424,155 +426,18 @@ impl Updater {
     }
 }
 
-#[cfg(target_os = "windows")]
-fn apply_platform_install(ready: &Ready) -> Result<(), String> {
-    let path = std::env::temp_dir().join(format!("exilence-ce-ng-update-{}.exe", ready.version));
-    std::fs::write(&path, &ready.bytes)
-        .map_err(|e| format!("cannot write installer to {}: {e}", path.display()))?;
-    std::process::Command::new(&path)
-        .arg("/S")
-        .spawn()
-        .map_err(|e| format!("cannot launch installer {}: {e}", path.display()))?;
-    log::info!("started the installer {} /S", path.display());
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn apply_platform_install(ready: &Ready) -> Result<(), String> {
-    let current_exe =
-        std::env::current_exe().map_err(|e| format!("cannot locate current executable: {e}"))?;
-    let current_app = current_exe
-        .ancestors()
-        .find(|p| p.extension().is_some_and(|ext| ext == "app"))
-        .ok_or_else(|| "automatic update requires running from a .app bundle".to_owned())?
-        .to_path_buf();
-
-    let stage_dir = std::env::temp_dir().join(format!("exilence-ce-ng-update-{}", ready.version));
-    let _ = std::fs::remove_dir_all(&stage_dir);
-    std::fs::create_dir_all(&stage_dir).map_err(|e| format!("cannot create staging dir: {e}"))?;
-    let archive_path = stage_dir.join("update.app.tar.gz");
-    std::fs::write(&archive_path, &ready.bytes)
-        .map_err(|e| format!("cannot write update archive: {e}"))?;
-
-    let status = std::process::Command::new("tar")
-        .arg("-xzf")
-        .arg(&archive_path)
-        .arg("-C")
-        .arg(&stage_dir)
-        .status()
-        .map_err(|e| format!("cannot run tar: {e}"))?;
-    if !status.success() {
-        return Err(format!("tar exited with status {status}"));
-    }
-
-    let extracted_app = std::fs::read_dir(&stage_dir)
-        .map_err(|e| format!("cannot read staging dir: {e}"))?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .find(|p| p.extension().is_some_and(|ext| ext == "app"))
-        .ok_or_else(|| "extracted archive did not contain a .app bundle".to_owned())?;
-    log::info!("extracted {}", extracted_app.display());
-
-    let backup_app = stage_dir.join("previous.app");
-    std::fs::rename(&current_app, &backup_app)
-        .map_err(|e| format!("cannot move current app bundle: {e}"))?;
-    if let Err(err) = std::fs::rename(&extracted_app, &current_app) {
-        let _ = std::fs::rename(&backup_app, &current_app);
-        return Err(format!("cannot install new app bundle: {err}"));
-    }
-    log::info!("replaced {}", current_app.display());
-    let _ = std::fs::remove_dir_all(&stage_dir);
-
-    restart_after_exit(&current_app)
-}
-
-#[cfg(target_os = "linux")]
-fn apply_platform_install(ready: &Ready) -> Result<(), String> {
-    match linux_package() {
-        Some(LinuxPackage::AppImage) => install_appimage(ready),
-        Some(LinuxPackage::Deb) => install_package(ready, ".deb", &["dpkg", "-i"]),
-        Some(LinuxPackage::Rpm) => install_package(ready, ".rpm", &["rpm", "-U"]),
-        None => Err("this copy has no update entry".to_owned()),
-    }
-}
-
-/// Replaces the running AppImage in place and starts it once this process
-/// has exited.
-#[cfg(target_os = "linux")]
-fn install_appimage(ready: &Ready) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let appimage_path = std::env::var_os("APPIMAGE")
-        .map(std::path::PathBuf::from)
-        .ok_or_else(|| "APPIMAGE is not set".to_owned())?;
-    let parent = appimage_path
-        .parent()
-        .ok_or_else(|| "AppImage path has no parent directory".to_owned())?;
-    let tmp_path = parent.join(format!(".exilence-ce-ng-update-{}.AppImage", ready.version));
-    std::fs::write(&tmp_path, &ready.bytes)
-        .map_err(|e| format!("cannot write AppImage update: {e}"))?;
-    std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o755))
-        .map_err(|e| format!("cannot mark updated AppImage executable: {e}"))?;
-    std::fs::rename(&tmp_path, &appimage_path)
-        .map_err(|e| format!("cannot replace AppImage: {e}"))?;
-    log::info!("replaced {}", appimage_path.display());
-    restart_after_exit(&appimage_path)
-}
-
-/// Installs a `.deb` or `.rpm` with its package manager, which asks for the
-/// admin password through polkit (`pkexec`), then starts the new version once
-/// this process has exited.
-#[cfg(target_os = "linux")]
-fn install_package(ready: &Ready, suffix: &str, command: &[&str]) -> Result<(), String> {
-    use std::io::Write as _;
-
-    // Before installing: once the binary is replaced, `/proc/self/exe` ends
-    // in " (deleted)".
-    let exe =
-        std::env::current_exe().map_err(|e| format!("cannot locate current executable: {e}"))?;
-    // Owner-only, random name: nobody swaps the verified package before root
-    // installs it.
-    let mut package = tempfile::Builder::new()
-        .prefix(&format!("exilence-ce-ng-update-{}-", ready.version))
-        .suffix(suffix)
-        .tempfile()
-        .map_err(|e| format!("cannot create the update package file: {e}"))?;
-    package
-        .write_all(&ready.bytes)
-        .and_then(|()| package.flush())
-        .map_err(|e| format!("cannot write the update package: {e}"))?;
-    let status = std::process::Command::new("pkexec")
-        .args(command)
-        .arg(package.path())
-        .status()
-        .map_err(|e| format!("cannot run pkexec: {e}"))?;
-    log::info!(
-        "pkexec {} {}: {status}",
-        command.join(" "),
-        package.path().display()
-    );
-    if !status.success() {
-        return Err(format!("{} exited with {status}", command.join(" ")));
-    }
-    restart_after_exit(&exe)
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn restart_after_exit(app: &std::path::Path) -> Result<(), String> {
-    crate::restart::after_exit(app).map_err(|e| format!("cannot restart {}: {e}", app.display()))
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-fn apply_platform_install(_ready: &Ready) -> Result<(), String> {
-    Err("automatic updates are not supported on this platform".to_owned())
-}
-
 #[cfg(test)]
 mod tests {
-    use exilence_core::{Environment, clock, db, scheduler};
+    use std::collections::BTreeMap;
+    use std::future::Future;
+    use std::sync::atomic::AtomicUsize;
 
+    use ipc::Event;
+    use ipc::slices::ReleaseChannel;
+
+    use super::source::{PlatformAsset, UpdateManifest};
     use super::*;
-    use crate::desktop::GpuiDesktop;
+    use crate::test_support::test_core;
 
     /// A minisign public key made for these tests, as the update files hold
     /// it: the key file's text in base64.
@@ -582,9 +447,198 @@ mod tests {
     /// [`TEST_PUBKEY`]'s signature of [`TEST_UPDATE`], trusted comment
     /// `timestamp:1700000000\tfile:update.bin\tversion:2.0.0`.
     const TEST_SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIG1pbmlzaWduIHNlY3JldCBrZXkKUlVRQkkwVm5pYXZONzJhREl3cjlZano2YklLVkFNMjZIeXo1cmNRRTdxaEp6aGd0M0VkSENJR1QxK0ZKVzlPbTFlbmxWazBWTlk5bXlxbDdjcmhoTW03Rms0dkxjdzhSdkFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzAwMDAwMDAwCWZpbGU6dXBkYXRlLmJpbgl2ZXJzaW9uOjIuMC4wCnJ6amE3QnUwNzQzcElpa1dRUERGS09keUVkNjVmZnpPRFVQeTBOdzR3dFJqM1gwdzBwa1ZnRmhCSW8vMkpQbVk2TVBjYk1oTE8zSlJkM2JpM3JiZEN3PT0K";
+    /// The update file entry the fake build reads.
+    const TEST_PLATFORM: &str = "test-x86_64";
 
     fn v(version: &str) -> Version {
         Version::parse(version).unwrap()
+    }
+
+    /// Update files announcing 2.0.0 for [`TEST_PLATFORM`], whose download
+    /// is `bytes`, delivered in two halves.
+    struct FakeSource {
+        bytes: &'static [u8],
+        manifests: AtomicUsize,
+    }
+
+    impl UpdateSource for FakeSource {
+        fn manifest(
+            &self,
+            _: ReleaseChannel,
+        ) -> impl Future<Output = Result<UpdateManifest, String>> + Send {
+            self.manifests.fetch_add(1, Ordering::SeqCst);
+            let asset = PlatformAsset {
+                url: "https://updates.test/2.0.0".to_owned(),
+                signature: TEST_SIGNATURE.to_owned(),
+            };
+            let manifest = UpdateManifest {
+                version: "2.0.0".to_owned(),
+                platforms: BTreeMap::from([(TEST_PLATFORM.to_owned(), asset)]),
+            };
+            async move { Ok(manifest) }
+        }
+
+        fn download(
+            &self,
+            _: &str,
+            mut progress: impl FnMut(u64, Option<u64>) + Send,
+        ) -> impl Future<Output = Result<Vec<u8>, String>> + Send {
+            let bytes = self.bytes.to_vec();
+            async move {
+                let total = bytes.len() as u64;
+                progress(total / 2, Some(total));
+                progress(total, Some(total));
+                Ok(bytes)
+            }
+        }
+    }
+
+    /// An installer that fails while `fails` is set.
+    #[derive(Default)]
+    struct FakeInstaller {
+        fails: AtomicBool,
+    }
+
+    impl Installer for FakeInstaller {
+        fn install(&self, _: &Ready) -> Result<(), String> {
+            if self.fails.load(Ordering::SeqCst) {
+                Err("the installer failed".to_owned())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    type FakeUpdater = Arc<Updater<FakeSource, FakeInstaller>>;
+
+    /// A build of `version` reading the update file entries `platform_keys`,
+    /// trusting the test key, whose downloads are `bytes`.
+    fn updater(
+        version: &'static str,
+        platform_keys: &'static [&'static str],
+        bytes: &'static [u8],
+    ) -> FakeUpdater {
+        Arc::new(Updater::new(
+            Release {
+                version,
+                platform_keys,
+                pubkey: TEST_PUBKEY,
+            },
+            FakeSource {
+                bytes,
+                manifests: AtomicUsize::new(0),
+            },
+            FakeInstaller::default(),
+        ))
+    }
+
+    /// The update states `check` went through.
+    fn states_of_a_check(
+        test: &crate::test_support::TestCore,
+        updater: &FakeUpdater,
+    ) -> Vec<UpdateState> {
+        let mut events = test.core.store.subscribe();
+        test.runtime.block_on(updater.check(&test.core));
+        std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|event| match event {
+                Event::Update(update) => Some(update.state),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn next_check(test: &crate::test_support::TestCore) -> Option<i64> {
+        test.core
+            .scheduler
+            .due_at(Deadline::UpdateCheck)
+            .map(|at| at - test.core.scheduler.now())
+    }
+
+    #[test]
+    fn f16_a_newer_signed_update_is_downloaded_then_ready_and_checking_stops() {
+        let test = test_core();
+        let updater = updater("1.9.0", &[TEST_PLATFORM], TEST_UPDATE);
+
+        let version = || "2.0.0".to_owned();
+        assert_eq!(
+            states_of_a_check(&test, &updater),
+            [
+                UpdateState::Available { version: version() },
+                UpdateState::Downloading {
+                    version: version(),
+                    // The first 9 of 19 bytes.
+                    percent: 47
+                },
+                UpdateState::Downloading {
+                    version: version(),
+                    percent: 100
+                },
+                UpdateState::Ready { version: version() },
+            ]
+        );
+        assert_eq!(next_check(&test), None);
+
+        assert!(states_of_a_check(&test, &updater).is_empty());
+        assert_eq!(updater.source.manifests.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn f16_d23_no_newer_version_or_no_file_for_this_platform_offers_nothing() {
+        let test = test_core();
+        for updater in [
+            updater("2.0.0", &[TEST_PLATFORM], TEST_UPDATE),
+            updater("1.9.0", &["another-platform"], TEST_UPDATE),
+        ] {
+            assert!(states_of_a_check(&test, &updater).is_empty());
+            let next = next_check(&test).unwrap();
+            assert!((CHECK_INTERVAL_MS - 1000..=CHECK_INTERVAL_MS).contains(&next));
+            assert!(updater.take_ready().is_none());
+        }
+    }
+
+    #[test]
+    fn f16_an_update_whose_signature_fails_is_dropped() {
+        let test = test_core();
+        let updater = updater("1.9.0", &[TEST_PLATFORM], b"a tampered installer");
+
+        let states = states_of_a_check(&test, &updater);
+        assert_eq!(states.last(), Some(&UpdateState::None));
+        assert!(updater.take_ready().is_none());
+        assert!(next_check(&test).is_some(), "checking goes on");
+    }
+
+    #[test]
+    fn f16_a_failed_install_keeps_the_update_ready_and_the_app_running() {
+        let test = test_core();
+        let updater = updater("1.9.0", &[TEST_PLATFORM], TEST_UPDATE);
+        let (host_tx, mut host_rx) = mpsc::unbounded_channel();
+
+        assert!(
+            test.runtime
+                .block_on(updater.install(&test.core, &host_tx))
+                .is_err(),
+            "nothing is downloaded yet"
+        );
+        states_of_a_check(&test, &updater);
+        updater.installer.fails.store(true, Ordering::SeqCst);
+        assert!(
+            test.runtime
+                .block_on(updater.install(&test.core, &host_tx))
+                .is_err()
+        );
+        assert!(host_rx.try_recv().is_err(), "the app quit");
+        assert_eq!(
+            test.core.store.read(|u: &Update| u.state.clone()),
+            UpdateState::Ready {
+                version: "2.0.0".to_owned()
+            }
+        );
+
+        updater.installer.fails.store(false, Ordering::SeqCst);
+        test.runtime
+            .block_on(updater.install(&test.core, &host_tx))
+            .unwrap();
+        assert_eq!(host_rx.try_recv().ok(), Some(HostCommand::Quit));
     }
 
     #[test]
@@ -608,56 +662,10 @@ mod tests {
     }
 
     #[test]
-    fn f16_install_update_without_a_downloaded_update_fails() {
-        let dir = tempfile::tempdir().unwrap();
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (host_tx, mut host_rx) = mpsc::unbounded_channel();
-        let installed = runtime.block_on(async {
-            let pool = db::open(dir.path()).await.unwrap();
-            // Nothing listens there: the test reaches no server.
-            let nowhere = "http://127.0.0.1:9".to_owned();
-            let environment = Environment {
-                backend_url: nowhere.clone(),
-                ggg_url: nowhere.clone(),
-                ninja_url: nowhere.clone(),
-                github_raw_url: nowhere,
-                clock: Arc::new(clock::SystemClock),
-                jitter: Arc::new(scheduler::OsJitter),
-                desktop: Arc::new(GpuiDesktop::new(host_tx.clone())),
-                legacy_folders: Vec::new(),
-            };
-            let core = AppCore::open(
-                pool,
-                environment,
-                dir.path().to_path_buf(),
-                dir.path().join("logs"),
-                true,
-            )
-            .await
-            .unwrap();
-            Arc::new(Updater::default()).install(&core, &host_tx).await
-        });
-        assert!(installed.is_err());
-        assert!(host_rx.try_recv().is_err(), "the app quit");
-    }
-
-    #[test]
     fn f16_pubkey_decodes() {
         let decoded = BASE64.decode(PUBKEY).unwrap();
         let text = std::str::from_utf8(&decoded).unwrap();
         PublicKey::decode(text).unwrap();
-    }
-
-    #[test]
-    fn f16_update_files_are_read_from_the_updater_release() {
-        assert_eq!(
-            endpoint(ReleaseChannel::Beta),
-            "https://github.com/exilence-ce/exilence-ce/releases/download/updater/beta.json"
-        );
-        assert_eq!(
-            endpoint(ReleaseChannel::Latest),
-            "https://github.com/exilence-ce/exilence-ce/releases/download/updater/latest.json"
-        );
     }
 
     #[test]
@@ -718,12 +726,6 @@ mod tests {
     }
 
     #[test]
-    fn f16_checks_every_five_minutes_by_wall_clock() {
-        let checked_at = 1_700_000_000_000;
-        assert_eq!(next_check_at(checked_at), checked_at + 300_000);
-    }
-
-    #[test]
     fn f16_signed_version_parser_extracts_tab_separated_version() {
         assert_eq!(
             signed_version("timestamp:1700000000\tfile:app.tar.gz\tversion:2.0.0-beta.4"),
@@ -733,10 +735,5 @@ mod tests {
             signed_version("timestamp:1700000000\tfile:app.tar.gz"),
             None
         );
-    }
-
-    #[test]
-    fn f16_updater_http_client_builds_without_panic() {
-        ninja::http::client(auth::user_agent()).unwrap();
     }
 }
