@@ -39,7 +39,10 @@ pub enum IpcError {
 pub enum Field {
     GroupName,
     GroupPassword,
+    /// The Profile dialog (F2).
     ProfileName,
+    ProfileLeague,
+    ProfilePriceLeague,
     /// Settings (F4, F5, F17).
     AutoSnapshotMinutes,
     PriceThreshold,

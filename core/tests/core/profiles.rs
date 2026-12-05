@@ -160,6 +160,30 @@ fn new_profile(name: &str) -> NewProfile {
 }
 
 #[test]
+fn f2_a_profile_needs_a_name_a_league_and_a_price_league() {
+    let missing = |profile: NewProfile| match exilence_core::profiles::validate(&profile) {
+        Err(IpcError::Validation { field, .. }) => Some(field),
+        _ => None,
+    };
+    assert_eq!(missing(new_profile("Main")), None);
+    assert_eq!(missing(new_profile(" ")), Some(Field::ProfileName));
+    assert_eq!(
+        missing(NewProfile {
+            league_id: String::new(),
+            ..new_profile("Main")
+        }),
+        Some(Field::ProfileLeague)
+    );
+    assert_eq!(
+        missing(NewProfile {
+            price_league_id: String::new(),
+            ..new_profile("Main")
+        }),
+        Some(Field::ProfilePriceLeague)
+    );
+}
+
+#[test]
 fn f2_first_login_creates_profile_1_with_the_first_two_tabs_of_the_first_league() {
     let backend = FakeBackend::start(signed_in());
     backend.script_start_sessions([session(Vec::new(), "")]);

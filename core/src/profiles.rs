@@ -473,18 +473,33 @@ fn to_wire(profile: &Profile) -> wire::v1::Profile {
     }
 }
 
-/// `profile` with its name trimmed, if it has a name (F2) and both leagues.
+/// Whether `profile` can be saved: it needs a name, a league and a price
+/// league (F2). Each missing one is a field error.
+pub fn validate(profile: &NewProfile) -> Result<(), IpcError> {
+    required(&profile.name, &profile.league_id, &profile.price_league_id)
+}
+
+fn required(name: &str, league_id: &str, price_league_id: &str) -> Result<(), IpcError> {
+    let missing = |field, key| Err(IpcError::Validation { field, key });
+    if name.trim().is_empty() {
+        return missing(Field::ProfileName, MessageKey::ErrorProfileNameRequired);
+    }
+    if league_id.is_empty() {
+        return missing(Field::ProfileLeague, MessageKey::ProfileLeagueRequired);
+    }
+    if price_league_id.is_empty() {
+        return missing(
+            Field::ProfilePriceLeague,
+            MessageKey::ProfilePriceLeagueRequired,
+        );
+    }
+    Ok(())
+}
+
+/// `profile` with its name trimmed, if [`validate`] accepts it.
 fn valid(mut profile: Profile) -> Result<Profile, IpcError> {
+    required(&profile.name, &profile.league_id, &profile.price_league_id)?;
     profile.name = profile.name.trim().to_owned();
-    if profile.name.is_empty() {
-        return Err(IpcError::Validation {
-            field: Field::ProfileName,
-            key: MessageKey::ErrorProfileNameRequired,
-        });
-    }
-    if profile.league_id.is_empty() || profile.price_league_id.is_empty() {
-        return Err(internal("a profile needs a league and a price league"));
-    }
     Ok(profile)
 }
 

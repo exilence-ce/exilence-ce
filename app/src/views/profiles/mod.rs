@@ -1,5 +1,7 @@
 //! Centered Create / Edit Profile modal form matching original Exilence CE.
 
+mod form;
+
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -8,25 +10,27 @@ use exilence_core::profiles;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AppContext as _, Context, Entity, EventEmitter, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, div, px, rgb, rgba,
 };
-use ipc::MessageKey;
-use ipc::command::{NewProfile, ProfileOptions};
 use ipc::slices::Profile;
+use ipc::{Field, IpcError, MessageKey};
 
 use crate::core_call::CoreCall;
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
 use crate::views::widgets::{Choice, dropdown, modal_card};
+use form::ProfileForm;
 
 const PREFIXES: &[&str] = &[
     "Divine", "Exalted", "Chaos", "Vaal", "Mirror", "Elder", "Shaper", "Crimson", "Golden",
@@ -60,57 +64,6 @@ pub fn random_profile_name() -> String {
     format!("{p} {s}")
 }
 
-/// Toggles `id` membership in `ids`.
-pub fn toggle_id(ids: &mut Vec<String>, id: &str) {
-    if let Some(pos) = ids.iter().position(|existing| existing == id) {
-        ids.remove(pos);
-    } else {
-        ids.push(id.to_owned());
-    }
-}
-
-/// Validates and builds a [`NewProfile`] from form fields.
-pub fn build_new_profile(
-    name: &str,
-    league_id: &str,
-    price_league_id: &str,
-    stash_tab_ids: &[String],
-    character_name: Option<String>,
-    include_equipment: bool,
-    include_inventory: bool,
-) -> Result<NewProfile, MessageKey> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(MessageKey::ErrorProfileNameRequired);
-    }
-    if league_id.trim().is_empty() {
-        return Err(MessageKey::ProfileLeagueRequired);
-    }
-    if price_league_id.trim().is_empty() {
-        return Err(MessageKey::ProfilePriceLeagueRequired);
-    }
-    Ok(NewProfile {
-        name: name.to_owned(),
-        league_id: league_id.to_owned(),
-        price_league_id: price_league_id.to_owned(),
-        stash_tab_ids: stash_tab_ids.to_vec(),
-        character_name,
-        include_equipment,
-        include_inventory,
-    })
-}
-
-/// The price league the form shows: `selected`, else poe.ninja's first.
-/// Never a GGG league (D21): without price leagues it stays empty and the
-/// form cannot be saved.
-fn preselected_price_league(selected: &str, price_leagues: &[String]) -> String {
-    if selected.is_empty() {
-        price_leagues.first().cloned().unwrap_or_default()
-    } else {
-        selected.to_owned()
-    }
-}
-
 fn parse_tab_colour(hex: &str) -> Hsla {
     let clean = hex.trim().trim_start_matches('#');
     u32::from_str_radix(clean, 16)
@@ -127,22 +80,15 @@ pub enum ProfileDialogEvent {
     Closed,
 }
 
-/// The Create / Edit Profile dialog's form. Without a Profile to edit, it
-/// creates one.
+/// The Create / Edit Profile dialog. Without a Profile to edit, it creates
+/// one.
 pub struct ProfilesView {
     app_state: Entity<AppState>,
-    editing_id: Option<String>,
+    form: ProfileForm,
     name_input: Entity<InputState>,
-    options: Option<ProfileOptions>,
-    selected_league: String,
-    selected_price_league: String,
-    selected_tabs: Vec<String>,
-    selected_character: Option<String>,
-    include_equipment: bool,
-    include_inventory: bool,
     loading_options: CoreCall,
     saving: CoreCall,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl ProfilesView {
@@ -153,69 +99,60 @@ impl ProfilesView {
             .locale
             .key(MessageKey::ProfileNamePlaceholder);
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-        let _subscription = cx.observe(&app_state, |_, _, cx| cx.notify());
+        let _subscriptions = [
+            cx.observe(&app_state, |_, _, cx| cx.notify()),
+            cx.subscribe(&name_input, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+        ];
         Self {
             app_state,
-            editing_id: None,
+            form: ProfileForm::default(),
             name_input,
-            options: None,
-            selected_league: String::new(),
-            selected_price_league: String::new(),
-            selected_tabs: Vec::new(),
-            selected_character: None,
-            include_equipment: false,
-            include_inventory: false,
             loading_options: CoreCall::default(),
             saving: CoreCall::default(),
-            _subscription,
+            _subscriptions,
         }
     }
 
     /// Fills the form to create a Profile with a random initial name.
     pub fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.editing_id = None;
-        self.selected_league.clear();
-        self.selected_price_league = preselected_price_league(
-            "",
-            &self.app_state.read(cx).ui.slices.profiles.price_leagues,
-        );
-        self.selected_tabs.clear();
-        self.selected_character = None;
-        self.include_equipment = false;
-        self.include_inventory = false;
-        self.saving.clear_error();
-        let initial_name = random_profile_name();
-        self.name_input.update(cx, |input, cx| {
-            input.set_value(initial_name, window, cx);
-        });
-        self.load_options(None, cx);
-        cx.notify();
+        let price_leagues = &self.app_state.read(cx).ui.slices.profiles.price_leagues;
+        let form = ProfileForm::create(price_leagues);
+        self.reset(form, random_profile_name(), window, cx);
     }
 
     /// Fills the form to edit `profile`.
     pub fn open_edit(&mut self, profile: Profile, window: &mut Window, cx: &mut Context<Self>) {
-        self.editing_id = Some(profile.id.clone());
-        self.selected_league = profile.league_id.clone();
-        self.selected_price_league = profile.price_league_id.clone();
-        self.selected_tabs = profile.stash_tab_ids.clone();
-        self.selected_character = profile.character_name.clone();
-        self.include_equipment = profile.include_equipment;
-        self.include_inventory = profile.include_inventory;
+        let name = profile.name.clone();
+        self.reset(ProfileForm::edit(profile), name, window, cx);
+    }
+
+    /// Starts over with `form` and `name`, and loads the options of its
+    /// league.
+    fn reset(
+        &mut self,
+        form: ProfileForm,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.form = form;
+        self.loading_options.clear_error();
         self.saving.clear_error();
         self.name_input.update(cx, |input, cx| {
-            input.set_value(profile.name, window, cx);
+            input.set_value(name, window, cx);
         });
-        self.load_options(Some(self.selected_league.clone()), cx);
+        let league = Some(self.form.league().to_owned()).filter(|league| !league.is_empty());
+        self.load_options(league, cx);
         cx.notify();
     }
 
     /// Closes the dialog without saving.
     pub fn close(&mut self, cx: &mut Context<Self>) {
-        self.editing_id = None;
-        self.loading_options.clear_error();
-        self.saving.clear_error();
         cx.emit(ProfileDialogEvent::Closed);
-        cx.notify();
     }
 
     fn load_options(&mut self, league: Option<String>, cx: &mut Context<Self>) {
@@ -225,42 +162,20 @@ impl ProfilesView {
             &core,
             |view| &mut view.loading_options,
             |core| async move { profiles::options(&core, league).await },
-            |view, opts, cx| {
-                if view.selected_league.is_empty()
-                    && let Some(league) = &opts.league
-                {
-                    view.selected_league = league.clone();
-                }
-                view.selected_price_league = preselected_price_league(
-                    &view.selected_price_league,
-                    &view.app_state.read(cx).ui.slices.profiles.price_leagues,
-                );
-                view.options = Some(opts);
+            |view, options, cx| {
+                let price_leagues = &view.app_state.read(cx).ui.slices.profiles.price_leagues;
+                view.form.options_loaded(options, price_leagues);
             },
         );
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let name = self.name_input.read(cx).value().to_string();
-        let new_profile = match build_new_profile(
-            &name,
-            &self.selected_league,
-            &self.selected_price_league,
-            &self.selected_tabs,
-            self.selected_character.clone(),
-            self.include_equipment,
-            self.include_inventory,
-        ) {
-            Ok(p) => p,
-            Err(key) => {
-                self.saving.fail(key);
-                cx.notify();
-                return;
-            }
+        let Ok(new_profile) = self.form.submission(&name) else {
+            return;
         };
-
         let core = Arc::clone(&self.app_state.read(cx).core);
-        let editing_id = self.editing_id.clone();
+        let editing_id = self.form.editing_id().map(str::to_owned);
         self.saving.start(
             cx,
             &core,
@@ -271,10 +186,7 @@ impl ProfilesView {
                     None => profiles::create(&core, new_profile).await,
                 }
             },
-            |view, (), cx| {
-                view.editing_id = None;
-                cx.emit(ProfileDialogEvent::Closed);
-            },
+            |_, (), cx| cx.emit(ProfileDialogEvent::Closed),
         );
     }
 
@@ -288,10 +200,10 @@ impl ProfilesView {
             .read(cx)
             .locale
             .key(MessageKey::ProfilePriceLeague);
-        let selected = if self.selected_price_league.is_empty() {
+        let selected = if self.form.price_league().is_empty() {
             label.clone()
         } else {
-            self.selected_price_league.clone()
+            self.form.price_league().to_owned()
         };
         let view = cx.entity();
         let choices = price_choices
@@ -301,10 +213,10 @@ impl ProfilesView {
                 let league = league.clone();
                 Choice {
                     label: league.clone().into(),
-                    active: self.selected_price_league == league,
+                    active: self.form.price_league() == league,
                     on_pick: Rc::new(move |_, cx| {
                         view.update(cx, |this, cx| {
-                            this.selected_price_league = league.clone();
+                            this.form.pick_price_league(league.clone());
                             cx.notify();
                         });
                     }),
@@ -315,15 +227,17 @@ impl ProfilesView {
     }
 
     fn render_league_field(&self, leagues: &[String], cx: &mut Context<Self>) -> gpui_kit::Div {
-        let label = self
-            .app_state
-            .read(cx)
-            .locale
-            .key(MessageKey::ProfileLeague);
-        let selected = if self.selected_league.is_empty() {
+        let (label, no_characters) = {
+            let locale = &self.app_state.read(cx).locale;
+            (
+                locale.key(MessageKey::ProfileLeague),
+                locale.key(MessageKey::ErrorNoCharactersInLeague),
+            )
+        };
+        let selected = if self.form.league().is_empty() {
             label.clone()
         } else {
-            self.selected_league.clone()
+            self.form.league().to_owned()
         };
         let view = cx.entity();
         let choices = leagues
@@ -333,21 +247,22 @@ impl ProfilesView {
                 let league = league.clone();
                 Choice {
                     label: league.clone().into(),
-                    active: self.selected_league == league,
+                    active: self.form.league() == league,
                     on_pick: Rc::new(move |_, cx| {
                         view.update(cx, |this, cx| {
-                            this.selected_league = league.clone();
-                            this.selected_tabs.clear();
-                            this.selected_character = None;
-                            this.include_equipment = false;
-                            this.include_inventory = false;
+                            this.form.pick_league(league.clone());
                             this.load_options(Some(league.clone()), cx);
+                            cx.notify();
                         });
                     }),
                 }
             })
             .collect();
-        field_box(&format!("{label} *")).child(dropdown("prof-league", selected, choices))
+        field_box(&format!("{label} *"))
+            .child(dropdown("prof-league", selected, choices))
+            .when(self.form.league_without_characters(), |field| {
+                field.child(field_error(no_characters))
+            })
     }
 
     fn render_tabs_field(
@@ -361,7 +276,7 @@ impl ProfilesView {
             .gap_1()
             .flex_wrap()
             .items_center();
-        for (idx, tab_id) in self.selected_tabs.iter().enumerate() {
+        for (idx, tab_id) in self.form.tabs().iter().enumerate() {
             let (name, colour) = tabs
                 .iter()
                 .find(|t| t.id == *tab_id)
@@ -390,7 +305,7 @@ impl ProfilesView {
                             .xsmall()
                             .icon(IconName::X)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                toggle_id(&mut this.selected_tabs, &remove_id);
+                                this.form.toggle_tab(&remove_id);
                                 cx.notify();
                             })),
                     ),
@@ -398,14 +313,15 @@ impl ProfilesView {
         }
 
         let all_tabs = tabs.to_vec();
-        let selected_tabs = self.selected_tabs.clone();
+        let selected_tabs = self.form.tabs().to_vec();
         let view = cx.entity();
-        let (tabs_label, tabs_placeholder, tabs_none) = {
+        let (tabs_label, tabs_placeholder, tabs_none, many_tabs) = {
             let locale = &self.app_state.read(cx).locale;
             (
                 locale.key(MessageKey::ProfileStashTabs),
                 locale.key(MessageKey::ProfileStashTabsPlaceholder),
                 locale.key(MessageKey::ProfileStashTabsNone),
+                locale.key(MessageKey::ProfileStashTabsWarning),
             )
         };
 
@@ -477,7 +393,7 @@ impl ProfilesView {
                                 )
                                 .on_click(move |_, _, cx| {
                                     view.update(cx, |this, cx| {
-                                        toggle_id(&mut this.selected_tabs, &tab_id);
+                                        this.form.toggle_tab(&tab_id);
                                         cx.notify();
                                     });
                                 }),
@@ -495,8 +411,16 @@ impl ProfilesView {
         field_box(&tabs_label).child(
             v_flex()
                 .gap_1()
-                .when(!self.selected_tabs.is_empty(), |col| col.child(chips))
-                .child(picker),
+                .when(!self.form.tabs().is_empty(), |col| col.child(chips))
+                .child(picker)
+                .when(self.form.many_tabs(), |col| {
+                    col.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().warning)
+                            .child(many_tabs),
+                    )
+                }),
         )
     }
 
@@ -513,20 +437,18 @@ impl ProfilesView {
             )
         };
         let selected = self
-            .selected_character
-            .clone()
-            .unwrap_or_else(|| none_label.clone());
+            .form
+            .character()
+            .map_or_else(|| none_label.clone(), str::to_owned);
         let view = cx.entity();
         let none = {
             let view = view.clone();
             Choice {
                 label: none_label.into(),
-                active: self.selected_character.is_none(),
+                active: self.form.character().is_none(),
                 on_pick: Rc::new(move |_, cx| {
                     view.update(cx, |this, cx| {
-                        this.selected_character = None;
-                        this.include_equipment = false;
-                        this.include_inventory = false;
+                        this.form.pick_character(None);
                         cx.notify();
                     });
                 }),
@@ -538,10 +460,10 @@ impl ProfilesView {
                 let character = character.clone();
                 Choice {
                     label: character.clone().into(),
-                    active: self.selected_character.as_ref() == Some(&character),
+                    active: self.form.character() == Some(character.as_str()),
                     on_pick: Rc::new(move |_, cx| {
                         view.update(cx, |this, cx| {
-                            this.selected_character = Some(character.clone());
+                            this.form.pick_character(Some(character.clone()));
                             cx.notify();
                         });
                     }),
@@ -556,7 +478,7 @@ impl EventEmitter<ProfileDialogEvent> for ProfilesView {}
 
 impl Render for ProfilesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let editing = self.editing_id.is_some();
+        let editing = self.form.editing_id().is_some();
         let (price_leagues, busy, title, loading, name_label, equipment, inventory, cancel, save) = {
             let state = self.app_state.read(cx);
             let locale = &state.locale;
@@ -587,22 +509,17 @@ impl Render for ProfilesView {
             .error()
             .or(self.loading_options.error())
             .map(|error| self.app_state.read(cx).locale.text(error));
-        let leagues = self
-            .options
-            .as_ref()
-            .map(|o| o.leagues.clone())
-            .unwrap_or_default();
-        let tabs = self
-            .options
-            .as_ref()
-            .map(|o| o.stash_tabs.clone())
-            .unwrap_or_default();
-        let characters = self
-            .options
-            .as_ref()
-            .map(|o| o.characters.clone())
-            .unwrap_or_default();
-        let has_character = self.selected_character.is_some();
+        let options = self.form.options().cloned().unwrap_or_default();
+        let name = self.name_input.read(cx).value().to_string();
+        let name_error = match self.form.submission(&name) {
+            Err(IpcError::Validation {
+                field: Field::ProfileName,
+                key,
+            }) => Some(self.app_state.read(cx).locale.key(key)),
+            _ => None,
+        };
+        let can_save = self.form.can_save(&name);
+        let has_character = self.form.character().is_some();
 
         modal_card()
             .w(ui_px(460.))
@@ -632,55 +549,57 @@ impl Render for ProfilesView {
                         )
                     })
                     .child(
-                        field_box(&format!("{name_label} *")).child(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    div().flex_1().child(
-                                        Input::new(&self.name_input)
-                                            .border_color(theme::widget_divider())
-                                            .when_some(theme::input_bg(), |el, bg| el.bg(bg)),
+                        field_box(&format!("{name_label} *"))
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(
+                                        div().flex_1().child(
+                                            Input::new(&self.name_input)
+                                                .border_color(theme::widget_divider())
+                                                .when_some(theme::input_bg(), |el, bg| el.bg(bg)),
+                                        ),
+                                    )
+                                    .child(
+                                        Button::new("prof-random-name")
+                                            .ghost()
+                                            .small()
+                                            .icon(IconName::Dices)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                let name = random_profile_name();
+                                                this.name_input.update(cx, |input, cx| {
+                                                    input.set_value(name, window, cx);
+                                                });
+                                            })),
                                     ),
-                                )
-                                .child(
-                                    Button::new("prof-random-name")
-                                        .ghost()
-                                        .small()
-                                        .icon(IconName::Dices)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            let name = random_profile_name();
-                                            this.name_input.update(cx, |input, cx| {
-                                                input.set_value(name, window, cx);
-                                            });
-                                        })),
-                                ),
-                        ),
+                            )
+                            .when_some(name_error, |field, error| field.child(field_error(error))),
                     )
                     .child(self.render_price_league_field(&price_leagues, cx))
-                    .child(self.render_league_field(&leagues, cx))
-                    .child(self.render_tabs_field(&tabs, cx))
-                    .child(self.render_character_field(&characters, cx))
+                    .child(self.render_league_field(&options.leagues, cx))
+                    .child(self.render_tabs_field(&options.stash_tabs, cx))
+                    .child(self.render_character_field(&options.characters, cx))
                     .child(
                         v_flex()
                             .gap_2()
                             .child(
                                 Checkbox::new("prof-include-eq")
                                     .label(equipment)
-                                    .checked(self.include_equipment)
+                                    .checked(self.form.include_equipment())
                                     .disabled(!has_character)
                                     .on_change(cx.listener(|this, checked, _, cx| {
-                                        this.include_equipment = *checked;
+                                        this.form.set_include_equipment(*checked);
                                         cx.notify();
                                     })),
                             )
                             .child(
                                 Checkbox::new("prof-include-inv")
                                     .label(inventory)
-                                    .checked(self.include_inventory)
+                                    .checked(self.form.include_inventory())
                                     .disabled(!has_character)
                                     .on_change(cx.listener(|this, checked, _, cx| {
-                                        this.include_inventory = *checked;
+                                        this.form.set_include_inventory(*checked);
                                         cx.notify();
                                     })),
                             ),
@@ -711,7 +630,7 @@ impl Render for ProfilesView {
                             .small()
                             .icon(IconName::Save)
                             .label(save)
-                            .disabled(self.saving.is_busy() || busy)
+                            .disabled(self.saving.is_busy() || busy || !can_save)
                             .loading(self.saving.is_busy())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.save(cx);
@@ -739,42 +658,18 @@ fn field_box(label: &str) -> gpui_kit::Div {
         )
 }
 
+/// A field's inline error.
+fn field_error(text: String) -> gpui_kit::Div {
+    div().text_xs().text_color(theme::negative()).child(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn toggle_id_and_validation_work() {
-        let mut ids = vec!["t1".to_owned()];
-        toggle_id(&mut ids, "t2");
-        assert_eq!(ids, vec!["t1", "t2"]);
-        toggle_id(&mut ids, "t1");
-        assert_eq!(ids, vec!["t2"]);
-
-        assert!(build_new_profile("  ", "Settlers", "Settlers", &[], None, false, false).is_err());
-        let ok =
-            build_new_profile("Main", "Settlers", "Settlers", &ids, None, false, true).unwrap();
-        assert_eq!(ok.name, "Main");
-        assert!(ok.include_inventory);
-    }
-
-    #[test]
     fn random_profile_name_generates_two_words() {
         let name = random_profile_name();
         assert_eq!(name.split_whitespace().count(), 2);
-    }
-
-    #[test]
-    fn d21_without_price_leagues_no_price_league_is_preselected_and_saving_fails() {
-        let ninja = ["Settlers".to_owned(), "Standard".to_owned()];
-        assert_eq!(preselected_price_league("", &ninja), "Settlers");
-        assert_eq!(preselected_price_league("Standard", &ninja), "Standard");
-
-        let none = preselected_price_league("", &[]);
-        assert_eq!(none, "");
-        assert_eq!(
-            build_new_profile("Main", "Settlers", &none, &[], None, false, false).unwrap_err(),
-            MessageKey::ProfilePriceLeagueRequired
-        );
     }
 }
