@@ -6,6 +6,7 @@
 mod deep_link;
 mod desktop;
 mod http_client;
+mod restart;
 mod smooth_scroll;
 mod state;
 mod theme;
@@ -44,6 +45,21 @@ fn resolve_data_dir() -> PathBuf {
         .join(APP_DIR_NAME)
 }
 
+/// The OS directories Reset data looks for the app's own directories in.
+fn base_dirs() -> reset::BaseDirs {
+    reset::BaseDirs {
+        data: dirs::data_dir(),
+        local_data: dirs::data_local_dir(),
+        config: dirs::config_dir(),
+        cache: dirs::cache_dir(),
+        webkit: if cfg!(target_os = "macos") {
+            dirs::home_dir().map(|home| home.join("Library").join("WebKit"))
+        } else {
+            None
+        },
+    }
+}
+
 fn open_main_window(
     app_state: Entity<AppState>,
     data_dir: &Path,
@@ -71,18 +87,29 @@ fn open_main_window(
 }
 
 fn main() {
+    // Before anything else: Reset data deletes files the old process may hold.
+    let previous = restart::wait_for_previous(std::env::args());
+
     let data_dir = resolve_data_dir();
     let log_dir = data_dir.join("logs");
 
-    let locations = reset::Locations::from_dirs(vec![data_dir.clone()], log_dir.clone());
-    if let Err(error) = reset::finish_pending(&data_dir, &locations) {
-        eprintln!("Reset data did not delete everything: {error}");
-    }
-
+    // The log directory stays through Reset data: it logs the delete too.
     if let Err(error) = logging::init(&log_dir) {
         eprintln!("cannot open the log: {error}");
     }
     diagnostics::install_panic_hook();
+    match previous {
+        Some((pid, true)) => log::info!("started after process {pid} exited"),
+        Some((pid, false)) => {
+            log::warn!("process {pid} still runs after {:?}", restart::EXIT_WAIT);
+        }
+        None => {}
+    }
+
+    let locations = reset::Locations::of_app(APP_DIR_NAME, base_dirs(), log_dir.clone());
+    if let Err(error) = reset::finish_pending(&data_dir, &locations) {
+        log::warn!("Reset data did not delete everything: {error}");
+    }
 
     let debug_var = std::env::var_os(logging::DEBUG_VAR);
     if logging::debug_at_launch(std::env::args_os(), debug_var.as_deref()) {

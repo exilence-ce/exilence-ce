@@ -8,9 +8,6 @@ use std::pin::Pin;
 /// Where the user chose to save a file; `None` when they cancelled.
 pub type SavePath = Pin<Box<dyn Future<Output = Result<Option<PathBuf>, String>> + Send>>;
 
-/// WebView2's browser process ID if the host runs an embedded webview.
-pub type BrowserProcess = Pin<Box<dyn Future<Output = Option<u32>> + Send>>;
-
 pub trait Desktop: Send + Sync {
     /// Opens `url` in the system browser.
     fn open_url(&self, url: &str) -> Result<(), String>;
@@ -30,10 +27,4 @@ pub trait Desktop: Send + Sync {
 
     /// Applies the UI scale setting to any windows that support zoom.
     fn apply_ui_scale(&self, _scale: u32) {}
-
-    /// Returns the webview browser process PID on platforms where it may
-    /// outlive the main process during Reset data.
-    fn browser_process_pid(&self) -> BrowserProcess {
-        Box::pin(async { None })
-    }
 }

@@ -1,13 +1,11 @@
 //! Reset data (F17, `client-schema.sql`): cancels a running Snapshot, signs
 //! out (best effort), leaves a marker and restarts; the next start deletes all
-//! Exilence CE NG local data before the database or any webview opens, so no
-//! file is still in use. Logs stay (F20); legacy folders are never touched.
+//! Exilence CE NG local data before the database opens, so no file is still
+//! in use. Logs stay (F20); legacy folders are never touched.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
-
 use std::sync::Arc;
 
 use ipc::IpcError;
@@ -19,12 +17,9 @@ use crate::{AppCore, auth, internal, slot};
 pub const PENDING_FILE: &str = ".reset-data";
 
 /// What the marker asks the next start to do. An empty marker (older builds)
-/// is the default: delete everything, waiting for nothing.
+/// is the default: delete everything.
 #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Marker {
-    /// The webview's browser process when Reset data restarted the app.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    browser_process: Option<u32>,
     /// `None`: everything. Otherwise only these paths, left by the delete of
     /// an earlier start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,56 +54,9 @@ impl Marker {
     }
 }
 
-/// Whether process `pid` is gone (or cannot be found) within `bound`.
-#[cfg(unix)]
-fn exited_within(pid: u32, bound: Duration) -> bool {
-    // 0 and negative IDs name process groups.
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return true;
-    };
-    if pid == 0 {
-        return true;
-    }
-    let start = std::time::Instant::now();
-    loop {
-        // SAFETY: signal 0 sends nothing; it only checks that `pid` exists.
-        if unsafe { libc::kill(pid, 0) } == -1
-            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-        {
-            return true;
-        }
-        if start.elapsed() >= bound {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// Whether process `pid` is gone (or cannot be found) within `bound`.
-#[cfg(windows)]
-fn exited_within(pid: u32, bound: Duration) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
-    };
-    // SAFETY: no pointers; a null handle means no such process.
-    let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
-    if process.is_null() {
-        return true;
-    }
-    // Below `INFINITE` (`u32::MAX`).
-    let millis = u32::try_from(bound.as_millis()).unwrap_or(u32::MAX - 1);
-    // SAFETY: `process` is an open handle, closed right after.
-    let waited = unsafe { WaitForSingleObject(process, millis) };
-    // SAFETY: as above, closed once.
-    unsafe { CloseHandle(process) };
-    waited != WAIT_TIMEOUT
-}
-
 /// `reset_data` up to the restart: takes the operation slot from a running
 /// Snapshot, stops background work, has the backend sign this Login out (best
-/// effort, D19), marks `data_dir` for deletion, naming the webview's browser
-/// process for the next start to wait for, and closes the database.
+/// effort, D19), marks `data_dir` for deletion and closes the database.
 pub async fn prepare(core: &Arc<AppCore>, data_dir: &Path) -> Result<(), IpcError> {
     let _held = slot::cancel_and_hold(core).await;
     log::info!("resetting data");
@@ -116,20 +64,29 @@ pub async fn prepare(core: &Arc<AppCore>, data_dir: &Path) -> Result<(), IpcErro
     if let Err(error) = auth::sign_out_at_backend(core).await {
         log::warn!("cannot sign out before resetting data: {error}");
     }
-    let marker = Marker {
-        browser_process: core.desktop.browser_process_pid().await,
-        left: None,
-    };
-    marker.write(data_dir).map_err(internal)?;
+    Marker::default().write(data_dir).map_err(internal)?;
     core.pool.close().await;
     Ok(())
+}
+
+/// The OS directories the app's own directories sit in (the app reads them
+/// with `dirs`). Several may be one directory.
+#[derive(Debug, Default)]
+pub struct BaseDirs {
+    pub data: Option<PathBuf>,
+    pub local_data: Option<PathBuf>,
+    pub config: Option<PathBuf>,
+    pub cache: Option<PathBuf>,
+    /// macOS `~/Library/WebKit`, where WKWebView kept an earlier Tauri
+    /// build's data.
+    pub webkit: Option<PathBuf>,
 }
 
 /// Where the app keeps its data, and what in there stays.
 #[derive(Clone, Debug)]
 pub struct Locations {
-    /// Every directory named after the app: data, local data (with the
-    /// webview data), config and cache.
+    /// Every directory named after the app: data, local data, config and
+    /// cache, where an earlier Tauri build also kept its webview data.
     pub roots: Vec<PathBuf>,
     /// Never deleted, nor anything inside: the log directory and the legacy
     /// folders.
@@ -137,9 +94,21 @@ pub struct Locations {
 }
 
 impl Locations {
-    /// Builds locations from explicit directories, deduplicating roots and
-    /// keeping `log_dir` plus legacy folders.
-    pub fn from_dirs(mut roots: Vec<PathBuf>, log_dir: PathBuf) -> Self {
+    /// The directories named `app_dir` in each of `bases`, keeping `log_dir`
+    /// and the legacy folders.
+    pub fn of_app(app_dir: &str, bases: BaseDirs, log_dir: PathBuf) -> Self {
+        let BaseDirs {
+            data,
+            local_data,
+            config,
+            cache,
+            webkit,
+        } = bases;
+        let mut roots: Vec<_> = [data, local_data, config, cache, webkit]
+            .into_iter()
+            .flatten()
+            .map(|base| base.join(app_dir))
+            .collect();
         roots.sort();
         roots.dedup();
         let mut keep = vec![log_dir];
@@ -263,37 +232,15 @@ fn cannot_delete(path: &Path, error: io::Error) -> io::Error {
     )
 }
 
-/// How long the next start waits for the webview's browser process to exit:
-/// WebView2's may hold the webview data for a while after the app closed.
-/// Bounded, so a start never hangs, also when the ID now names another
-/// process.
-const BROWSER_EXIT_WAIT: Duration = Duration::from_secs(5);
-
 /// At start, before the database opens: if Reset data left its marker in
-/// `data_dir`, waits for the webview's browser process it names, then
-/// deletes the data of `locations`. What cannot be deleted is left to the
-/// next start, recorded in the marker; the marker goes once nothing is left.
+/// `data_dir`, deletes the data of `locations`. What cannot be deleted is
+/// left to the next start, recorded in the marker; the marker goes once
+/// nothing is left.
 pub fn finish_pending(data_dir: &Path, locations: &Locations) -> io::Result<()> {
-    finish_pending_within(data_dir, locations, BROWSER_EXIT_WAIT)
-}
-
-fn finish_pending_within(
-    data_dir: &Path,
-    locations: &Locations,
-    browser_exit: Duration,
-) -> io::Result<()> {
     let Some(pending) = Marker::read(data_dir)? else {
         return Ok(());
     };
     let marker = data_dir.join(PENDING_FILE);
-    if let Some(pid) = pending.browser_process {
-        log::info!("waiting for webview browser process {pid} to exit");
-        if exited_within(pid, browser_exit) {
-            log::info!("webview browser process {pid} exited");
-        } else {
-            log::warn!("webview browser process {pid} still runs after {browser_exit:?}");
-        }
-    }
     let mut locations = locations.clone();
     locations.keep.push(marker.clone());
     let mut failures = match &pending.left {
@@ -309,7 +256,6 @@ fn finish_pending_within(
     let first = failures.first.take().map_or(Ok(()), Err);
     if !failures.left.is_empty() {
         let retry = Marker {
-            browser_process: None,
             left: Some(failures.left),
         };
         match retry.write(data_dir) {
@@ -326,26 +272,8 @@ fn finish_pending_within(
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
-    use std::process::{Child, Command, Stdio};
-    use std::thread;
-    use std::time::Instant;
 
     use super::*;
-
-    /// A process that runs until the test ends it, standing in for the
-    /// webview's browser process.
-    fn long_running() -> Child {
-        let (program, args): (&str, &[&str]) = if cfg!(windows) {
-            ("ping", &["-n", "120", "127.0.0.1"])
-        } else {
-            ("sleep", &["120"])
-        };
-        Command::new(program)
-            .args(args)
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap()
-    }
 
     fn touch(path: &Path) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -367,6 +295,60 @@ mod tests {
             touch(&folder.join("IndexedDB").join("000003.log"));
         }
         folders
+    }
+
+    #[test]
+    fn f17_reset_data_deletes_every_app_directory_and_keeps_logs_and_legacy_folders() {
+        let home = tempfile::tempdir().unwrap();
+        let base = |name: &str| Some(home.path().join(name));
+        let app = "com.exilence.exilence-ce-ng";
+        let logs = home.path().join("data").join(app).join("logs");
+        let left = [
+            home.path().join("data").join(app).join("exilence-ce-ng.db"),
+            home.path()
+                .join("local")
+                .join(app)
+                .join("EBWebView")
+                .join("Cookies"),
+            home.path().join("config").join(app).join("settings.json"),
+            home.path().join("cache").join(app).join("blob"),
+            home.path()
+                .join("webkit")
+                .join(app)
+                .join("WebsiteData")
+                .join("x"),
+        ];
+        for file in &left {
+            touch(file);
+        }
+        touch(&logs.join("exilence-ce-ng.log"));
+        // The legacy apps' folders and another app's beside the app's own.
+        let legacy = legacy(&home.path().join("config"));
+        let neighbour = home.path().join("cache").join("other-app").join("blob");
+        touch(&neighbour);
+        let locations = Locations::of_app(
+            app,
+            BaseDirs {
+                data: base("data"),
+                local_data: base("local"),
+                config: base("config"),
+                cache: base("cache"),
+                webkit: base("webkit"),
+            },
+            logs.clone(),
+        );
+        assert_eq!(locations.roots.len(), 5);
+
+        assert!(locations.delete().first.is_none());
+
+        for file in &left {
+            assert!(!file.exists(), "{}", file.display());
+        }
+        assert!(logs.join("exilence-ce-ng.log").exists());
+        for folder in &legacy {
+            assert!(folder.join("IndexedDB").join("000003.log").exists());
+        }
+        assert!(neighbour.exists());
     }
 
     #[test]
@@ -433,81 +415,13 @@ mod tests {
         finish_pending(&data, &locations).unwrap();
         assert!(data.join("exilence-ce-ng.db").exists(), "no marker: kept");
 
-        // Empty, as older builds write it: everything, no wait.
+        // Empty, as older builds write it: everything.
         fs::write(data.join(PENDING_FILE), b"").unwrap();
         touch(&data.join("logs").join("exilence-ce-ng.log"));
         finish_pending(&data, &locations).unwrap();
         assert!(!data.join("exilence-ce-ng.db").exists());
         assert!(!data.join(PENDING_FILE).exists());
         assert!(data.join("logs").join("exilence-ce-ng.log").exists());
-    }
-
-    /// Webview data under `data` and a marker naming `browser` as the
-    /// webview's browser process: the data's cookies and its locations.
-    fn pending_with_browser(data: &Path, browser: &Child) -> (PathBuf, Locations) {
-        let cookies = data.join("EBWebView").join("Default").join("Cookies");
-        touch(&cookies);
-        let marker = Marker {
-            browser_process: Some(browser.id()),
-            left: None,
-        };
-        marker.write(data).unwrap();
-        let locations = Locations {
-            roots: vec![data.to_owned()],
-            keep: vec![],
-        };
-        (cookies, locations)
-    }
-
-    #[test]
-    fn f17_reset_deletes_the_webview_data_once_its_browser_process_exited() {
-        let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("data");
-        let mut browser = long_running();
-        let (cookies, locations) = pending_with_browser(&data, &browser);
-
-        let reset = {
-            let data = data.clone();
-            thread::spawn(move || {
-                finish_pending(&data, &locations).unwrap();
-                Instant::now()
-            })
-        };
-        // The browser process runs a while after the restart.
-        thread::sleep(Duration::from_millis(300));
-        let exiting = Instant::now();
-        browser.kill().unwrap();
-        browser.wait().unwrap();
-
-        let finished = reset.join().unwrap();
-        assert!(finished >= exiting, "deleted while the browser process ran");
-        assert!(
-            finished - exiting < BROWSER_EXIT_WAIT / 2,
-            "waited past the exit"
-        );
-        assert!(!cookies.exists());
-        assert!(!data.join(PENDING_FILE).exists());
-    }
-
-    #[test]
-    fn f17_reset_waits_for_a_browser_process_that_never_exits_only_so_long() {
-        let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("data");
-        // Still running, or its ID taken by another process.
-        let mut browser = long_running();
-        let (cookies, locations) = pending_with_browser(&data, &browser);
-
-        let start = Instant::now();
-        finish_pending_within(&data, &locations, Duration::from_millis(200)).unwrap();
-        let waited = start.elapsed();
-        browser.kill().unwrap();
-        browser.wait().unwrap();
-
-        // Windows timeouts may end a timer tick early.
-        assert!(waited >= Duration::from_millis(150), "{waited:?}");
-        assert!(waited < Duration::from_secs(3), "{waited:?}");
-        assert!(!cookies.exists());
-        assert!(!data.join(PENDING_FILE).exists());
     }
 
     /// Keeps `file` from being deleted until the returned guard drops.

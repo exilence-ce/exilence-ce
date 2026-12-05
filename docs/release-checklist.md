@@ -183,30 +183,28 @@ One row per item of the Manual column of the per-feature table.
 | F17.1 | **Tabs**: Net worth, Interface, Custom prices, Advanced. | ☐ | ☐ | ☐ |
 | F17.2 | **UI scale**: Interface scale 50–150 % in steps of 10 applies at once, Reset to default restores 100, kept after a restart. | ☐ | ☐ | ☐ |
 | F17.3 | **Hardware acceleration (D7, D16)**: Settings → Advanced shows the stored value (D16); turning it off applies after a restart, on Windows (no GPU in WebView2) and Linux; hidden on macOS. | ☐ | ☐ | ☐ |
-| F17.4 | **Reset data**: Settings → Advanced → Reset data asks for confirmation, then restarts signed out with default settings; legacy Exilence CE data and the logs stay. On Windows also run the [Reset data check](#reset-data-check-windows). | ☐ | ☐ ([#105](https://github.com/exilence-ce/migration/issues/105)) | ☐ |
+| F17.4 | **Reset data**: Settings → Advanced → Reset data asks for confirmation, then restarts signed out with default settings; legacy Exilence CE data and the logs stay. Also run the [Reset data check](#reset-data-check). | ☐ | ☐ | ☐ |
 
-#### Reset data check (Windows)
+#### Reset data check
 
-WebView2's browser process can keep the webview data in use after the app exits (exilence-ce/migration#121). Signed in, with the app running, in PowerShell:
+An earlier Tauri build kept its webview data in the app's local-data and cache directories (on macOS also under `~/Library/WebKit`), which Reset data deletes too. With the app running, put a file in each app directory.
 
-```powershell
-$local = "$env:LOCALAPPDATA\com.exilence.exilence-ce-ng"
-New-Item "$local\EBWebView\before-reset.txt" -Value "old" | Out-Null
-Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" |
-  Where-Object { $_.CommandLine -like '*com.exilence.exilence-ce-ng*' -and $_.CommandLine -notlike '*--type=*' } |
-  Select-Object ProcessId
-```
-
-Note the one `ProcessId`. Run Reset data, wait for the login screen, then:
+Windows (PowerShell):
 
 ```powershell
-Test-Path "$local\EBWebView\before-reset.txt"
-Test-Path "$env:APPDATA\com.exilence.exilence-ce-ng\.reset-data"
-Select-String "$local\logs\exilence-ce-ng.log" -Pattern 'resetting data|browser process|deleting|cannot delete|os error 32' |
-  Select-Object -Last 10 | ForEach-Object Line
+$dirs = "$env:APPDATA\com.exilence.exilence-ce-ng", "$env:LOCALAPPDATA\com.exilence.exilence-ce-ng\EBWebView"
+$dirs | ForEach-Object { New-Item -Force "$_\before-reset.txt" -Value "old" | Out-Null }
 ```
 
-Passes when both `Test-Path` print `False` and the log ends with `resetting data`, `waiting for webview browser process <ProcessId> to exit`, `webview browser process <ProcessId> exited` and `deleting local data (Reset data)`, with no `still runs`, `cannot delete` or `os error 32`.
+macOS and Linux:
+
+```sh
+for d in ~/Library/{"Application Support",Caches,WebKit} "${XDG_DATA_HOME:-$HOME/.local/share}" "${XDG_CONFIG_HOME:-$HOME/.config}" "${XDG_CACHE_HOME:-$HOME/.cache}"; do
+  [ -d "$d" ] && mkdir -p "$d/com.exilence.exilence-ce-ng" && echo old > "$d/com.exilence.exilence-ce-ng/before-reset.txt"
+done
+```
+
+Run Reset data and wait for the login screen. Then no `before-reset.txt` and no `.reset-data` remain (`Test-Path` on each Windows path; `find ~/Library ~/.local/share ~/.config ~/.cache -path '*com.exilence.exilence-ce-ng*' -name before-reset.txt` prints nothing), the log in the data directory's `logs` is still there and ends with `resetting data`, `restarting … once this process exits`, `started after process <pid> exited` and `deleting local data (Reset data)`, with no `still runs` or `cannot delete`.
 
 ### F18. Notifications and status
 
