@@ -167,7 +167,7 @@ One row per item of the Manual column of the per-feature table.
 
 | # | Check | Win | mac | Linux |
 |---|---|---|---|---|
-| F16.1 | **Update from the previous release**: smoke pass S5. | ☐ | ☐ | ☐ |
+| F16.1 | **Update from the previous release**: smoke pass S5. On Windows, while the previous release is a Tauri build (`2.0.0-beta.4`): its update runs with no click (no folder page, progress only), into the same folder, keeps the data and the Login, and starts the new version. | ☐ | ☐ | ☐ |
 | F16.2 | **A tampered update file rejected and logged**: on a previous-release install whose OS trusts a local `mitmproxy` CA and uses it as system proxy, rewrite the channel file (`…/releases/download/updater/<channel>.json`) so its signature for this OS is another artifact's `.sig`. No title-bar banner appears, nothing installs, and the log has `update check on … failed`. | ☐ | ☐ | ☐ |
 | F16.3 | **Title-bar banner**: once downloaded, "Update available, click here to update now!" shows; clicking cancels a running Snapshot and restarts into the new version. | ☐ | ☐ | ☐ |
 | F16.4 | **Installers**: Windows `_x64-setup.exe` installs for the current user into a folder you may choose; the macOS `_universal.dmg` runs on Apple silicon and Intel after the README's Gatekeeper steps; the Linux `_amd64.AppImage` starts on glibc 2.39 (Ubuntu 24.04), and after its first start `Exilence-CE-NG` shows with its icon in the desktop's app menu or launcher and starts from there. Betas are marked prerelease. | ☐ | ☐ | ☐ |
