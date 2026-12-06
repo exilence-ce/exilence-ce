@@ -7,6 +7,7 @@ mod core_call;
 mod deep_link;
 mod desktop;
 mod http_client;
+mod icons;
 mod restart;
 mod smooth_scroll;
 mod state;
@@ -232,7 +233,7 @@ fn main() {
     let app = gpui_kit::application();
     let mut app = app
         .with_quit_mode(QuitMode::Explicit)
-        .with_assets(gpui_kit::assets::AllAssets);
+        .with_assets(icons::Assets);
     match http_client::ReqwestHttpClient::new(runtime.handle().clone()) {
         Ok(client) => app = app.with_http_client(Arc::new(client)),
         Err(error) => log::warn!("cannot initialize image HTTP client: {error}"),

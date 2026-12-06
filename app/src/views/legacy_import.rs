@@ -6,7 +6,7 @@ use std::sync::Arc;
 use exilence_core::legacy_import;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::{Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
     Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
@@ -17,6 +17,7 @@ use ipc::{Message, MessageKey};
 use crate::core_call;
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
+use crate::views::widgets::PointerExt as _;
 use crate::views::widgets::modal_card;
 
 /// Returns preselected legacy account names from `offer`.
@@ -106,7 +107,7 @@ impl Render for LegacyImportView {
                 Checkbox::new(("legacy-acc", idx))
                     .label(label)
                     .checked(checked)
-                    .disabled(running)
+                    .disabled_or_pointer(running)
                     .on_change(cx.listener(move |this, _, _, cx| {
                         if !this.selected.remove(&name) {
                             this.selected.insert(name.clone());
@@ -156,7 +157,7 @@ impl Render for LegacyImportView {
                             .small()
                             .label(skip)
                             .text_color(theme::primary_lighter())
-                            .disabled(running)
+                            .disabled_or_pointer(running)
                             .on_click(move |_, _, cx| {
                                 let core = Arc::clone(&skip_state.read(cx).core);
                                 core_call::fire(
@@ -169,9 +170,10 @@ impl Render for LegacyImportView {
                     .child(
                         Button::new("legacy-import-run")
                             .primary()
+                            .font_semibold()
                             .small()
                             .label(import)
-                            .disabled(import_names.is_empty() || running)
+                            .disabled_or_pointer(import_names.is_empty() || running)
                             .loading(running)
                             .on_click(move |_, _, cx| {
                                 let core = Arc::clone(&import_state.read(cx).core);

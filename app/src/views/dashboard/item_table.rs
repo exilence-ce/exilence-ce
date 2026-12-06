@@ -7,14 +7,14 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use exilence_core::links;
-use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::table::{Column, ColumnSort, TableDelegate, TableState};
-use gpui_kit::component::{Sizable as _, h_flex};
+use gpui_kit::component::table::{Column, TableDelegate, TableState};
+use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Entity, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img,
+    rgba,
 };
 use ipc::command::SettingsPatch;
 use ipc::currency::{self, NumberFormat};
@@ -24,6 +24,7 @@ use ipc::slices::{
 use ipc::{Locale, Message, MessageKey};
 use regex::{Regex, RegexBuilder};
 
+use crate::icons::Material;
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
 
@@ -445,27 +446,31 @@ impl ItemTableDelegate {
     }
 
     pub(super) fn build_columns(&mut self) {
-        let sort = self.layout.sort;
         self.columns =
             compute_column_widths(&self.layout.visible, &self.layout.widths, self.table_width)
                 .into_iter()
                 .map(|(col, width)| {
                     let spec = column_spec(col);
-                    let column = Column::new(spec.id, self.texts.header(col))
+                    Column::new(spec.id, self.texts.header(col))
                         .width(ui_px(width))
                         .min_width(ui_px(spec.min_width))
-                        .when(spec.right_aligned, Column::text_right);
-                    if !spec.sortable {
-                        column
-                    } else if sort.column != col {
-                        column.sort(ColumnSort::Default)
-                    } else if sort.descending {
-                        column.sort(ColumnSort::Descending)
-                    } else {
-                        column.sort(ColumnSort::Ascending)
-                    }
+                        .when(spec.right_aligned, Column::text_right)
                 })
                 .collect();
+    }
+
+    /// Sorts by the column at `col_ix` after a click on its header.
+    fn sort_by(&mut self, col_ix: usize, cx: &App) {
+        let Some(&column) = self.layout.visible.get(col_ix) else {
+            return;
+        };
+        self.layout.sort = next_sort(self.layout.sort, column);
+        self.page = 0;
+        self.resort();
+        self.app_state.read(cx).update_settings(SettingsPatch {
+            item_table_sort: Some(self.layout.sort),
+            ..SettingsPatch::default()
+        });
     }
 
     pub(super) fn set_data(
@@ -539,32 +544,61 @@ impl TableDelegate for ItemTableDelegate {
         self.columns.get(col_ix).cloned().unwrap_or_default()
     }
 
-    fn perform_sort(
+    /// The header's name and legacy's sort arrow (MUI `TableSortLabel`):
+    /// shown on the sorted column, at half strength on a hovered sortable
+    /// one, its place kept either way. A click on a sortable header sorts by
+    /// it.
+    fn render_th(
         &mut self,
         col_ix: usize,
-        _sort: ColumnSort,
         _window: &mut Window,
         cx: &mut Context<TableState<Self>>,
-    ) {
-        let Some(&column) = self.layout.visible.get(col_ix) else {
-            return;
+    ) -> impl IntoElement {
+        const GROUP: &str = "item-th";
+        let column = self.layout.visible.get(col_ix).copied();
+        let spec = column.map(column_spec);
+        let sortable = spec.as_ref().is_some_and(|spec| spec.sortable);
+        let right_aligned = spec.as_ref().is_some_and(|spec| spec.right_aligned);
+        let sort = self.layout.sort;
+        let sorted = sortable && column == Some(sort.column);
+        let arrow = if sorted && !sort.descending {
+            Material::ArrowUpward
+        } else {
+            Material::ArrowDownward
         };
-        self.layout.sort = next_sort(self.layout.sort, column);
-        self.page = 0;
-        self.resort();
-        self.app_state.read(cx).update_settings(SettingsPatch {
-            item_table_sort: Some(self.layout.sort),
-            ..SettingsPatch::default()
-        });
-        // The table has already marked the header with its own next sort;
-        // show this one.
-        let table = cx.entity();
-        cx.defer(move |cx| {
-            table.update(cx, |table, cx| {
-                table.refresh(cx);
-                cx.notify();
-            });
-        });
+        h_flex()
+            .id(("item-th", col_ix))
+            .group(GROUP)
+            .w_full()
+            .min_w_0()
+            .gap_1()
+            .items_center()
+            .when(right_aligned, |th| th.justify_end())
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(column.map(|c| self.texts.header(c)).unwrap_or_default()),
+            )
+            .when(sortable, |th| {
+                th.child(
+                    div()
+                        .flex_none()
+                        .when(!sorted, |a| {
+                            a.opacity(0.).group_hover(GROUP, |s| s.opacity(0.5))
+                        })
+                        .child(Icon::new(arrow).size(ui_px(16.))),
+                )
+                .cursor_pointer()
+                .on_click(cx.listener(move |table, _, _, cx| {
+                    table.delegate_mut().sort_by(col_ix, cx);
+                    table.refresh(cx);
+                    cx.notify();
+                }))
+            })
+            // A header that does not sort keeps a right-aligned name clear
+            // of the arrows' place.
+            .when(!sortable && right_aligned, |th| th.pr(ui_px(20.)))
     }
 
     fn cell_label(&self, row_ix: usize, col_ix: usize, _cx: &App) -> Option<SharedString> {
@@ -684,9 +718,10 @@ impl TableDelegate for ItemTableDelegate {
                 .when_some(ninja_url, |cell, url| {
                     cell.child(
                         Button::new(("ninja-row", row_ix))
+                            .cursor_pointer()
                             .ghost()
                             .xsmall()
-                            .icon(IconName::TrendingUp)
+                            .icon(Material::Timeline)
                             .text_color(theme::primary_light())
                             .on_click(move |_, _, _| {
                                 let _ = links::open(&url);
@@ -699,7 +734,8 @@ impl TableDelegate for ItemTableDelegate {
             let (pts, color, data) = self.row(row_ix).and_then(|r| r.trend.as_ref()).map_or_else(
                 || (Vec::new(), theme::text_secondary(), None),
                 |t| {
-                    let pts: Vec<f64> = t.points.iter().flatten().map(|p| p.percent).collect();
+                    let pts: Vec<Option<f64>> =
+                        t.points.iter().map(|p| p.map(|p| p.percent)).collect();
                     let color = if t.change > 0.0 {
                         theme::positive()
                     } else if t.change < 0.0 {
@@ -726,8 +762,8 @@ impl TableDelegate for ItemTableDelegate {
                     ("dash-spark-tip", row_ix),
                     row_ix as u64,
                     pts,
-                    96.0,
-                    22.0,
+                    90.0,
+                    25.0,
                     data,
                 ))
                 .child(div().text_color(color).child(text))
@@ -744,6 +780,10 @@ impl TableDelegate for ItemTableDelegate {
             .items_center()
             .when(column_spec(column).right_aligned, |el| el.justify_end())
             .overflow_hidden()
+            // Legacy's `text.disabled` for a value the item does not have.
+            .when(text == self.texts.not_available, |el| {
+                el.text_color(rgba(0xffffff80))
+            })
             .child(text);
         if let Some(chaos) = tip_val {
             cell.id((

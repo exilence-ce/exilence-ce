@@ -14,9 +14,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AppContext as _, Context, Entity, EventEmitter, Hsla, InteractiveElement as _,
@@ -29,6 +27,7 @@ use ipc::{Field, IpcError, MessageKey};
 use crate::core_call::CoreCall;
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
+use crate::views::widgets::PointerExt as _;
 use crate::views::widgets::{Choice, dropdown, modal_card};
 use form::ProfileForm;
 
@@ -301,6 +300,7 @@ impl ProfilesView {
                     .child(div().text_xs().child(name))
                     .child(
                         Button::new(("remove-tab-chip", idx))
+                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(IconName::X)
@@ -331,6 +331,7 @@ impl ProfilesView {
             .shadow_lg()
             .trigger(
                 Button::new("prof-tabs-btn")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .w_full()
@@ -563,6 +564,7 @@ impl Render for ProfilesView {
                                     )
                                     .child(
                                         Button::new("prof-random-name")
+                                            .cursor_pointer()
                                             .ghost()
                                             .small()
                                             .icon(IconName::Dices)
@@ -587,7 +589,7 @@ impl Render for ProfilesView {
                                 Checkbox::new("prof-include-eq")
                                     .label(equipment)
                                     .checked(self.form.include_equipment())
-                                    .disabled(!has_character)
+                                    .disabled_or_pointer(!has_character)
                                     .on_change(cx.listener(|this, checked, _, cx| {
                                         this.form.set_include_equipment(*checked);
                                         cx.notify();
@@ -597,7 +599,7 @@ impl Render for ProfilesView {
                                 Checkbox::new("prof-include-inv")
                                     .label(inventory)
                                     .checked(self.form.include_inventory())
-                                    .disabled(!has_character)
+                                    .disabled_or_pointer(!has_character)
                                     .on_change(cx.listener(|this, checked, _, cx| {
                                         this.form.set_include_inventory(*checked);
                                         cx.notify();
@@ -616,6 +618,7 @@ impl Render for ProfilesView {
                     .items_center()
                     .child(
                         Button::new("prof-cancel")
+                            .cursor_pointer()
                             .ghost()
                             .small()
                             .label(cancel)
@@ -627,10 +630,11 @@ impl Render for ProfilesView {
                     .child(
                         Button::new("prof-save")
                             .primary()
+                            .font_semibold()
                             .small()
                             .icon(IconName::Save)
                             .label(save)
-                            .disabled(self.saving.is_busy() || busy || !can_save)
+                            .disabled_or_pointer(self.saving.is_busy() || busy || !can_save)
                             .loading(self.saving.is_busy())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.save(cx);

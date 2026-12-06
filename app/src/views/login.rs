@@ -6,9 +6,7 @@ use exilence_core::auth;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Entity, Image, ImageFormat, InteractiveElement as _, IntoElement, ObjectFit,
@@ -21,6 +19,7 @@ use ipc::slices::{LoginState, Platform};
 use crate::core_call;
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
+use crate::views::widgets::PointerExt as _;
 
 const APP_ICON_PNG: &[u8] = include_bytes!("../../icons/128x128.png");
 
@@ -202,10 +201,11 @@ pub fn render(
                 .child(
                     Button::new("login-authorize")
                         .primary()
+                        .font_semibold()
                         .w_full()
                         .icon(IconName::ExternalLink)
                         .label(authorize_label)
-                        .disabled(signing_in)
+                        .disabled_or_pointer(signing_in)
                         .loading(signing_in)
                         .on_click(move |_, _, cx| {
                             let (core, platform) = {
@@ -238,7 +238,7 @@ pub fn render(
                                         .icon(IconName::Copy)
                                         .label(copy_label)
                                         .tooltip(copy_hint)
-                                        .disabled(signing_in)
+                                        .disabled_or_pointer(signing_in)
                                         .on_click(move |_, _, cx| {
                                             let core = Arc::clone(&copy_state.read(cx).core);
                                             auth::copy_login_link(&core);

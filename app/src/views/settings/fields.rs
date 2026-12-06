@@ -154,6 +154,7 @@ fn theme_field(state: &Entity<AppState>, names: [SharedString; 2]) -> SettingFie
         let button = |id: &'static str, label: SharedString, theme: AppTheme| {
             let st = st.clone();
             let button = Button::new(id)
+                .cursor_pointer()
                 .small()
                 .label(label)
                 .on_click(move |_, _, cx| {
@@ -292,6 +293,7 @@ fn currency_field(state: &Entity<AppState>) -> SettingField<SharedString> {
             .anchor(Anchor::TopRight)
             .trigger(
                 Button::new("settings-currency-btn")
+                    .cursor_pointer()
                     .outline()
                     .small()
                     .min_w(ui_px(128.))

@@ -140,6 +140,7 @@ impl ShellView {
                     .child(div().text_lg().font_semibold().child(title))
                     .child(
                         Button::new("close-snapshots-modal")
+                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::X)
@@ -190,6 +191,7 @@ impl ShellView {
                     .child(div().text_lg().font_semibold().child(title))
                     .child(
                         Button::new("close-info-modal")
+                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::X)

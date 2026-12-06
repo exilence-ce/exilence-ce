@@ -8,9 +8,7 @@ use exilence_core::snapshot_removal;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -22,6 +20,7 @@ use ipc::{Message, MessageKey};
 use crate::core_call::CoreCall;
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
+use crate::views::widgets::PointerExt as _;
 
 /// Toggles `id` in `set`.
 pub fn toggle_selected(set: &mut HashSet<String>, id: &str) {
@@ -165,12 +164,15 @@ impl Render for SnapshotsView {
                         h_flex()
                             .gap_3()
                             .items_center()
-                            .child(Checkbox::new(("snap-sel", idx)).checked(checked).on_change(
-                                cx.listener(move |this, _, _, cx| {
-                                    toggle_selected(&mut this.selected, &id);
-                                    cx.notify();
-                                }),
-                            ))
+                            .child(
+                                Checkbox::new(("snap-sel", idx))
+                                    .cursor_pointer()
+                                    .checked(checked)
+                                    .on_change(cx.listener(move |this, _, _, cx| {
+                                        toggle_selected(&mut this.selected, &id);
+                                        cx.notify();
+                                    })),
+                            )
                             .child(div().text_sm().child(timestamp))
                             .when(!entry.item_detail, |row| {
                                 row.child(
@@ -214,7 +216,7 @@ impl Render for SnapshotsView {
                             .ghost()
                             .small()
                             .label(select_label)
-                            .disabled(self.entries.is_empty())
+                            .disabled_or_pointer(self.entries.is_empty())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if all_selected {
                                     this.selected.clear();
@@ -228,9 +230,12 @@ impl Render for SnapshotsView {
                     .child(
                         Button::new("snap-remove")
                             .primary()
+                            .font_semibold()
                             .small()
                             .label(remove_label)
-                            .disabled(selected_count == 0 || busy || self.removing.is_busy())
+                            .disabled_or_pointer(
+                                selected_count == 0 || busy || self.removing.is_busy(),
+                            )
                             .loading(self.removing.is_busy())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.remove_selected(cx);

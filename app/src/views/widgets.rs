@@ -1,18 +1,34 @@
-//! Elements several views share: a modal's backdrop and card, and a dropdown.
+//! Elements several views share: a modal's backdrop and card, a dropdown,
+//! and the pointer over a control a click works on.
 
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, App, Div, ElementId, InteractiveElement as _, MouseButton, ParentElement as _,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, rgba,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled, Window, div, rgba,
 };
 
 use crate::theme::{self, ui_px};
+
+/// The pointer over a control a click works on, as legacy showed it.
+pub trait PointerExt: Disableable + Styled + Sized {
+    /// Disables the control when `disabled`, which keeps the arrow over it;
+    /// else shows the pointer over it.
+    fn disabled_or_pointer(self, disabled: bool) -> Self {
+        if disabled {
+            self.disabled(true).cursor_default()
+        } else {
+            self.cursor_pointer()
+        }
+    }
+}
+
+impl<T: Disableable + Styled> PointerExt for T {}
 
 /// The dimmed layer over the whole window that centres a modal. It takes
 /// every click, so nothing behind the modal reacts.
@@ -67,6 +83,7 @@ pub fn dropdown(
         .shadow_lg()
         .trigger(
             Button::new(SharedString::from(format!("{id}-btn")))
+                .cursor_pointer()
                 .ghost()
                 .small()
                 .w_full()

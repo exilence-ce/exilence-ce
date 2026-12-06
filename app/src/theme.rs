@@ -307,7 +307,8 @@ pub fn apply(appearance: Appearance, cx: &mut App) {
         c.primary_active = p.primary_dark;
         c.primary_foreground = p.foreground;
         c.button_primary = p.primary_main;
-        c.button_primary_hover = p.primary_light;
+        // Legacy's contained buttons darken on hover.
+        c.button_primary_hover = p.primary_dark;
         c.button_primary_active = p.primary_dark;
         c.button_primary_foreground = p.foreground;
         c.secondary = rgba(0xffffff14).into();
@@ -416,6 +417,14 @@ pub fn modal_backdrop() -> Hsla {
 
 pub fn widget_bg() -> Hsla {
     active(|p| p.widget_bg)
+}
+
+pub fn primary_main() -> Hsla {
+    active(|p| p.primary_main)
+}
+
+pub fn primary_dark() -> Hsla {
+    active(|p| p.primary_dark)
 }
 
 pub fn primary_light() -> Hsla {
