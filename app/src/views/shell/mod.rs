@@ -5,6 +5,8 @@ mod dialogs;
 mod layout;
 mod toasts;
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -20,8 +22,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyWindowHandle, AppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ObjectFit, ParentElement as _, Render, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Subscription, Window, div, img, px, radians, rgb, rgba,
+    IntoElement, ObjectFit, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Subscription, Window, canvas, div, img, px, radians, rgb, rgba,
 };
 use ipc::command::{IssueTemplate, SettingsPatch};
 use ipc::links as allowed_links;
@@ -59,6 +61,9 @@ pub struct ShellView {
     legacy_import: Entity<LegacyImportView>,
     overlay_window: Option<AnyWindowHandle>,
     group_drawer: DrawerMotion,
+    /// The profile switcher's width as last drawn; its menu is at least as
+    /// wide.
+    switcher_width: Rc<Cell<Pixels>>,
     dialog: Option<Dialog>,
     tour: Entity<TourView>,
     toasts: Entity<ToastsView>,
@@ -128,6 +133,7 @@ impl ShellView {
             legacy_import,
             overlay_window: None,
             group_drawer: DrawerMotion::default(),
+            switcher_width: Rc::default(),
             dialog: None,
             tour,
             toasts,
@@ -610,12 +616,14 @@ impl ShellView {
         // it, at least as wide, its options MUI menu items.
         let tooltip = locale.key(MessageKey::ProfileSwitcher);
         let disabled = busy || profile_items.is_empty();
+        let field_width = Rc::clone(&self.switcher_width);
+        let menu_width = Rc::clone(&self.switcher_width);
         let switcher = Popover::new("profile-switcher-popover")
             .anchor(Anchor::TopLeft)
             .offset(px(0.))
             .appearance(false)
             .trigger(OpenTrigger::new(move |open| {
-                Button::new("profile-switcher-trigger")
+                let button = Button::new("profile-switcher-trigger")
                     .ghost()
                     .small()
                     .min_w(ui_px(160.))
@@ -639,13 +647,25 @@ impl ShellView {
                                     .size(ui_px(24.))
                                     .when(open, |icon| icon.rotate(radians(std::f32::consts::PI))),
                             ),
+                    );
+                div()
+                    .relative()
+                    .child(button)
+                    // Measures the field for the menu's width.
+                    .child(
+                        canvas(
+                            move |bounds, _, _| field_width.set(bounds.size.width),
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
                     )
                     .into_any_element()
             }))
             .content(move |_, _, cx| {
                 let popover = cx.entity();
                 menu_panel()
-                    .min_w(ui_px(160.))
+                    .min_w(menu_width.get().max(ui_px(160.)))
                     .children(profile_items.iter().enumerate().map(|(idx, (id, name))| {
                         let is_active = active_id.as_deref() == Some(id.as_str());
                         let id = id.clone();

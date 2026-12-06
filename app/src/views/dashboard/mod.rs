@@ -158,9 +158,8 @@ impl DashboardView {
             let changed = |chart: &Entity<TimeChart>, series: &[ipc::slices::Series]| {
                 (chart.read(cx).series() != series).then(|| series.to_vec())
             };
-            let chosen = state.ui.slices.settings.currency;
-            let (rate, shown) = currency::rate(chosen, &state.ui.slices.prices)
-                .map_or((1.0, Currency::Chaos), |rate| (rate, chosen));
+            let (rate, shown) =
+                chart_currency(state.ui.slices.settings.currency, &state.ui.slices.prices);
             let zoom_key: ZoomKey = (charts.time_span, players);
             (
                 zoom_key,
@@ -1180,4 +1179,42 @@ fn relative_time(locale: &Locale, last_snapshot_at: Option<i64>) -> String {
         (MessageKey::TimeDaysAgo, secs / 86_400)
     };
     locale.text(&Message::new(key).arg("count", count))
+}
+
+/// The rate the charts divide chaos by and the currency they label it with:
+/// `chosen`, or chaos while `chosen` has no rate (D34).
+fn chart_currency(chosen: Currency, prices: &Prices) -> (f64, Currency) {
+    currency::rate(chosen, prices).map_or((1.0, Currency::Chaos), |rate| (rate, chosen))
+}
+
+#[cfg(test)]
+mod tests {
+    use ipc::slices::{Point, Series};
+
+    use super::*;
+    use crate::views::charts::converted;
+
+    #[test]
+    fn d34_chart_values_follow_the_currency_switch_and_fall_back_to_chaos() {
+        let chaos = [Series {
+            name: "Net worth".to_owned(),
+            points: vec![Point {
+                at: 1,
+                value: 400.0,
+            }],
+        }];
+        let value = |(rate, _): (f64, Currency)| converted(&chaos, rate)[0].points[0].value;
+        let priced = Prices {
+            divine_rate: Some(200.0),
+            ..Prices::default()
+        };
+
+        let divine = chart_currency(Currency::Divine, &priced);
+        assert_eq!(divine.1, Currency::Divine);
+        assert!((value(divine) - 2.0).abs() < 1e-9);
+
+        let no_rate = chart_currency(Currency::Exalted, &priced);
+        assert_eq!(no_rate.1, Currency::Chaos);
+        assert!((value(no_rate) - 400.0).abs() < 1e-9);
+    }
 }

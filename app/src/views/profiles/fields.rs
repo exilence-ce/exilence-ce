@@ -238,7 +238,9 @@ pub fn checkbox(
             div()
                 .p(ui_px(9.))
                 .rounded_full()
-                .when(!disabled, |b| b.group_hover(id, |s| s.bg(rgba(0xa3154514))))
+                .when(!disabled, |b| {
+                    b.group_hover(id, |s| s.bg(theme::primary_main().opacity(0.08)))
+                })
                 .child(Icon::new(icon).size(ui_px(24.)).text_color(box_colour)),
         )
         .child(label.into())
@@ -250,7 +252,7 @@ pub fn text_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> 
         .px(ui_px(8.))
         .text_color(theme::primary_main())
         .cursor_pointer()
-        .hover(|s| s.bg(rgba(0xa3154514)))
+        .hover(|s| s.bg(theme::primary_main().opacity(0.08)))
         .child(label.into())
 }
 

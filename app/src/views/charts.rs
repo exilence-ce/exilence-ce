@@ -149,22 +149,7 @@ impl TimeChart {
         }
         if changed || rescale {
             self.rate = rate;
-            self.series = Rc::new(
-                self.chaos
-                    .iter()
-                    .map(|s| Series {
-                        name: s.name.clone(),
-                        points: s
-                            .points
-                            .iter()
-                            .map(|p| ipc::slices::Point {
-                                at: p.at,
-                                value: p.value / rate,
-                            })
-                            .collect(),
-                    })
-                    .collect(),
-            );
+            self.series = Rc::new(converted(&self.chaos, rate));
             cx.notify();
         }
     }
@@ -263,6 +248,24 @@ impl TimeChart {
                     }))
             }))
     }
+}
+
+/// `series` in chaos divided by `rate`, chaos per shown unit.
+pub(crate) fn converted(series: &[Series], rate: f64) -> Vec<Series> {
+    series
+        .iter()
+        .map(|s| Series {
+            name: s.name.clone(),
+            points: s
+                .points
+                .iter()
+                .map(|p| ipc::slices::Point {
+                    at: p.at,
+                    value: p.value / rate,
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 impl Render for TimeChart {
