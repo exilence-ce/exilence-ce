@@ -5,24 +5,25 @@ mod dialogs;
 mod layout;
 mod toasts;
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::{Local, TimeZone as _};
 use exilence_core::{auth, diagnostics, github, links, profiles, snapshot};
-use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar, h_flex,
-    v_flex, window_corner_radii,
+    ActiveTheme as _, Icon, Sizable as _, Size, StyledExt as _, TitleBar, h_flex, v_flex,
+    window_corner_radii,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyWindowHandle, AppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ObjectFit, ParentElement as _, Render, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Subscription, Window, div, img, px, rgb, rgba,
+    IntoElement, ObjectFit, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Subscription, Window, canvas, div, img, px, radians, rgb, rgba,
 };
 use ipc::command::{IssueTemplate, SettingsPatch};
 use ipc::links as allowed_links;
@@ -30,6 +31,7 @@ use ipc::slices::{LoginState, NotificationKind, UpdateState};
 use ipc::{Locale, Message, MessageKey};
 
 use crate::core_call;
+use crate::icons::Material;
 use crate::state::{AppState, Route};
 use crate::theme::{self, ui_px};
 use crate::views::dashboard::DashboardView;
@@ -42,7 +44,8 @@ use crate::views::profiles::{ProfileDialogEvent, ProfilesView};
 use crate::views::settings::SettingsView;
 use crate::views::snapshots::SnapshotsView;
 use crate::views::tour::{self, TourEvent, TourStep, TourView};
-use crate::views::widgets::modal_backdrop;
+use crate::views::widgets::PointerExt as _;
+use crate::views::widgets::{OpenTrigger, menu_panel, menu_row, modal_backdrop};
 use dialogs::{Dialog, InfoModal};
 use layout::{DrawerMotion, GROUP_DRAWER_WIDTH, ShellLayout};
 use toasts::ToastsView;
@@ -58,6 +61,9 @@ pub struct ShellView {
     legacy_import: Entity<LegacyImportView>,
     overlay_window: Option<AnyWindowHandle>,
     group_drawer: DrawerMotion,
+    /// The profile switcher's width as last drawn; its menu is at least as
+    /// wide.
+    switcher_width: Rc<Cell<Pixels>>,
     dialog: Option<Dialog>,
     tour: Entity<TourView>,
     toasts: Entity<ToastsView>,
@@ -127,6 +133,7 @@ impl ShellView {
             legacy_import,
             overlay_window: None,
             group_drawer: DrawerMotion::default(),
+            switcher_width: Rc::default(),
             dialog: None,
             tour,
             toasts,
@@ -216,9 +223,10 @@ impl ShellView {
             .anchor(Anchor::TopRight)
             .trigger(
                 Button::new("support-menu-btn")
+                    .cursor_pointer()
                     .ghost()
                     .xsmall()
-                    .icon(IconName::CircleQuestionMark),
+                    .icon(Material::Help),
             )
             .content(move |_, _, cx| {
                 let popover = cx.entity();
@@ -251,9 +259,11 @@ impl ShellView {
                     .gap_1()
                     .child(
                         Button::new("sup-discord")
+                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .justify_start()
+                            .icon(Material::Redirect)
                             .label(discord_label)
                             .on_click(move |_, window, cx| {
                                 let _ = links::open(allowed_links::DISCORD);
@@ -262,10 +272,11 @@ impl ShellView {
                     )
                     .child(
                         Button::new("sup-whats-new")
+                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .justify_start()
-                            .icon(IconName::Star)
+                            .icon(Material::Star)
                             .label(whats_new_label)
                             .on_click(move |_, window, cx| {
                                 view_wn.update(cx, |this, cx| {
@@ -277,10 +288,11 @@ impl ShellView {
                     .when(signed_in, |menu| {
                         menu.child(
                             Button::new("sup-retake-tour")
+                                .cursor_pointer()
                                 .ghost()
                                 .xsmall()
                                 .justify_start()
-                                .icon(IconName::Map)
+                                .icon(Material::History)
                                 .label(tour_label)
                                 .on_click(move |_, window, cx| {
                                     pop_tour.update(cx, |p, cx| p.dismiss(window, cx));
@@ -290,6 +302,7 @@ impl ShellView {
                     })
                     .child(
                         Button::new("sup-bug")
+                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .justify_start()
@@ -305,6 +318,7 @@ impl ShellView {
                     )
                     .child(
                         Button::new("sup-feature")
+                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .justify_start()
@@ -321,6 +335,7 @@ impl ShellView {
                     )
                     .child(
                         Button::new("sup-diag")
+                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .justify_start()
@@ -337,10 +352,11 @@ impl ShellView {
                     )
                     .child(
                         Button::new("sup-kofi")
+                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .justify_start()
-                            .icon(IconName::Heart)
+                            .icon(Material::Favorite)
                             .label(support_label)
                             .text_color(theme::primary_lighter())
                             .on_click(move |_, window, cx| {
@@ -350,10 +366,11 @@ impl ShellView {
                     )
                     .child(
                         Button::new("sup-credits")
+                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .justify_start()
-                            .icon(IconName::Gift)
+                            .icon(Material::CardGiftcard)
                             .label(credits_label)
                             .on_click(move |_, window, cx| {
                                 view_cr.update(cx, |this, cx| {
@@ -439,12 +456,14 @@ impl ShellView {
                                         let state_install = self.app_state.clone();
                                         row.child(
                                             Button::new("update-ready-btn")
+                                                .cursor_pointer()
                                                 .primary()
+                                                .font_semibold()
                                                 .xsmall()
                                                 .h(ui_px(23.))
                                                 .px_2()
                                                 .rounded_sm()
-                                                .icon(IconName::ArrowUp)
+                                                .icon(Material::ArrowUpward)
                                                 .label(
                                                     locale.text(
                                                         &Message::new(MessageKey::TitleBarUpdateTo)
@@ -461,13 +480,14 @@ impl ShellView {
                             })
                             .child(
                                 Button::new("kofi-top")
+                                    .cursor_pointer()
                                     .ghost()
                                     .xsmall()
                                     .h(ui_px(23.))
                                     .px_2()
                                     .rounded_sm()
                                     .bg(rgb(0xffffff))
-                                    .icon(IconName::Heart)
+                                    .icon(Material::Favorite)
                                     .label(kofi_label)
                                     .text_color(rgb(0x151515))
                                     .on_click(|_, _, _| {
@@ -510,12 +530,14 @@ impl ShellView {
                     .border_color(theme::border_subtle())
                     .child(
                         Button::new("nav-toggle")
+                            .cursor_pointer()
                             .ghost()
-                            .small()
+                            .with_size(Size::Size(ui_px(32.)))
+                            .rounded_full()
                             .icon(if nav_open {
-                                IconName::ChevronLeft
+                                Material::ChevronLeft
                             } else {
-                                IconName::ChevronRight
+                                Material::ChevronRight
                             })
                             .on_click(move |_, _, cx| {
                                 nav_toggle_state.read(cx).update_settings(SettingsPatch {
@@ -530,10 +552,11 @@ impl ShellView {
             let state_handle = self.app_state.clone();
             let label = self.app_state.read(cx).locale.key(item.message_key());
             let icon = match item {
-                Route::NetWorth => IconName::CircleDollarSign,
-                Route::Settings => IconName::Settings,
+                Route::NetWorth => Material::AttachMoney,
+                Route::Settings => Material::Settings,
             };
             let btn = Button::new(("nav", item as usize))
+                .cursor_pointer()
                 .ghost()
                 .w_full()
                 .h(ui_px(48.))
@@ -544,11 +567,11 @@ impl ShellView {
                             .px_2()
                             .gap_4()
                             .items_center()
-                            .child(icon)
+                            .child(Icon::new(icon).size(ui_px(24.)))
                             .child(label),
                     )
                 })
-                .when(!nav_open, |b| b.icon(icon))
+                .when(!nav_open, |b| b.child(Icon::new(icon).size(ui_px(24.))))
                 .on_click(move |_, _, cx| {
                     state_handle.update(cx, |state, cx| {
                         state.route = item;
@@ -588,18 +611,29 @@ impl ShellView {
         let edit_label = locale.key(MessageKey::ProfileEdit);
         let create_label = locale.key(MessageKey::ProfileCreate);
 
+        // Legacy's standard select: an underlined field with no fill, its
+        // caret flipping while the menu is open; the menu opens right under
+        // it, at least as wide, its options MUI menu items.
+        let tooltip = locale.key(MessageKey::ProfileSwitcher);
+        let disabled = busy || profile_items.is_empty();
+        let field_width = Rc::clone(&self.switcher_width);
+        let menu_width = Rc::clone(&self.switcher_width);
         let switcher = Popover::new("profile-switcher-popover")
-            .anchor(Anchor::TopCenter)
-            .offset(ui_px(8.))
-            .trigger(
-                Button::new("profile-switcher-trigger")
+            .anchor(Anchor::TopLeft)
+            .offset(px(0.))
+            .appearance(false)
+            .trigger(OpenTrigger::new(move |open| {
+                let button = Button::new("profile-switcher-trigger")
                     .ghost()
                     .small()
-                    .min_w(ui_px(150.))
-                    .tooltip(locale.key(MessageKey::ProfileSwitcher))
-                    .disabled(busy || profile_items.is_empty())
-                    .border_b_1()
-                    .border_color(rgba(0xffffffb3))
+                    .min_w(ui_px(160.))
+                    .max_w(ui_px(240.))
+                    .px_0()
+                    .bg(rgba(0x00000000))
+                    .tooltip(tooltip)
+                    .disabled_or_pointer(disabled)
+                    .when(open, |b| b.border_b_2().border_color(rgb(0xffffff)))
+                    .when(!open, |b| b.border_b_1().border_color(rgba(0xffffffb3)))
                     .rounded_none()
                     .child(
                         h_flex()
@@ -607,35 +641,38 @@ impl ShellView {
                             .justify_between()
                             .items_center()
                             .gap_2()
-                            .child(active_name)
-                            .child(IconName::ChevronDown),
-                    ),
-            )
+                            .child(div().min_w_0().truncate().child(active_name))
+                            .child(
+                                Icon::new(Material::ArrowDropDown)
+                                    .size(ui_px(24.))
+                                    .when(open, |icon| icon.rotate(radians(std::f32::consts::PI))),
+                            ),
+                    );
+                div()
+                    .relative()
+                    .child(button)
+                    // Measures the field for the menu's width.
+                    .child(
+                        canvas(
+                            move |bounds, _, _| field_width.set(bounds.size.width),
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .into_any_element()
+            }))
             .content(move |_, _, cx| {
                 let popover = cx.entity();
-                let mut list = v_flex().min_w(ui_px(180.)).gap_1();
-                for (idx, (id, name)) in profile_items.iter().enumerate() {
-                    let is_active = active_id.as_deref() == Some(id.as_str());
-                    let id = id.clone();
-                    let state = switch_state.clone();
-                    let popover = popover.clone();
-                    list = list.child(
-                        h_flex()
-                            .id(("profile-opt", idx))
-                            .w_full()
-                            .px_3()
-                            .py_1p5()
-                            .rounded_sm()
-                            .items_center()
-                            .justify_start()
-                            .cursor_pointer()
-                            .when(is_active, |row| {
-                                row.bg(theme::nav_active_bg())
-                                    .border_l_2()
-                                    .border_color(theme::primary_light())
-                            })
-                            .when(!is_active, |row| row.hover(|s| s.bg(rgba(0xffffff14))))
-                            .child(div().text_sm().truncate().child(name.clone()))
+                menu_panel()
+                    .min_w(menu_width.get().max(ui_px(160.)))
+                    .children(profile_items.iter().enumerate().map(|(idx, (id, name))| {
+                        let is_active = active_id.as_deref() == Some(id.as_str());
+                        let id = id.clone();
+                        let state = switch_state.clone();
+                        let popover = popover.clone();
+                        menu_row(("profile-opt", idx), is_active)
+                            .child(name.clone())
                             .on_click(move |_, window, cx| {
                                 let core = Arc::clone(&state.read(cx).core);
                                 let id = id.clone();
@@ -643,10 +680,8 @@ impl ShellView {
                                     profiles::set_active(&core, id).await
                                 });
                                 popover.update(cx, |p, cx| p.dismiss(window, cx));
-                            }),
-                    );
-                }
-                list
+                            })
+                    }))
             });
 
         let remove_id = snap.active_profile_id.clone();
@@ -655,9 +690,11 @@ impl ShellView {
                 .anchor(Anchor::TopRight)
                 .trigger(
                     Button::new("remove-profile-btn")
+                        .cursor_pointer()
                         .ghost()
-                        .small()
-                        .icon(IconName::Trash)
+                        .with_size(ribbon_size())
+                        .rounded_full()
+                        .icon(Material::Delete)
                         .tooltip(remove_label.clone()),
                 )
                 .content(move |_, _, cx| {
@@ -675,6 +712,7 @@ impl ShellView {
                                 .justify_end()
                                 .child(
                                     Button::new("cancel-remove-profile")
+                                        .cursor_pointer()
                                         .ghost()
                                         .xsmall()
                                         .label(cancel_label.clone())
@@ -684,6 +722,7 @@ impl ShellView {
                                 )
                                 .child(
                                     Button::new("confirm-remove-profile")
+                                        .cursor_pointer()
                                         .danger()
                                         .xsmall()
                                         .label(confirm_label.clone())
@@ -707,10 +746,11 @@ impl ShellView {
         } else {
             Button::new("remove-profile-btn")
                 .ghost()
-                .small()
-                .icon(IconName::Trash)
+                .with_size(ribbon_size())
+                .rounded_full()
+                .icon(Material::Delete)
                 .tooltip(remove_label)
-                .disabled(true)
+                .disabled_or_pointer(true)
                 .into_any_element()
         };
 
@@ -721,10 +761,11 @@ impl ShellView {
             .child(
                 Button::new("edit-profile-btn")
                     .ghost()
-                    .small()
-                    .icon(IconName::Settings)
+                    .with_size(ribbon_size())
+                    .rounded_full()
+                    .icon(Material::Settings)
                     .tooltip(edit_label)
-                    .disabled(busy || snap.active_profile_id.is_none())
+                    .disabled_or_pointer(busy || snap.active_profile_id.is_none())
                     .on_click(cx.listener(|this, _, window, cx| {
                         let active = {
                             let state = this.app_state.read(cx);
@@ -751,10 +792,11 @@ impl ShellView {
             .child(
                 Button::new("add-profile-btn")
                     .ghost()
-                    .small()
-                    .icon(IconName::Plus)
+                    .with_size(ribbon_size())
+                    .rounded_full()
+                    .icon(Material::Add)
                     .tooltip(create_label)
-                    .disabled(busy)
+                    .disabled_or_pointer(busy)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.profiles.update(cx, |p, cx| p.open_create(window, cx));
                         this.open_dialog(Dialog::Profile, cx);
@@ -786,15 +828,15 @@ impl ShellView {
             .child(
                 Button::new("take-snapshot")
                     .primary()
-                    .small()
+                    .font_semibold()
                     .border_1()
                     .border_color(rgba(0xffffff33))
-                    .icon(IconName::RefreshCw)
+                    .icon(Material::Update)
                     .when(with_label, |button| {
                         button.px_3().label(take_label.to_uppercase())
                     })
                     .tooltip(take_label)
-                    .disabled(!can_snapshot)
+                    .disabled_or_pointer(!can_snapshot)
                     .on_click(move |_, _, cx| {
                         let core = Arc::clone(&snap_state.read(cx).core);
                         core_call::fire(&core, "starting a snapshot", |core| async move {
@@ -805,10 +847,11 @@ impl ShellView {
             .child(
                 Button::new("cancel-snapshot")
                     .ghost()
-                    .small()
-                    .icon(IconName::CircleX)
+                    .with_size(ribbon_size())
+                    .rounded_full()
+                    .icon(Material::Cancel)
                     .tooltip(locale.key(MessageKey::SnapshotCancel))
-                    .disabled(!snap.snapshot_running || snap.snapshot_saving)
+                    .disabled_or_pointer(!snap.snapshot_running || snap.snapshot_saving)
                     .on_click(move |_, _, cx| {
                         let core = Arc::clone(&cancel_state.read(cx).core);
                         snapshot::cancel(&core);
@@ -817,10 +860,11 @@ impl ShellView {
             .child(
                 Button::new("drawer-snapshots")
                     .ghost()
-                    .small()
-                    .icon(IconName::ListX)
+                    .with_size(ribbon_size())
+                    .rounded_full()
+                    .icon(Material::DeleteSweep)
                     .tooltip(locale.key(MessageKey::SnapshotsRemove))
-                    .disabled(
+                    .disabled_or_pointer(
                         snap.snapshot_running
                             || snap.operation_running
                             || snap.active_profile_id.is_none()
@@ -853,9 +897,11 @@ impl ShellView {
             })
             .trigger(
                 Button::new("drawer-notifs")
+                    .cursor_pointer()
                     .ghost()
-                    .small()
-                    .icon(IconName::Bell)
+                    .with_size(ribbon_size())
+                    .rounded_full()
+                    .icon(Material::Bell)
                     .tooltip(locale.key(MessageKey::Notifications)),
             )
             .content(move |_, _, _| {
@@ -939,9 +985,11 @@ impl ShellView {
             .anchor(Anchor::TopRight)
             .trigger(
                 Button::new("account-menu-btn")
+                    .cursor_pointer()
                     .ghost()
-                    .small()
-                    .icon(IconName::CircleUser)
+                    .with_size(ribbon_size())
+                    .rounded_full()
+                    .icon(Material::AccountCircle)
                     .tooltip(account_tip),
             )
             .content(move |_, _, cx| {
@@ -986,7 +1034,7 @@ impl ShellView {
                                         popover.update(cx, |p, cx| p.dismiss(window, cx));
                                     })
                             })
-                            .child(Icon::new(IconName::LogOut).size(ui_px(14.)))
+                            .child(Icon::new(Material::Logout).size(ui_px(14.)))
                             .child(div().text_sm().child(sign_out_label.clone())),
                     )
             });
@@ -1112,7 +1160,7 @@ impl ShellView {
                                 .text_xs()
                                 .font_medium()
                                 .text_color(cx.theme().warning)
-                                .child(Icon::new(IconName::TriangleAlert).size(ui_px(13.)))
+                                .child(Icon::new(Material::Warning).size(ui_px(13.)))
                                 .child(rate_limited_label),
                         )
                     })
@@ -1124,7 +1172,7 @@ impl ShellView {
                                 .text_xs()
                                 .font_medium()
                                 .text_color(cx.theme().warning)
-                                .child(Icon::new(IconName::TriangleAlert).size(ui_px(13.)))
+                                .child(Icon::new(Material::Warning).size(ui_px(13.)))
                                 .child(offline_label),
                         )
                     })
@@ -1158,9 +1206,11 @@ impl ShellView {
                     .child(tour::target(TourStep::Overlay))
                     .child(
                         Button::new("toggle-overlay")
+                            .cursor_pointer()
                             .ghost()
-                            .small()
-                            .icon(IconName::CopyPlus)
+                            .with_size(ribbon_size())
+                            .rounded_full()
+                            .icon(Material::AddToPhotos)
                             .tooltip(overlay_label)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(handle) = this.overlay_window.take()
@@ -1186,9 +1236,11 @@ impl ShellView {
                     .child(tour::target(TourStep::Group))
                     .child(
                         Button::new("drawer-group")
+                            .cursor_pointer()
                             .ghost()
-                            .small()
-                            .icon(IconName::Users)
+                            .with_size(ribbon_size())
+                            .rounded_full()
+                            .icon(Material::Group)
                             .tooltip(group_label)
                             .when(in_group, |btn| btn.text_color(theme::primary_lighter()))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1303,6 +1355,12 @@ impl Render for ShellView {
         .child(self.toasts.clone())
         .into_any_element()
     }
+}
+
+/// A toolbar icon button's size: 28 px round, its icon 21 px (legacy's
+/// 20 px icons).
+fn ribbon_size() -> Size {
+    Size::Size(ui_px(28.))
 }
 
 fn toolbar_divider() -> gpui_kit::Div {

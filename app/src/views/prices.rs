@@ -13,9 +13,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::table::{
     Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState,
 };
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, Size, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, Size, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ObjectFit,
@@ -32,6 +30,7 @@ use crate::theme::{self, ui_px};
 use crate::views::dashboard::sparkline::{
     currency_tooltip, sparkline_with_tooltip, trend_sparkline_data,
 };
+use crate::views::widgets::PointerExt as _;
 
 /// Filters `rows` by case-insensitive item name and optional custom-price presence.
 pub fn filter_price_rows(
@@ -361,7 +360,8 @@ impl TableDelegate for PriceTableDelegate {
                 .map_or_else(
                     || (Vec::new(), theme::text_secondary(), None),
                     |t| {
-                        let pts: Vec<f64> = t.points.iter().flatten().map(|p| p.percent).collect();
+                        let pts: Vec<Option<f64>> =
+                            t.points.iter().map(|p| p.map(|p| p.percent)).collect();
                         let color = if t.change > 0.0 {
                             theme::positive()
                         } else if t.change < 0.0 {
@@ -672,6 +672,7 @@ impl Render for PricesView {
             let active = self.selected_league == *league;
             let name = league.clone();
             let btn = Button::new(("price-league", idx))
+                .cursor_pointer()
                 .small()
                 .label(league.clone())
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -710,7 +711,7 @@ impl Render for PricesView {
                                     .small()
                                     .icon(IconName::RefreshCw)
                                     .label(refresh)
-                                    .disabled(
+                                    .disabled_or_pointer(
                                         self.loading.is_busy() || self.selected_league.is_empty(),
                                     )
                                     .loading(self.loading.is_busy())
@@ -734,6 +735,7 @@ impl Render for PricesView {
                     )
                     .child(
                         Checkbox::new("prices-custom-only")
+                            .cursor_pointer()
                             .label(custom_only)
                             .checked(self.custom_only)
                             .on_change(cx.listener(|this, checked, _, cx| {
@@ -764,9 +766,10 @@ impl Render for PricesView {
                         .child(
                             Button::new("set-custom-price")
                                 .primary()
+                                .font_semibold()
                                 .small()
                                 .label(set_custom)
-                                .disabled(self.saving.is_busy())
+                                .disabled_or_pointer(self.saving.is_busy())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.set_custom(cx);
                                 })),
@@ -776,7 +779,7 @@ impl Render for PricesView {
                                 .outline()
                                 .small()
                                 .label(clear_custom)
-                                .disabled(self.saving.is_busy())
+                                .disabled_or_pointer(self.saving.is_busy())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.clear_custom(cx);
                                 })),

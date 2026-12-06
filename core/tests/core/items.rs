@@ -10,7 +10,6 @@ use super::block_on;
 use exilence_core::{csv_export, links, prices, profiles};
 use ipc::command::SettingsPatch;
 use ipc::slices::{ColumnPreset, ItemColumn, ItemTab, ItemTableSort, Items, Settings};
-use ipc::{Field, IpcError, MessageKey};
 use wiremock::Mock;
 use wiremock::matchers::{path, query_param};
 
@@ -351,7 +350,6 @@ fn f11_item_table_layout_is_stored_and_survives_a_restart() {
             (ItemColumn::Name, 320),
             (ItemColumn::Tabs, 90),
         ])),
-        item_table_page_size: Some(10),
         item_table_presets: Some(presets.clone()),
         item_table_active_preset: Some(presets[1].name.clone()),
         ..SettingsPatch::default()
@@ -360,30 +358,11 @@ fn f11_item_table_layout_is_stored_and_survives_a_restart() {
     let expected = Settings {
         item_table_sort: layout.item_table_sort.unwrap(),
         item_table_column_widths: layout.item_table_column_widths.clone().unwrap(),
-        item_table_page_size: 10,
         item_table_presets: presets,
         item_table_active_preset: "breachstones".to_owned(),
         ..Settings::default()
     };
     assert_eq!(settings_slice(&harness), expected);
-
-    for size in [0, 7, 100] {
-        let refused = block_on(exilence_core::settings::update(
-            &harness.core,
-            SettingsPatch {
-                item_table_page_size: Some(size),
-                ..SettingsPatch::default()
-            },
-        ));
-        assert_eq!(
-            refused,
-            Err(IpcError::Validation {
-                field: Field::ItemTablePageSize,
-                key: MessageKey::ErrorSettingOutOfRange,
-            }),
-            "{size}"
-        );
-    }
 
     let harness = harness.restart();
     assert_eq!(settings_slice(&harness), expected);
@@ -418,7 +397,6 @@ fn f11_item_table_layout_defaults_to_legacy() {
             descending: true,
         }
     );
-    assert_eq!(settings.item_table_page_size, 25);
     assert!(settings.item_table_column_widths.is_empty());
     let active = settings
         .item_table_presets

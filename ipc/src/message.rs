@@ -175,13 +175,6 @@ message_keys! {
     /// The item table's column menu (F11).
     ItemTableEditColumns => "item-table-edit-columns",
     ItemTableVisibleColumns => "item-table-visible-columns",
-    /// The item table's pager; `from`, `to`, `count` (F11).
-    ItemTableRowsPerPage => "item-table-rows-per-page",
-    ItemTablePage => "item-table-page",
-    ItemTableFirstPage => "item-table-first-page",
-    ItemTablePreviousPage => "item-table-previous-page",
-    ItemTableNextPage => "item-table-next-page",
-    ItemTableLastPage => "item-table-last-page",
     /// The item table section's title (F10).
     ItemTableTitle => "item-table-title",
     /// The item table's views: Latest and Comparison tooltips (F11).

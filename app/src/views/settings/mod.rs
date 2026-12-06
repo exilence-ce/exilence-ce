@@ -299,6 +299,7 @@ impl SettingsView {
                             SettingField::render(move |_, _, _| {
                                 let st = export_state.clone();
                                 Button::new("export-diag")
+                                    .cursor_pointer()
                                     .outline()
                                     .small()
                                     .label(export_label.clone())
@@ -320,6 +321,7 @@ impl SettingsView {
                             SettingField::render(move |_, _, _| {
                                 let st = log_dir_state.clone();
                                 Button::new("open-logs")
+                                    .cursor_pointer()
                                     .outline()
                                     .small()
                                     .label(log_folder_label.clone())
@@ -341,6 +343,7 @@ impl SettingsView {
                             SettingField::render(move |_, _, _| {
                                 let st = legacy_state.clone();
                                 Button::new("scan-legacy")
+                                    .cursor_pointer()
                                     .outline()
                                     .small()
                                     .label(legacy_label.clone())
@@ -368,6 +371,7 @@ impl SettingsView {
                             SettingField::render(move |_, _, _| {
                                 let st = bug_state.clone();
                                 Button::new("report-bug")
+                                    .cursor_pointer()
                                     .outline()
                                     .small()
                                     .label(bug_label.clone())
@@ -389,6 +393,7 @@ impl SettingsView {
                             SettingField::render(move |_, _, _| {
                                 let st = feature_state.clone();
                                 Button::new("request-feature")
+                                    .cursor_pointer()
                                     .outline()
                                     .small()
                                     .label(feature_label.clone())

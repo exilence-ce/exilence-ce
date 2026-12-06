@@ -321,6 +321,30 @@ fn d7_a_stored_hardware_acceleration_setting_is_ignored() {
 }
 
 #[test]
+fn d35_a_stored_item_table_page_size_is_ignored() {
+    let harness = Harness::new();
+    block_on(
+        sqlx::query(
+            "INSERT INTO settings (key, value) VALUES \
+             ('item_table_page_size', '10'), ('items_open', 'false')",
+        )
+        .execute(&harness.pool()),
+    )
+    .unwrap();
+    let harness = harness.restart();
+    let settings = settings_slice(&harness);
+    assert_eq!(
+        settings,
+        Settings {
+            items_open: false,
+            ..Settings::default()
+        }
+    );
+    let slice = serde_json::to_value(&settings).unwrap();
+    assert!(slice.get("item_table_page_size").is_none(), "{slice}");
+}
+
+#[test]
 fn f17_reset_data_cancels_the_holder_signs_out_and_deletes_ng_data_but_logs() {
     let backend = FakeBackend::start(signed_in());
     let harness = Harness::with_login().backend(&backend.url).build();

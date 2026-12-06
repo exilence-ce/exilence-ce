@@ -8,9 +8,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
@@ -23,6 +21,7 @@ use crate::core_call::{self, CoreCall};
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
 use crate::views::profiles::random_profile_name;
+use crate::views::widgets::PointerExt as _;
 
 /// Group collaboration view.
 pub struct GroupView {
@@ -119,6 +118,7 @@ impl Render for GroupView {
                 let account_id = member.account_id.clone();
                 list = list.child(
                     Checkbox::new(("group-member", idx))
+                        .cursor_pointer()
                         .label(member.account_name.clone())
                         .checked(member.selected)
                         .on_change(move |checked, _, cx| {
@@ -162,7 +162,7 @@ impl Render for GroupView {
                                         .danger()
                                         .small()
                                         .label(leave_label)
-                                        .disabled(busy),
+                                        .disabled_or_pointer(busy),
                                 )
                                 .content(move |_, _, cx| {
                                     let popover = cx.entity();
@@ -178,6 +178,7 @@ impl Render for GroupView {
                                                 .justify_end()
                                                 .child(
                                                     Button::new("cancel-leave-group")
+                                                        .cursor_pointer()
                                                         .ghost()
                                                         .xsmall()
                                                         .label(cancel_label.clone())
@@ -189,6 +190,7 @@ impl Render for GroupView {
                                                 )
                                                 .child(
                                                     Button::new("confirm-leave-group")
+                                                        .cursor_pointer()
                                                         .danger()
                                                         .xsmall()
                                                         .label(confirm_label.clone())
@@ -243,6 +245,7 @@ impl Render for GroupView {
             .error()
             .map(|error| self.app_state.read(cx).locale.text(error));
         let join_btn = Button::new("group-mode-join")
+            .cursor_pointer()
             .small()
             .label(join_label)
             .on_click(cx.listener(|this, _, _, cx| {
@@ -251,6 +254,7 @@ impl Render for GroupView {
                 cx.notify();
             }));
         let create_btn = Button::new("group-mode-create")
+            .cursor_pointer()
             .small()
             .label(create_label)
             .on_click(cx.listener(|this, _, _, cx| {
@@ -300,6 +304,7 @@ impl Render for GroupView {
                             .when(self.creating, |row| {
                                 row.child(
                                     Button::new("group-random-name")
+                                        .cursor_pointer()
                                         .ghost()
                                         .small()
                                         .icon(IconName::Dices)
@@ -324,8 +329,9 @@ impl Render for GroupView {
                     .child(
                         Button::new("group-submit")
                             .primary()
+                            .font_semibold()
                             .label(submit_label)
-                            .disabled(self.enter.is_busy() || busy)
+                            .disabled_or_pointer(self.enter.is_busy() || busy)
                             .loading(self.enter.is_busy())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.submit(cx);

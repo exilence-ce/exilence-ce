@@ -110,6 +110,7 @@ impl Render for ToastsView {
                     )
                     .child(
                         Button::new(("dismiss-toast", id))
+                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(IconName::X)

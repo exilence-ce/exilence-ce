@@ -5,44 +5,125 @@ use std::sync::Arc;
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement as _, PathBuilder, Pixels, Point, Render,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, anchored, canvas,
-    deferred, div, img, point, px, rgb, rgba,
+    AnyElement, App, AppContext as _, Context, InteractiveElement as _, IntoElement, ObjectFit,
+    ParentElement as _, PathBuilder, Pixels, Render, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Window, anchored, canvas, deferred, div, img, linear_color_stop,
+    linear_gradient, point, px, rgb, rgba,
 };
 use ipc::slices::{PriceTrend, TrendPoint};
 use ipc::{Locale, Message, MessageKey};
 
 use crate::theme::{self, ui_px};
 
-fn normalize_sparkline(points: &[f64], bounds: Bounds<Pixels>) -> Vec<Point<Pixels>> {
-    if points.len() < 2 {
-        return Vec::new();
-    }
-    let min = points.iter().copied().fold(f64::INFINITY, f64::min);
-    let max = points.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let span = max - min;
-    let pad = 2.0_f32;
-    let left = f32::from(bounds.origin.x);
-    let top = f32::from(bounds.origin.y) + pad;
-    let width = f32::from(bounds.size.width).max(1.0);
-    let height = (f32::from(bounds.size.height) - pad * 2.0).max(1.0);
-    let count = (points.len() - 1) as f32;
+/// One step of a sparkline path, in its box's pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    Move(f64, f64),
+    Line(f64, f64),
+    /// A cubic Bézier: its two control points, then its end.
+    Curve([(f64, f64); 3]),
+}
 
-    points
+/// Where a sparkline's days sit and the smoothed runs between them.
+#[derive(Debug, PartialEq)]
+struct SparklineGeometry {
+    /// Each day's point; `None` for a day without data.
+    points: Vec<Option<(f64, f64)>>,
+    /// One smoothed path per run of two or more days with data.
+    runs: Vec<Vec<Step>>,
+    /// The y the areas reach to: the zero line, or the box's edge when zero
+    /// lies outside the values.
+    zero: f64,
+}
+
+/// d3's `curveBasis` (Victory's `basis`, legacy's sparklines) through
+/// `points`: a B-spline from the first point to the last; two points run
+/// straight.
+fn basis(points: &[(f64, f64)]) -> Vec<Step> {
+    let bezier = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+        Step::Curve([
+            ((2.0 * a.0 + b.0) / 3.0, (2.0 * a.1 + b.1) / 3.0),
+            ((a.0 + 2.0 * b.0) / 3.0, (a.1 + 2.0 * b.1) / 3.0),
+            ((a.0 + 4.0 * b.0 + c.0) / 6.0, (a.1 + 4.0 * b.1 + c.1) / 6.0),
+        ])
+    };
+    match *points {
+        [] => Vec::new(),
+        [only] => vec![Step::Move(only.0, only.1)],
+        [first, last] => vec![Step::Move(first.0, first.1), Step::Line(last.0, last.1)],
+        [first, second, ..] => {
+            let mut steps = Vec::with_capacity(points.len() + 3);
+            steps.push(Step::Move(first.0, first.1));
+            steps.push(Step::Line(
+                (5.0 * first.0 + second.0) / 6.0,
+                (5.0 * first.1 + second.1) / 6.0,
+            ));
+            steps.extend(points.windows(3).map(|w| bezier(w[0], w[1], w[2])));
+            let (before, last) = (points[points.len() - 2], points[points.len() - 1]);
+            steps.push(bezier(before, last, last));
+            steps.push(Step::Line(last.0, last.1));
+            steps
+        }
+    }
+}
+
+/// A sparkline in a `width` × `height` box (legacy `SparklineChart`): x by
+/// day, y scaled to the values' lowest and highest with 1 px to spare, all
+/// zeros along the bottom; a day without data breaks the line. `None` when
+/// no two days with data follow each other.
+fn sparkline_geometry(
+    values: &[Option<f64>],
+    width: f64,
+    height: f64,
+) -> Option<SparklineGeometry> {
+    let known = || values.iter().flatten().copied();
+    let lo = known().fold(f64::INFINITY, f64::min);
+    let hi = known().fold(f64::NEG_INFINITY, f64::max);
+    if values.len() < 2 || lo > hi {
+        return None;
+    }
+    let (top, bottom) = (1.0, height - 1.0);
+    let step = (width - 2.0) / (values.len() - 1) as f64;
+    let y = |v: f64| {
+        let share = if hi > lo {
+            (v - lo) / (hi - lo)
+        } else if v == 0.0 {
+            // Victory's domain of only zeros: [0, ε].
+            0.0
+        } else {
+            0.5
+        };
+        bottom - share * (bottom - top)
+    };
+    let zero = if hi < 0.0 {
+        0.0
+    } else if lo > 0.0 {
+        height
+    } else {
+        y(0.0)
+    };
+    let points: Vec<Option<(f64, f64)>> = values
         .iter()
         .enumerate()
-        .map(|(i, &val)| {
-            let x = left + (i as f32 / count) * width;
-            let norm = if span.abs() < f64::EPSILON {
-                0.5
-            } else {
-                ((val - min) / span) as f32
-            };
-            let y = top + (1.0 - norm) * height;
-            point(px(x), px(y))
-        })
-        .collect()
+        .map(|(i, v)| v.map(|v| (1.0 + i as f64 * step, y(v))))
+        .collect();
+    let runs: Vec<Vec<Step>> = points
+        .split(Option::is_none)
+        .filter(|run| run.len() >= 2)
+        .map(|run| basis(&run.iter().flatten().copied().collect::<Vec<_>>()))
+        .collect();
+    (!runs.is_empty()).then_some(SparklineGeometry { points, runs, zero })
+}
+
+/// The day under `x` with data nearest to it, and its index among the days
+/// with data (the tooltip's index).
+fn hovered_day(points: &[Option<(f64, f64)>], x: f64) -> Option<(usize, usize)> {
+    let (day, _) = points
+        .iter()
+        .enumerate()
+        .filter_map(|(day, p)| p.map(|(px, _)| (day, (px - x).abs())))
+        .min_by(|a, b| a.1.total_cmp(&b.1))?;
+    Some((day, points[..day].iter().flatten().count()))
 }
 
 pub(crate) const CHAOS_ORB_ICON: &str = "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lSZXJvbGxSYXJlIiwidyI6MSwiaCI6MSwic2NhbGUiOjF9XQ/d119a0d734/CurrencyRerollRare.png";
@@ -336,18 +417,17 @@ pub(crate) fn currency_tooltip(
     }
 }
 
+/// A sparkline of `values`, one per day or Snapshot, `None` for a day
+/// without data; hovering it shows `data` for the day under the pointer.
 pub(crate) fn sparkline_with_tooltip(
     id: impl Into<gpui_kit::ElementId>,
     spark_key: u64,
-    points: Vec<f64>,
+    values: Vec<Option<f64>>,
     width: f32,
     height: f32,
     data: Option<SparklineTooltipData>,
 ) -> AnyElement {
-    let accent = data
-        .as_ref()
-        .map_or_else(theme::primary_light, |d| d.accent);
-    let tip = data.filter(|_| points.len() >= 2);
+    let tip = data.filter(|_| values.iter().flatten().nth(1).is_some());
     let interactive = tip.is_some();
     let active_hover = HOVERED_SPARKLINE
         .with(|c| c.get())
@@ -358,10 +438,9 @@ pub(crate) fn sparkline_with_tooltip(
         .h(ui_px(height))
         .child(sparkline_canvas(
             spark_key,
-            points,
+            values,
             width,
             height,
-            accent,
             interactive,
         ))
         .when(interactive, |el| {
@@ -399,99 +478,121 @@ pub(crate) fn sparkline_with_tooltip(
 
 fn sparkline_canvas(
     spark_key: u64,
-    points: Vec<f64>,
+    values: Vec<Option<f64>>,
     width: f32,
     height: f32,
-    accent: gpui_kit::Hsla,
     interactive: bool,
 ) -> AnyElement {
-    if points.len() < 2 {
-        return div().w(ui_px(width)).h(ui_px(height)).into_any_element();
-    }
     canvas(
         move |bounds, window, _| {
             let hitbox = window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal);
-            (normalize_sparkline(&points, bounds), hitbox)
+            let geometry = sparkline_geometry(
+                &values,
+                f64::from(f32::from(bounds.size.width)),
+                f64::from(f32::from(bounds.size.height)),
+            );
+            (geometry, hitbox)
         },
-        move |bounds, (pts, hitbox), window, _| {
-            if pts.len() < 2 {
+        move |bounds, (geometry, hitbox), window, _| {
+            let Some(geometry) = geometry else {
                 return;
-            }
-            let bottom = bounds.origin.y + bounds.size.height;
-            let mut fill = PathBuilder::fill();
-            fill.move_to(point(pts[0].x, bottom));
-            for &pt in &pts {
-                fill.line_to(pt);
-            }
-            if let Some(last) = pts.last() {
-                fill.line_to(point(last.x, bottom));
-            }
-            if let Ok(path) = fill.build() {
-                window.paint_path(path, accent.opacity(0.18));
-            }
-
-            let mut stroke = PathBuilder::stroke(px(1.75));
-            stroke.move_to(pts[0]);
-            for &pt in &pts[1..] {
-                stroke.line_to(pt);
-            }
-            if let Ok(path) = stroke.build() {
-                window.paint_path(path, accent);
-            }
-
-            if interactive && hitbox.is_hovered(window) {
-                let mouse = window.mouse_position();
-                let w = f32::from(bounds.size.width).max(1.0);
-                let t = ((f32::from(mouse.x) - f32::from(bounds.origin.x)) / w).clamp(0.0, 1.0);
-                let hover_ix = ((t * (pts.len() - 1) as f32).round() as usize).min(pts.len() - 1);
-                let anchor_x = f32::from(mouse.x) + 12.0;
-                let anchor_y = f32::from(bottom) + 8.0;
-                let next = HoveredSparkline {
-                    key: spark_key,
-                    ix: hover_ix,
-                    anchor_x,
-                    anchor_y,
-                };
-                let changed = HOVERED_SPARKLINE.with(|c| {
-                    let prev = c.get();
-                    let diff = prev.is_none_or(|p| {
-                        p.key != next.key
-                            || p.ix != next.ix
-                            || (p.anchor_x - next.anchor_x).abs() > 1.0
-                            || (p.anchor_y - next.anchor_y).abs() > 1.0
-                    });
-                    c.set(Some(next));
-                    diff
-                });
-                if changed {
-                    window.refresh();
-                }
-                let pt = pts[hover_ix];
-
-                let mut vline = PathBuilder::stroke(px(1.0));
-                vline.move_to(point(pt.x, bounds.origin.y));
-                vline.line_to(point(pt.x, bottom));
-                if let Ok(path) = vline.build() {
-                    window.paint_path(path, rgba(0xffffff66));
-                }
-
-                let r = 3.5_f32;
-                let cx_p = f32::from(pt.x);
-                let cy_p = f32::from(pt.y);
-                let mut dot = PathBuilder::fill();
-                for step in 0..16 {
-                    let angle = (step as f32 / 16.0) * std::f32::consts::TAU;
-                    let p = point(px(cx_p + r * angle.cos()), px(cy_p + r * angle.sin()));
-                    if step == 0 {
-                        dot.move_to(p);
-                    } else {
-                        dot.line_to(p);
+            };
+            // Legacy `primaryLighter`, whatever the trend.
+            let color = theme::primary_lighter();
+            let at = |(x, y): (f64, f64)| {
+                point(
+                    bounds.origin.x + px(x as f32),
+                    bounds.origin.y + px(y as f32),
+                )
+            };
+            let trace = |path: &mut PathBuilder, steps: &[Step]| {
+                for &step in steps {
+                    match step {
+                        Step::Move(x, y) => path.move_to(at((x, y))),
+                        Step::Line(x, y) => path.line_to(at((x, y))),
+                        Step::Curve([a, b, to]) => path.cubic_bezier_to(at(to), at(a), at(b)),
                     }
                 }
-                if let Ok(path) = dot.build() {
-                    window.paint_path(path, accent);
+            };
+            for run in &geometry.runs {
+                // Each run's area reaches to the zero line, so it fills under
+                // a rise and over a fall.
+                let (Some(Step::Move(first, _)), Some(Step::Line(last, _))) =
+                    (run.first(), run.last())
+                else {
+                    continue;
+                };
+                let mut area = PathBuilder::fill();
+                trace(&mut area, run);
+                area.line_to(at((*last, geometry.zero)));
+                area.line_to(at((*first, geometry.zero)));
+                area.close();
+                if let Ok(path) = area.build() {
+                    window.paint_path(
+                        path,
+                        linear_gradient(
+                            180.0,
+                            linear_color_stop(color.opacity(0.36), 0.0),
+                            linear_color_stop(color.opacity(0.0), 1.0),
+                        ),
+                    );
+                }
+                let mut line = PathBuilder::stroke(ui_px(2.0));
+                trace(&mut line, run);
+                if let Ok(path) = line.build() {
+                    window.paint_path(path, color);
                 }
             }
+
+            if !interactive || !hitbox.is_hovered(window) {
+                return;
+            }
+            let mouse = window.mouse_position();
+            let x = f64::from(f32::from(mouse.x - bounds.origin.x));
+            let Some((day, ix)) = hovered_day(&geometry.points, x) else {
+                return;
+            };
+            let bottom = bounds.origin.y + bounds.size.height;
+            let next = HoveredSparkline {
+                key: spark_key,
+                ix,
+                anchor_x: f32::from(mouse.x) + 12.0,
+                anchor_y: f32::from(bottom) + 8.0,
+            };
+            let changed = HOVERED_SPARKLINE.with(|c| {
+                let diff = c.get().is_none_or(|p| {
+                    p.key != next.key
+                        || p.ix != next.ix
+                        || (p.anchor_x - next.anchor_x).abs() > 1.0
+                        || (p.anchor_y - next.anchor_y).abs() > 1.0
+                });
+                c.set(Some(next));
+                diff
+            });
+            if changed {
+                window.refresh();
+            }
+            let Some(hovered) = geometry.points[day].map(at) else {
+                return;
+            };
+            window.paint_quad(gpui_kit::fill(
+                gpui_kit::Bounds::new(
+                    point(hovered.x, bounds.origin.y),
+                    gpui_kit::size(px(1.0), bounds.size.height),
+                ),
+                rgba(0xffffff66),
+            ));
+            let r: Pixels = ui_px(3.5);
+            window.paint_quad(
+                gpui_kit::fill(
+                    gpui_kit::Bounds::new(
+                        point(hovered.x - r, hovered.y - r),
+                        gpui_kit::size(r * 2.0, r * 2.0),
+                    ),
+                    color,
+                )
+                .corner_radii(r),
+            );
         },
     )
     .w(ui_px(width))
@@ -507,19 +608,71 @@ pub(super) fn rgb_white() -> gpui_kit::Hsla {
 mod tests {
     use super::*;
 
+    /// The path a run's steps trace, as SVG, to compare with legacy's.
+    fn svg(steps: &[Step]) -> String {
+        steps
+            .iter()
+            .map(|step| match *step {
+                Step::Move(x, y) => format!("M{x:.1},{y:.1}"),
+                Step::Line(x, y) => format!("L{x:.1},{y:.1}"),
+                Step::Curve([a, b, c]) => format!(
+                    "C{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
+                    a.0, a.1, b.0, b.1, c.0, c.1
+                ),
+            })
+            .collect()
+    }
+
     #[test]
-    fn sparkline_normalization_handles_flat_and_ascending_series() {
-        let box_bounds =
-            gpui_kit::bounds(point(px(0.0), px(0.0)), gpui_kit::size(px(100.0), px(20.0)));
-        assert!(normalize_sparkline(&[10.0], box_bounds).is_empty());
+    fn d24_sparklines_are_smoothed_with_their_area_to_the_zero_line() {
+        let lines = |values: &[Option<f64>]| {
+            sparkline_geometry(values, 90.0, 25.0).map(|g| {
+                (
+                    g.runs.iter().map(|run| svg(run)).collect::<String>(),
+                    g.zero,
+                )
+            })
+        };
+        assert_eq!(lines(&[Some(1.0)]), None);
+        assert_eq!(lines(&[Some(1.0), None, Some(2.0)]), None);
+        assert_eq!(
+            lines(&[Some(0.0), Some(10.0), Some(0.0)]),
+            Some((
+                "M1.0,24.0L8.3,20.2C15.7,16.3 30.3,8.7 45.0,8.7C59.7,8.7 74.3,16.3 81.7,20.2L89.0,24.0"
+                    .to_owned(),
+                24.0
+            ))
+        );
+        // A fall fills over the line, up to its start at 0.
+        assert_eq!(
+            lines(&[Some(0.0), Some(-10.0)]),
+            Some(("M1.0,1.0L89.0,24.0".to_owned(), 1.0))
+        );
+        // Values above 0 fill down to the box's bottom.
+        assert_eq!(
+            lines(&[Some(5.0), Some(10.0)]).map(|(_, zero)| zero),
+            Some(25.0)
+        );
+        // A day without data breaks the line; days keep their place.
+        assert_eq!(
+            lines(&[Some(0.0), None, Some(5.0), Some(10.0)]),
+            Some(("M59.7,12.5L89.0,1.0".to_owned(), 24.0))
+        );
+        // Only zeros run along the bottom.
+        assert_eq!(
+            lines(&[Some(0.0), Some(0.0)]).map(|(line, _)| line),
+            Some("M1.0,24.0L89.0,24.0".to_owned())
+        );
+    }
 
-        let flat = normalize_sparkline(&[5.0, 5.0, 5.0], box_bounds);
-        assert_eq!(flat.len(), 3);
-        assert_eq!(flat[0].y, flat[1].y);
-
-        let asc = normalize_sparkline(&[0.0, 50.0, 100.0], box_bounds);
-        assert_eq!(asc.len(), 3);
-        assert!(asc[0].y > asc[1].y && asc[1].y > asc[2].y);
+    #[test]
+    fn d24_sparkline_tooltips_follow_the_nearest_day_with_data() {
+        let points = [Some((1.0, 5.0)), None, Some((45.0, 5.0)), Some((89.0, 5.0))];
+        assert_eq!(hovered_day(&points, 0.0), Some((0, 0)));
+        assert_eq!(hovered_day(&points, 20.0), Some((0, 0)), "past the gap");
+        assert_eq!(hovered_day(&points, 30.0), Some((2, 1)));
+        assert_eq!(hovered_day(&points, 90.0), Some((3, 2)));
+        assert_eq!(hovered_day(&[None, None], 10.0), None);
     }
 
     #[test]

@@ -5,16 +5,12 @@ use std::sync::Arc;
 
 use chrono::{Local, TimeZone as _};
 use exilence_core::{csv_export, links, net_worth};
-use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::chart::LineChart;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::table::{DataTable, TableEvent, TableState};
-use gpui_kit::component::{
-    Disableable as _, Icon, Sizable as _, Size, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{Icon, Sizable as _, Size, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -24,22 +20,24 @@ use gpui_kit::{
 use ipc::command::SettingsPatch;
 use ipc::currency;
 use ipc::links as allowed_links;
-use ipc::slices::{Currency, ITEM_TABLE_PAGE_SIZES, ItemColumn, Prices, TimeSpan};
+use ipc::slices::{Currency, ItemColumn, Prices, TimeSpan};
 use ipc::{Locale, Message, MessageKey};
 
 use crate::core_call;
+use crate::icons::Material;
 use crate::smooth_scroll::{SmoothScroll, smooth_scroll_layer};
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
-use crate::views::charts::{format_chart_value, series_points};
+use crate::views::charts::{TimeChart, ZoomKey};
 use crate::views::tour::{self, TourStep};
+use crate::views::widgets::PointerExt as _;
 
 mod item_table;
 pub(crate) mod sparkline;
 
 use item_table::{
     ItemTableDelegate, TableLayout, TableMode, TableTexts, column_spec, filter_rows,
-    hidden_columns, page_count, page_rows, preset_label, toggle_column,
+    hidden_columns, preset_label, toggle_column,
 };
 use sparkline::{rgb_white, series_sparkline_data, sparkline_with_tooltip};
 
@@ -57,12 +55,16 @@ pub struct DashboardView {
     app_state: Entity<AppState>,
     search_input: Entity<InputState>,
     table_state: Entity<TableState<ItemTableDelegate>>,
+    nw_chart: Entity<TimeChart>,
+    tab_chart: Entity<TimeChart>,
     smooth_scroll: SmoothScroll,
-    selected_tab_idx: usize,
     comparison_mode: bool,
     excluded_tabs: HashSet<u32>,
     last_table_width: f32,
     last_ui_scale: u32,
+    /// The Profile whose items the table shows; another one scrolls it back
+    /// to the top.
+    table_profile: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -74,14 +76,11 @@ struct DashboardSnapshot {
     snapshot_count: u32,
     last_snapshot_text: String,
     sparkline: Vec<f64>,
-    currency_kind: Currency,
     in_group: bool,
     nw_chart_open: bool,
     tab_chart_open: bool,
     items_open: bool,
     time_span: TimeSpan,
-    nw_series: Vec<ipc::slices::Series>,
-    tab_series: Vec<ipc::slices::Series>,
     prices: Prices,
     prices_fetched_at: Option<i64>,
 }
@@ -89,12 +88,16 @@ struct DashboardSnapshot {
 impl DashboardView {
     /// Creates a Net Worth view synced to `app_state`.
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (search_placeholder, texts, layout) = {
+        let (search_placeholder, texts, layout, nw_chart, tab_chart) = {
             let state = app_state.read(cx);
+            let locale = &state.locale;
+            let reset = || locale.key(MessageKey::ChartResetZoom);
             (
-                state.locale.key(MessageKey::ItemTableSearch),
-                TableTexts::new(&state.locale, state.ui.slices.settings.currency),
+                locale.key(MessageKey::ItemTableSearch),
+                TableTexts::new(locale, state.ui.slices.settings.currency),
                 TableLayout::new(&state.ui.slices.settings, TableMode::Latest),
+                TimeChart::net_worth(locale.key(MessageKey::ChartNetWorthEmpty), reset()),
+                TimeChart::tabs(locale.key(MessageKey::ChartTabsEmpty), reset()),
             )
         };
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(search_placeholder));
@@ -103,11 +106,12 @@ impl DashboardView {
 
         let sub_state = cx.observe(&app_state, |this, _, cx| {
             this.sync_table(cx);
+            this.sync_charts(cx);
             cx.notify();
         });
         let sub_input = cx.subscribe(&search_input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                this.show_first_page(cx);
+                this.show_from_top(cx);
             }
         });
         let sub_table = cx.subscribe(&table_state, |this, _, event: &TableEvent, cx| {
@@ -120,16 +124,57 @@ impl DashboardView {
             app_state,
             search_input,
             table_state,
+            nw_chart: cx.new(|_| nw_chart),
+            tab_chart: cx.new(|_| tab_chart),
             smooth_scroll: SmoothScroll::default(),
-            selected_tab_idx: 0,
             comparison_mode: false,
             excluded_tabs: HashSet::new(),
             last_table_width: 0.0,
             last_ui_scale: theme::ui_scale_pct(),
+            table_profile: None,
             _subscriptions: vec![sub_state, sub_input, sub_table],
         };
         this.sync_table(cx);
+        this.sync_charts(cx);
         this
+    }
+
+    /// Hands the charts their series when they changed, the currency the
+    /// switch shows (chaos while it has no rate), and the time span and
+    /// Group player selection that reset their zoom.
+    fn sync_charts(&mut self, cx: &mut Context<Self>) {
+        let (zoom_key, net_worth, tabs, rate, unit) = {
+            let state = self.app_state.read(cx);
+            let charts = &state.ui.slices.charts;
+            let players = state
+                .ui
+                .slices
+                .group
+                .members
+                .iter()
+                .filter(|m| m.selected)
+                .map(|m| m.account_name.clone())
+                .collect();
+            let changed = |chart: &Entity<TimeChart>, series: &[ipc::slices::Series]| {
+                (chart.read(cx).series() != series).then(|| series.to_vec())
+            };
+            let (rate, shown) =
+                chart_currency(state.ui.slices.settings.currency, &state.ui.slices.prices);
+            let zoom_key: ZoomKey = (charts.time_span, players);
+            (
+                zoom_key,
+                changed(&self.nw_chart, &charts.net_worth),
+                changed(&self.tab_chart, &charts.tabs),
+                rate,
+                SharedString::from(state.locale.key(currency::short(shown))),
+            )
+        };
+        self.nw_chart.update(cx, |chart, cx| {
+            chart.set_data(net_worth, zoom_key.clone(), rate, unit.clone(), cx)
+        });
+        self.tab_chart.update(cx, |chart, cx| {
+            chart.set_data(tabs, zoom_key, rate, unit, cx)
+        });
     }
 
     /// What the item table shows now.
@@ -139,7 +184,7 @@ impl DashboardView {
 
     fn sync_table(&mut self, cx: &mut Context<Self>) {
         let filter_text = self.search_input.read(cx).value().to_string();
-        let (rows, tabs, currency, texts, prices, layout) = {
+        let (rows, tabs, currency, texts, prices, layout, profile) = {
             let state = self.app_state.read(cx);
             let mode = self.table_mode(state);
             let source = if mode == TableMode::Comparison {
@@ -164,30 +209,28 @@ impl DashboardView {
                 TableTexts::new(&state.locale, state.ui.slices.settings.currency),
                 state.ui.slices.prices.clone(),
                 TableLayout::new(&state.ui.slices.settings, mode),
+                state.ui.slices.profiles.active_profile_id.clone(),
             )
         };
+        let switched = profile != self.table_profile;
+        self.table_profile = profile;
         self.table_state.update(cx, |table, cx| {
             table
                 .delegate_mut()
                 .set_data(rows, tabs, currency, texts, prices, layout);
             table.refresh(cx);
+            if switched {
+                table.scroll_to_row(0, cx);
+            }
         });
     }
 
-    /// Shows page `page` of the item table, counted from 0.
-    fn show_page(&mut self, page: usize, cx: &mut Context<Self>) {
-        self.table_state.update(cx, |table, cx| {
-            table.delegate_mut().page = page;
-            table.refresh(cx);
-            table.scroll_to_row(0, cx);
-        });
-        cx.notify();
-    }
-
-    /// Refilters the rows and shows their first page.
-    fn show_first_page(&mut self, cx: &mut Context<Self>) {
+    /// Refilters the rows and scrolls the table back to its first row.
+    fn show_from_top(&mut self, cx: &mut Context<Self>) {
         self.sync_table(cx);
-        self.show_page(0, cx);
+        self.table_state
+            .update(cx, |table, cx| table.scroll_to_row(0, cx));
+        cx.notify();
     }
 
     /// Remembers the width of each column the user resized.
@@ -238,14 +281,11 @@ impl DashboardView {
             snapshot_count: nw.snapshot_count,
             last_snapshot_text,
             sparkline: nw.sparkline.clone(),
-            currency_kind: s.currency,
             in_group: nw.group_combined,
             nw_chart_open: s.net_worth_chart_open,
             tab_chart_open: s.tab_chart_open,
             items_open: s.items_open,
             time_span: state.ui.slices.charts.time_span,
-            nw_series: state.ui.slices.charts.net_worth.clone(),
-            tab_series: state.ui.slices.charts.tabs.clone(),
             prices: state.ui.slices.prices.clone(),
             prices_fetched_at: state.ui.slices.prices.fetched_at,
         }
@@ -276,9 +316,9 @@ impl DashboardView {
         let spark = sparkline_with_tooltip(
             "nw-spark-tip",
             0x2_0000_0000_u64,
-            snap.sparkline.clone(),
-            88.0,
-            22.0,
+            snap.sparkline.iter().copied().map(Some).collect(),
+            90.0,
+            25.0,
             spark_data,
         );
 
@@ -300,8 +340,8 @@ impl DashboardView {
                                     .gap_3()
                                     .items_center()
                                     .child(
-                                        Icon::new(IconName::CircleDollarSign)
-                                            .size(ui_px(18.))
+                                        Icon::new(Material::MonetizationOn)
+                                            .size(ui_px(24.))
                                             .text_color(theme::text_secondary()),
                                     )
                                     .child(spark),
@@ -322,31 +362,26 @@ impl DashboardView {
                                             .relative()
                                             .child(tour::target(TourStep::CurrencySwitch))
                                             .child(
-                                                Button::new("currency-switch")
-                                                    .ghost()
-                                                    .xsmall()
-                                                    .w(ui_px(22.))
-                                                    .h(ui_px(22.))
-                                                    .rounded_full()
-                                                    .bg(theme::primary_light())
-                                                    .text_color(gpui_kit::rgb(0x151515))
-                                                    .icon(IconName::RefreshCw)
-                                                    .on_click(move |_, _, cx| {
-                                                        let next = currency::next(
-                                                            currency_state
-                                                                .read(cx)
-                                                                .ui
-                                                                .slices
-                                                                .settings
-                                                                .currency,
-                                                        );
-                                                        currency_state.read(cx).update_settings(
-                                                            SettingsPatch {
-                                                                currency: Some(next),
-                                                                ..SettingsPatch::default()
-                                                            },
-                                                        );
-                                                    }),
+                                                widget_adornment(
+                                                    "currency-switch",
+                                                    Material::ChangeCircle,
+                                                )
+                                                .on_click(move |_, _, cx| {
+                                                    let next = currency::next(
+                                                        currency_state
+                                                            .read(cx)
+                                                            .ui
+                                                            .slices
+                                                            .settings
+                                                            .currency,
+                                                    );
+                                                    currency_state.read(cx).update_settings(
+                                                        SettingsPatch {
+                                                            currency: Some(next),
+                                                            ..SettingsPatch::default()
+                                                        },
+                                                    );
+                                                }),
                                             ),
                                     ),
                             ),
@@ -381,8 +416,8 @@ impl DashboardView {
                             .border_b_1()
                             .border_color(theme::widget_divider())
                             .child(
-                                Icon::new(IconName::TrendingUp)
-                                    .size(ui_px(18.))
+                                Icon::new(Material::TrendingUp)
+                                    .size(ui_px(24.))
                                     .text_color(theme::text_secondary()),
                             )
                             .child(
@@ -408,28 +443,22 @@ impl DashboardView {
                                                 .relative()
                                                 .child(tour::target(TourStep::ResetIncome))
                                                 .child(
-                                                    Button::new("reset-income")
-                                                        .ghost()
-                                                        .xsmall()
-                                                        .w(ui_px(20.))
-                                                        .h(ui_px(20.))
-                                                        .rounded_full()
-                                                        .bg(theme::primary_light())
-                                                        .text_color(gpui_kit::rgb(0x151515))
-                                                        .icon(IconName::X)
-                                                        .on_click(move |_, _, cx| {
-                                                            let core = Arc::clone(
-                                                                &reset_state.read(cx).core,
-                                                            );
-                                                            core_call::fire(
-                                                                &core,
-                                                                "resetting the income",
-                                                                |core| async move {
-                                                                    net_worth::reset_income(&core)
-                                                                        .await;
-                                                                },
-                                                            );
-                                                        }),
+                                                    widget_adornment(
+                                                        "reset-income",
+                                                        Material::Cancel,
+                                                    )
+                                                    .on_click(move |_, _, cx| {
+                                                        let core =
+                                                            Arc::clone(&reset_state.read(cx).core);
+                                                        core_call::fire(
+                                                            &core,
+                                                            "resetting the income",
+                                                            |core| async move {
+                                                                net_worth::reset_income(&core)
+                                                                    .await;
+                                                            },
+                                                        );
+                                                    }),
                                                 ),
                                         )
                                     }),
@@ -464,8 +493,8 @@ impl DashboardView {
                             .border_b_1()
                             .border_color(theme::widget_divider())
                             .child(
-                                Icon::new(IconName::RefreshCw)
-                                    .size(ui_px(18.))
+                                Icon::new(Material::Update)
+                                    .size(ui_px(24.))
                                     .text_color(theme::text_secondary()),
                             )
                             .child(
@@ -506,95 +535,44 @@ impl DashboardView {
         let toggle_tab_state = self.app_state.clone();
         let nw_open = snap.nw_chart_open;
         let tab_open = snap.tab_chart_open;
-        let (chart_unit, nw_empty, tabs_empty, nw_title, tabs_title, span_labels) = {
+        let (nw_title, tabs_title, span_labels) = {
             let locale = &self.app_state.read(cx).locale;
             (
-                SharedString::from(locale.key(currency::short(snap.currency_kind))),
-                locale.key(MessageKey::ChartNetWorthEmpty),
-                locale.key(MessageKey::ChartTabsEmpty),
                 locale.key(MessageKey::ChartNetWorth).to_uppercase(),
                 locale.key(MessageKey::ChartTabs).to_uppercase(),
                 TIME_SPANS.map(|(span, key)| (span, locale.key(key))),
             )
         };
 
-        let mut span_bar = h_flex().gap_1().items_center();
+        // Legacy `ChartToolbox`: the time spans under the chart.
+        let mut time_spans = h_flex().mt_2().justify_end().items_center();
         for (span, label) in span_labels {
             let state_handle = self.app_state.clone();
-            let btn = Button::new(("nw-span", span as usize))
-                .xsmall()
-                .label(label)
-                .on_click(move |_, _, cx| {
-                    state_handle.read(cx).update_settings(SettingsPatch {
-                        chart_time_span: Some(span),
-                        ..SettingsPatch::default()
-                    });
-                });
-            span_bar = span_bar.child(if span == snap.time_span {
-                btn.primary()
-            } else {
-                btn.ghost()
-            });
-        }
-
-        let currency_kind = snap.currency_kind;
-        let nw_unit = chart_unit.clone();
-        let nw_chart_body = match snap.nw_series.first() {
-            Some(series) if !series.points.is_empty() => {
-                let points = series_points(series, currency_kind, &snap.prices);
+            let selected = span == snap.time_span;
+            time_spans = time_spans.child(
                 div()
-                    .h(ui_px(220.))
-                    .w_full()
-                    .child(
-                        LineChart::new(points)
-                            .id("nw-line-chart")
-                            .x(|p| p.label.clone())
-                            .y(|p| p.value)
-                            .tooltip_value(move |p, _| format_chart_value(p.value, &nw_unit))
-                            .stroke(theme::primary_light())
-                            .linear()
-                            .dot()
-                            .name(series.name.clone()),
-                    )
-                    .into_any_element()
-            }
-            _ => empty_chart(&nw_empty, cx),
-        };
-
-        let mut tab_pills = h_flex().gap_1().flex_wrap();
-        for (idx, series) in snap.tab_series.iter().enumerate() {
-            let active = idx == self.selected_tab_idx;
-            let btn = Button::new(("nw-tab-series", idx))
-                .xsmall()
-                .label(series.name.clone())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.selected_tab_idx = idx;
-                    cx.notify();
-                }));
-            tab_pills = tab_pills.child(if active { btn.secondary() } else { btn.ghost() });
+                    .id(("nw-span", span as usize))
+                    .px_3()
+                    .py_1p5()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .text_xs()
+                    .when(selected, |el| {
+                        el.bg(rgba(0xffffff14)).text_color(rgb_white())
+                    })
+                    .when(!selected, |el| {
+                        el.text_color(theme::text_secondary())
+                            .hover(|s| s.bg(rgba(0xffffff0a)))
+                    })
+                    .child(label)
+                    .on_click(move |_, _, cx| {
+                        state_handle.read(cx).update_settings(SettingsPatch {
+                            chart_time_span: Some(span),
+                            ..SettingsPatch::default()
+                        });
+                    }),
+            );
         }
-
-        let tab_chart_body = match snap.tab_series.get(self.selected_tab_idx) {
-            Some(series) if !series.points.is_empty() => {
-                let points = series_points(series, currency_kind, &snap.prices);
-                div()
-                    .h(ui_px(220.))
-                    .w_full()
-                    .child(
-                        LineChart::new(points)
-                            .id("tab-line-chart")
-                            .x(|p| p.label.clone())
-                            .y(|p| p.value)
-                            .tooltip_value(move |p, _| format_chart_value(p.value, &chart_unit))
-                            .stroke(theme::currency_gold())
-                            .linear()
-                            .dot()
-                            .name(series.name.clone()),
-                    )
-                    .into_any_element()
-            }
-            _ => empty_chart(&tabs_empty, cx),
-        };
 
         let stacked = avail_w < 900.0;
         let nw_card = v_flex()
@@ -605,63 +583,28 @@ impl DashboardView {
             .border_1()
             .border_color(theme::border_subtle())
             .child(
-                h_flex()
-                    .id("toggle-nw-chart-hdr")
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgba(0xffffff0a)))
-                    .px_4()
-                    .py_2()
-                    .justify_between()
-                    .items_center()
-                    .on_click(move |_, _, cx| {
-                        toggle_nw_state.read(cx).update_settings(SettingsPatch {
-                            net_worth_chart_open: Some(!nw_open),
-                            ..SettingsPatch::default()
-                        });
-                    })
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                Icon::new(IconName::TrendingUp)
-                                    .size(ui_px(14.))
-                                    .text_color(theme::text_secondary()),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(theme::text_secondary())
-                                    .child(nw_title),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .when(nw_open, |row| {
-                                row.child(
-                                    div()
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation();
-                                        })
-                                        .child(span_bar),
-                                )
-                            })
-                            .child(
-                                Icon::new(if nw_open {
-                                    IconName::ChevronUp
-                                } else {
-                                    IconName::ChevronDown
-                                })
-                                .size(ui_px(14.))
-                                .text_color(theme::text_secondary()),
-                            ),
-                    ),
+                section_header(
+                    "toggle-nw-chart-hdr",
+                    Material::ShowChart,
+                    nw_title,
+                    None,
+                    nw_open,
+                )
+                .on_click(move |_, _, cx| {
+                    toggle_nw_state.read(cx).update_settings(SettingsPatch {
+                        net_worth_chart_open: Some(!nw_open),
+                        ..SettingsPatch::default()
+                    });
+                }),
             )
             .when(nw_open, |card| {
-                card.child(div().px_3().pb_3().child(nw_chart_body))
+                card.child(
+                    div()
+                        .px_3()
+                        .pb_3()
+                        .child(self.nw_chart.clone())
+                        .child(time_spans),
+                )
             });
 
         let tab_card = v_flex()
@@ -672,63 +615,22 @@ impl DashboardView {
             .border_1()
             .border_color(theme::border_subtle())
             .child(
-                h_flex()
-                    .id("toggle-tab-chart-hdr")
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgba(0xffffff0a)))
-                    .px_4()
-                    .py_2()
-                    .justify_between()
-                    .items_center()
-                    .on_click(move |_, _, cx| {
-                        toggle_tab_state.read(cx).update_settings(SettingsPatch {
-                            tab_chart_open: Some(!tab_open),
-                            ..SettingsPatch::default()
-                        });
-                    })
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                Icon::new(IconName::Layers)
-                                    .size(ui_px(14.))
-                                    .text_color(theme::text_secondary()),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(theme::text_secondary())
-                                    .child(tabs_title),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .when(tab_open, |row| {
-                                row.child(
-                                    div()
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation();
-                                        })
-                                        .child(tab_pills),
-                                )
-                            })
-                            .child(
-                                Icon::new(if tab_open {
-                                    IconName::ChevronUp
-                                } else {
-                                    IconName::ChevronDown
-                                })
-                                .size(ui_px(14.))
-                                .text_color(theme::text_secondary()),
-                            ),
-                    ),
+                section_header(
+                    "toggle-tab-chart-hdr",
+                    Material::StackedLineChart,
+                    tabs_title,
+                    None,
+                    tab_open,
+                )
+                .on_click(move |_, _, cx| {
+                    toggle_tab_state.read(cx).update_settings(SettingsPatch {
+                        tab_chart_open: Some(!tab_open),
+                        ..SettingsPatch::default()
+                    });
+                }),
             )
             .when(tab_open, |card| {
-                card.child(div().px_3().pb_3().child(tab_chart_body))
+                card.child(div().px_3().pb_3().child(self.tab_chart.clone()))
             });
 
         if stacked {
@@ -815,11 +717,15 @@ impl DashboardView {
         let column_texts = texts.clone();
 
         let columns_trigger = Button::new("edit-columns-btn")
-            .small()
-            .icon(IconName::Columns3)
+            .font_semibold()
+            .cursor_pointer()
+            .icon(Material::ViewColumn)
             .label(edit_columns_label);
         let columns_control = if columns_disabled {
-            columns_trigger.outline().disabled(true).into_any_element()
+            columns_trigger
+                .outline()
+                .disabled_or_pointer(true)
+                .into_any_element()
         } else {
             Popover::new("edit-columns-pop")
                 .anchor(Anchor::TopRight)
@@ -830,6 +736,7 @@ impl DashboardView {
                         let state = columns_state.clone();
                         let chosen = name.clone();
                         let btn = Button::new(("col-preset", ix))
+                            .cursor_pointer()
                             .xsmall()
                             .label(label.clone())
                             .on_click(move |_, _, cx| {
@@ -852,7 +759,7 @@ impl DashboardView {
                             Checkbox::new(("col-vis", col as usize))
                                 .label(column_texts.header(col))
                                 .checked(shown)
-                                .disabled(shown && shown_count == 1)
+                                .disabled_or_pointer(shown && shown_count == 1)
                                 .on_change(move |_, _, cx| {
                                     let state = state.read(cx);
                                     if let Some(presets) =
@@ -889,11 +796,15 @@ impl DashboardView {
         };
 
         let filter_trigger = Button::new("create-filter-btn")
-            .small()
-            .icon(IconName::ListFilter)
+            .font_semibold()
+            .cursor_pointer()
+            .icon(Material::FilterList)
             .label(create_filter_label);
         let filter_control = if filter_disabled {
-            filter_trigger.outline().disabled(true).into_any_element()
+            filter_trigger
+                .outline()
+                .disabled_or_pointer(true)
+                .into_any_element()
         } else {
             Popover::new("create-filter-pop")
                 .anchor(Anchor::TopRight)
@@ -914,6 +825,7 @@ impl DashboardView {
                             let view = view_filter.clone();
                             list = list.child(
                                 Checkbox::new(("tab-filter", tab_ix))
+                                    .cursor_pointer()
                                     .label(tab.name.clone())
                                     .checked(included)
                                     .on_change(move |_, _, cx| {
@@ -921,7 +833,7 @@ impl DashboardView {
                                             if !this.excluded_tabs.remove(&tab_idx_u32) {
                                                 this.excluded_tabs.insert(tab_idx_u32);
                                             }
-                                            this.show_first_page(cx);
+                                            this.show_from_top(cx);
                                         });
                                     }),
                             );
@@ -944,69 +856,36 @@ impl DashboardView {
             .border_1()
             .border_color(theme::border_subtle())
             .child(
-                h_flex()
-                    .id("toggle-items-hdr")
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgba(0xffffff0a)))
-                    .px_4()
-                    .py_2()
-                    .justify_between()
-                    .items_center()
-                    .on_click(move |_, _, cx| {
-                        toggle_items_state.read(cx).update_settings(SettingsPatch {
-                            items_open: Some(!items_open),
-                            ..SettingsPatch::default()
-                        });
-                    })
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                Icon::new(IconName::RefreshCw)
-                                    .size(ui_px(14.))
-                                    .text_color(theme::text_secondary()),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(theme::text_secondary())
-                                    .child(header_title),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .when_some(fetched_label, |row, label| {
-                                row.child(
-                                    div()
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation();
-                                        })
-                                        .child(
-                                            Button::new("ninja-link")
-                                                .ghost()
-                                                .xsmall()
-                                                .label(label)
-                                                .text_color(theme::text_secondary())
-                                                .on_click(|_, _, _| {
-                                                    let _ = links::open(allowed_links::POE_NINJA);
-                                                }),
-                                        ),
-                                )
+                section_header(
+                    "toggle-items-hdr",
+                    Material::Update,
+                    header_title,
+                    fetched_label.map(|label| {
+                        div()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
                             })
                             .child(
-                                Icon::new(if items_open {
-                                    IconName::ChevronUp
-                                } else {
-                                    IconName::ChevronDown
-                                })
-                                .size(ui_px(14.))
-                                .text_color(theme::text_secondary()),
-                            ),
-                    ),
+                                Button::new("ninja-link")
+                                    .cursor_pointer()
+                                    .ghost()
+                                    .xsmall()
+                                    .label(label)
+                                    .text_color(theme::text_secondary())
+                                    .on_click(|_, _, _| {
+                                        let _ = links::open(allowed_links::POE_NINJA);
+                                    }),
+                            )
+                            .into_any_element()
+                    }),
+                    items_open,
+                )
+                .on_click(move |_, _, cx| {
+                    toggle_items_state.read(cx).update_settings(SettingsPatch {
+                        items_open: Some(!items_open),
+                        ..SettingsPatch::default()
+                    });
+                }),
             )
             .when(items_open, |section| {
                 section.child(
@@ -1032,11 +911,12 @@ impl DashboardView {
                                                 .border_color(theme::border_subtle())
                                                 .child({
                                                     let btn = Button::new("view-latest")
-                                                        .small()
-                                                        .icon(IconName::RefreshCw)
+                                                        .cursor_pointer()
+                                                        .with_size(Size::Size(ui_px(30.)))
+                                                        .icon(Material::Update)
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.comparison_mode = false;
-                                                            this.show_first_page(cx);
+                                                            this.show_from_top(cx);
                                                         }));
                                                     if !comparison {
                                                         btn.secondary()
@@ -1046,11 +926,12 @@ impl DashboardView {
                                                 })
                                                 .child({
                                                     let btn = Button::new("view-compare")
-                                                        .small()
-                                                        .icon(IconName::Columns2)
+                                                        .cursor_pointer()
+                                                        .with_size(Size::Size(ui_px(30.)))
+                                                        .icon(Material::Compare)
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.comparison_mode = true;
-                                                            this.show_first_page(cx);
+                                                            this.show_from_top(cx);
                                                         }));
                                                     if comparison {
                                                         btn.secondary()
@@ -1062,6 +943,11 @@ impl DashboardView {
                                         .child(
                                             div().w(ui_px(280.)).child(
                                                 Input::new(&self.search_input)
+                                                    .prefix(
+                                                        Icon::new(Material::Search)
+                                                            .size(ui_px(18.))
+                                                            .text_color(theme::text_secondary()),
+                                                    )
                                                     .cleanable(true)
                                                     .border_color(theme::widget_divider())
                                                     .when_some(theme::input_bg(), |el, bg| {
@@ -1086,10 +972,10 @@ impl DashboardView {
                                         .child(filter_control)
                                         .child({
                                             let btn = Button::new("export-csv")
-                                                .small()
-                                                .icon(IconName::Download)
+                                                .font_semibold()
+                                                .icon(Material::GetApp)
                                                 .label(export_label)
-                                                .disabled(export_disabled)
+                                                .disabled_or_pointer(export_disabled)
                                                 .on_click(move |_, _, cx| {
                                                     let core =
                                                         Arc::clone(&export_state.read(cx).core);
@@ -1166,105 +1052,10 @@ impl DashboardView {
                                                 .bordered(false),
                                         ),
                                 )
-                                .child(self.render_pager(cx))
                                 .into_any_element()
                         }),
                 )
             })
-    }
-
-    /// Rows per page, the rows shown and page navigation, below the table.
-    fn render_pager(&self, cx: &Context<Self>) -> gpui_kit::Div {
-        let (rows, page, page_size) = {
-            let del = self.table_state.read(cx).delegate();
-            (del.rows.len(), del.page, del.layout.page_size)
-        };
-        let last_page = page_count(rows, page_size) - 1;
-        let shown = page_rows(rows, page, page_size);
-        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
-        let locale = &self.app_state.read(cx).locale;
-        let range_text = locale.text(
-            &Message::new(MessageKey::ItemTablePage)
-                .arg("from", count(shown.start + 1))
-                .arg("to", count(shown.end))
-                .arg("count", count(rows)),
-        );
-        let nav = [
-            (
-                "page-first",
-                IconName::ChevronFirst,
-                MessageKey::ItemTableFirstPage,
-                0,
-                page == 0,
-            ),
-            (
-                "page-previous",
-                IconName::ChevronLeft,
-                MessageKey::ItemTablePreviousPage,
-                page.saturating_sub(1),
-                page == 0,
-            ),
-            (
-                "page-next",
-                IconName::ChevronRight,
-                MessageKey::ItemTableNextPage,
-                (page + 1).min(last_page),
-                page == last_page,
-            ),
-            (
-                "page-last",
-                IconName::ChevronLast,
-                MessageKey::ItemTableLastPage,
-                last_page,
-                page == last_page,
-            ),
-        ]
-        .map(|(id, icon, tooltip, target, disabled)| {
-            Button::new(id)
-                .ghost()
-                .xsmall()
-                .icon(icon)
-                .tooltip(locale.key(tooltip))
-                .disabled(disabled)
-                .on_click(cx.listener(move |this, _, _, cx| this.show_page(target, cx)))
-        });
-        let mut sizes = h_flex().gap_1().items_center();
-        for size in ITEM_TABLE_PAGE_SIZES {
-            let btn = Button::new(("page-size", size as usize))
-                .xsmall()
-                .label(size.to_string())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.app_state.read(cx).update_settings(SettingsPatch {
-                        item_table_page_size: Some(size),
-                        ..SettingsPatch::default()
-                    });
-                    this.show_page(0, cx);
-                }));
-            sizes = sizes.child(if size == page_size {
-                btn.primary()
-            } else {
-                btn.ghost()
-            });
-        }
-        h_flex()
-            .px_4()
-            .py_1()
-            .gap_4()
-            .justify_end()
-            .items_center()
-            .border_t_1()
-            .border_color(theme::border_subtle())
-            .text_xs()
-            .text_color(theme::text_secondary())
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(locale.key(MessageKey::ItemTableRowsPerPage))
-                    .child(sizes),
-            )
-            .child(range_text)
-            .child(h_flex().gap_1().children(nav))
     }
 }
 
@@ -1285,9 +1076,6 @@ impl Render for DashboardView {
         }
 
         let snap = self.snapshot(cx);
-        if self.selected_tab_idx >= snap.tab_series.len() {
-            self.selected_tab_idx = 0;
-        }
 
         v_flex()
             .size_full()
@@ -1313,6 +1101,66 @@ fn widget_card(_cx: &App) -> gpui_kit::Div {
         .border_color(theme::border_subtle())
 }
 
+/// A round icon button beside a widget's value (legacy's adornments).
+fn widget_adornment(id: &'static str, icon: Material) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .p(ui_px(3.))
+        .rounded_full()
+        .cursor_pointer()
+        .text_color(theme::primary_lighter())
+        .hover(|s| s.bg(rgba(0xffffff14)))
+        .child(Icon::new(icon).size(ui_px(24.)))
+}
+
+/// A collapsible section's header: its `icon` and `title`, `aside` before
+/// the chevron at the right; a click on it toggles the section.
+fn section_header(
+    id: &'static str,
+    icon: Material,
+    title: String,
+    aside: Option<gpui_kit::AnyElement>,
+    open: bool,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    h_flex()
+        .id(id)
+        .cursor_pointer()
+        .hover(|s| s.bg(rgba(0xffffff0a)))
+        .px_4()
+        .py_2()
+        .justify_between()
+        .items_center()
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(
+                    Icon::new(icon)
+                        .size(ui_px(18.))
+                        .text_color(theme::text_secondary()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(theme::text_secondary())
+                        .child(title),
+                ),
+        )
+        .child(
+            h_flex().gap_2().items_center().children(aside).child(
+                Icon::new(if open {
+                    Material::ExpandLess
+                } else {
+                    Material::ExpandMore
+                })
+                .size(ui_px(20.))
+                .text_color(theme::text_secondary()),
+            ),
+        )
+}
+
 fn relative_time(locale: &Locale, last_snapshot_at: Option<i64>) -> String {
     let Some(ms) = last_snapshot_at else {
         return locale.key(MessageKey::NetWorthNoSnapshots);
@@ -1333,15 +1181,40 @@ fn relative_time(locale: &Locale, last_snapshot_at: Option<i64>) -> String {
     locale.text(&Message::new(key).arg("count", count))
 }
 
-fn empty_chart(msg: &str, _cx: &App) -> gpui_kit::AnyElement {
-    div()
-        .h(ui_px(220.))
-        .w_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_sm()
-        .text_color(theme::text_secondary())
-        .child(msg.to_owned())
-        .into_any_element()
+/// The rate the charts divide chaos by and the currency they label it with:
+/// `chosen`, or chaos while `chosen` has no rate (D34).
+fn chart_currency(chosen: Currency, prices: &Prices) -> (f64, Currency) {
+    currency::rate(chosen, prices).map_or((1.0, Currency::Chaos), |rate| (rate, chosen))
+}
+
+#[cfg(test)]
+mod tests {
+    use ipc::slices::{Point, Series};
+
+    use super::*;
+    use crate::views::charts::converted;
+
+    #[test]
+    fn d34_chart_values_follow_the_currency_switch_and_fall_back_to_chaos() {
+        let chaos = [Series {
+            name: "Net worth".to_owned(),
+            points: vec![Point {
+                at: 1,
+                value: 400.0,
+            }],
+        }];
+        let value = |(rate, _): (f64, Currency)| converted(&chaos, rate)[0].points[0].value;
+        let priced = Prices {
+            divine_rate: Some(200.0),
+            ..Prices::default()
+        };
+
+        let divine = chart_currency(Currency::Divine, &priced);
+        assert_eq!(divine.1, Currency::Divine);
+        assert!((value(divine) - 2.0).abs() < 1e-9);
+
+        let no_rate = chart_currency(Currency::Exalted, &priced);
+        assert_eq!(no_rate.1, Currency::Chaos);
+        assert!((value(no_rate) - 400.0).abs() < 1e-9);
+    }
 }

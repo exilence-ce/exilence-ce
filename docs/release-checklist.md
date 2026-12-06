@@ -127,7 +127,7 @@ One row per item of the Manual column of the per-feature table.
 |---|---|---|---|---|
 | F11.1 | **Columns**: Latest shows Icon, Name, Ilvl/Tier, Tabs, Corrupted, Links, Quality, Level, Quantity, Price last 7 days, Price, Total value, Cumulative; Comparison hides Tabs and Cumulative and shows `+ ` and coloured diffs. | ☐ | ☐ | ☐ |
 | F11.2 | **Presets**: preset picker and per-column checkboxes; the last visible column cannot be hidden; toggling a column updates the active preset; both remembered after a restart. | ☐ | ☐ | ☐ |
-| F11.3 | **Widths and page size remembered**: changed column widths, sort and page size (5/10/25/50) survive a restart. | ☐ | ☐ | ☐ |
+| F11.3 | **Widths and sort remembered, rows scroll**: changed column widths and sort survive a restart; the rows scroll under a header that stays in place, with no page navigation. | ☐ | ☐ | ☐ |
 | F11.4 | **Rarity colours**: names are coloured by rarity (normal, magic, rare, unique, gem, currency, divination). | ☐ | ☐ | ☐ |
 | F11.5 | **Links**: a name opens its poe.ninja page in the system browser. | ☐ | ☐ | ☐ |
 

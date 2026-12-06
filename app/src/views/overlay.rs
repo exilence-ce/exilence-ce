@@ -133,6 +133,7 @@ impl Render for OverlayView {
                     )
                     .child(
                         Button::new("overlay-close")
+                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(IconName::X)

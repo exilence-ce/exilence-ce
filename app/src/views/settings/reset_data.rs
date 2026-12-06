@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use exilence_core::reset;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
@@ -16,6 +16,7 @@ use ipc::MessageKey;
 use crate::core_call::CoreCall;
 use crate::state::AppState;
 use crate::theme;
+use crate::views::widgets::PointerExt as _;
 
 pub struct ResetDataView {
     app_state: Entity<AppState>,
@@ -75,12 +76,13 @@ impl Render for ResetDataView {
                         .danger()
                         .small()
                         .label(locale.key(MessageKey::SettingsResetDataConfirmRestart))
-                        .disabled(resetting)
+                        .disabled_or_pointer(resetting)
                         .loading(resetting)
                         .on_click(cx.listener(|this, _, _, cx| this.reset_data(cx))),
                 )
                 .child(
                     Button::new("cancel-reset")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .label(locale.key(MessageKey::SettingsResetDataCancel))
@@ -89,6 +91,7 @@ impl Render for ResetDataView {
                 .into_any_element()
         } else {
             Button::new("arm-reset")
+                .cursor_pointer()
                 .danger()
                 .small()
                 .label(locale.key(MessageKey::SettingsResetDataButton))

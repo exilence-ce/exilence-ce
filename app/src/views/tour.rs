@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use exilence_core::onboarding;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, App, BorderStyle, Bounds, Context, Entity, EventEmitter, FocusHandle,
@@ -20,6 +20,7 @@ use ipc::slices::LoginState;
 use crate::core_call;
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
+use crate::views::widgets::PointerExt as _;
 
 /// A step of the tour, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -345,7 +346,7 @@ impl TourView {
                             .ghost()
                             .small()
                             .label(locale.key(MessageKey::TourBack))
-                            .disabled(ix == 0)
+                            .disabled_or_pointer(ix == 0)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.show(ix.saturating_sub(1), cx);
                             })),
@@ -353,7 +354,9 @@ impl TourView {
                     .child(dots)
                     .child(
                         Button::new("tour-next")
+                            .cursor_pointer()
                             .primary()
+                            .font_semibold()
                             .small()
                             .label(locale.key(if last {
                                 MessageKey::TourLetsBegin
