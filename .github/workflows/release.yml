@@ -9,7 +9,8 @@ name: Release
 # always `github.repository` (`GH_REPO` for `gh`), never a literal name.
 #
 # A manual run with `dry_run` runs the tests and the three builds from any
-# branch without secrets, signing, draft or publishing: the installers go up as
+# branch without secrets, signing, draft or publishing: every asset a stable
+# release carries, the `.rpm` and `.app.tar.gz` included, goes up unsigned as
 # workflow artifacts for 3 days. Its `os` limits tests and build to one runner
 # (`ubuntu-24.04`: the build only, ci.yml tests Linux).
 
@@ -231,10 +232,8 @@ jobs:
               hdiutil create -volname "Exilence CE NG" -srcfolder "$app_dir" -ov -format UDZO \
                 -size "$((app_mb * 2 + 20))m" \
                 "dist/Exilence-CE-NG_${VERSION}_universal.dmg"
-              if [ "$SIGNED" = true ]; then
-                tar -czf "dist/Exilence-CE-NG_${VERSION}_universal.app.tar.gz" -C bundle "Exilence CE NG.app"
-                sign_asset "dist/Exilence-CE-NG_${VERSION}_universal.app.tar.gz"
-              fi
+              tar -czf "dist/Exilence-CE-NG_${VERSION}_universal.app.tar.gz" -C bundle "Exilence CE NG.app"
+              sign_asset "dist/Exilence-CE-NG_${VERSION}_universal.app.tar.gz"
               ;;
             Linux)
               cargo build --release -p exilence-gpui --locked
@@ -294,16 +293,18 @@ jobs:
               ARCH=x86_64 ./appimagetool.AppImage "$appdir" "$appimage_out"
               sign_asset "$appimage_out"
 
-              # .rpm (stable releases only: RPM versions cannot hold a prerelease).
-              if [[ $VERSION != *-* ]]; then
+              # .rpm (stable releases and dry runs only: RPM versions cannot hold
+              # a prerelease, so a dry run packs the version without it).
+              if [[ $VERSION != *-* || $SIGNED != true ]]; then
+                rpm_version="${pkg_version%%-*}"
                 rpm_top="$(pwd)/pkg/rpm"
                 mkdir -p "$rpm_top"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-                rpm_root="$rpm_top/BUILDROOT/exilence-ce-ng-${pkg_version}-1.x86_64"
+                rpm_root="$rpm_top/BUILDROOT/exilence-ce-ng-${rpm_version}-1.x86_64"
                 packaging/linux/stage.sh target/release/exilence-gpui "$rpm_root"
                 write_package_marker "$rpm_root" rpm
                 cat > "$rpm_top/SPECS/exilence-ce-ng.spec" <<SPEC
           Name: exilence-ce-ng
-          Version: ${pkg_version}
+          Version: ${rpm_version}
           Release: 1
           Summary: Net worth tracker for Path of Exile
           License: AGPL-3.0-only
