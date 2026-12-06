@@ -158,18 +158,16 @@ impl ProfileForm {
 
     /// The league's stash tabs the picker lists for `query`: those whose
     /// legacy option label, `name (id: …)`, contains it, ignoring case.
-    pub fn shown_tabs(&self, query: &str) -> Vec<StashTab> {
+    pub fn shown_tabs(&self, query: &str) -> impl Iterator<Item = &StashTab> {
         let query = query.to_lowercase();
         self.options
             .iter()
             .flat_map(|options| &options.stash_tabs)
-            .filter(|tab| {
+            .filter(move |tab| {
                 format!("{} (id: {})", tab.name, tab.id)
                     .to_lowercase()
                     .contains(&query)
             })
-            .cloned()
-            .collect()
     }
 
     /// The Profile to save with `name`, as the core accepts it.
@@ -336,9 +334,8 @@ mod tests {
         let mut loaded = options("Settlers", &["Exile"]);
         loaded.stash_tabs = vec![tab("a1", "Currency"), tab("b2", "Maps"), tab("c3", "Dump")];
         form.options_loaded(loaded, &ninja());
-        let ids = |query: &str| -> Vec<String> {
-            form.shown_tabs(query).into_iter().map(|t| t.id).collect()
-        };
+        let ids =
+            |query: &str| -> Vec<String> { form.shown_tabs(query).map(|t| t.id.clone()).collect() };
         assert_eq!(ids(""), ["a1", "b2", "c3"]);
         assert_eq!(ids("MAP"), ["b2"]);
         assert_eq!(ids("c3"), ["c3"]);
