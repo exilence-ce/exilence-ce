@@ -351,8 +351,6 @@ pub struct Settings {
     pub item_table_sort: ItemTableSort,
     /// Column to width in pixels; a column not listed has its default.
     pub item_table_column_widths: BTreeMap<ItemColumn, u32>,
-    /// One of [`ITEM_TABLE_PAGE_SIZES`].
-    pub item_table_page_size: u32,
     pub item_table_presets: Vec<ColumnPreset>,
     /// The name of the preset whose hidden columns the table hides.
     pub item_table_active_preset: String,
@@ -390,7 +388,6 @@ impl Default for Settings {
             items_open: true,
             item_table_sort: ItemTableSort::default(),
             item_table_column_widths: BTreeMap::new(),
-            item_table_page_size: 25,
             item_table_presets: ColumnPreset::legacy(),
             item_table_active_preset: ColumnPreset::CUSTOM.to_owned(),
             exit_action: ExitAction::MinimizeToTray,
@@ -480,9 +477,6 @@ pub enum TimeSpan {
     #[default]
     All,
 }
-
-/// The page sizes the item table offers (F11).
-pub const ITEM_TABLE_PAGE_SIZES: [u32; 4] = [5, 10, 25, 50];
 
 /// A column of the item table (F11), in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

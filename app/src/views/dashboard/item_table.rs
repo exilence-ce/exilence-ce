@@ -1,4 +1,4 @@
-//! The Net worth item table: filtering, sorting, columns and pages (F11),
+//! The Net worth item table: filtering, sorting and columns (F11),
 //! and the table delegate.
 
 use std::cmp::Ordering;
@@ -208,18 +208,6 @@ pub fn toggle_column(settings: &Settings, column: ItemColumn) -> Option<Vec<Colu
     Some(presets)
 }
 
-/// The number of pages `rows` rows fill at `page_size` per page; at least 1.
-pub fn page_count(rows: usize, page_size: u32) -> usize {
-    rows.div_ceil(page_size as usize).max(1)
-}
-
-/// The rows on page `page`, counted from 0.
-pub fn page_rows(rows: usize, page: usize, page_size: u32) -> Range<usize> {
-    let size = page_size as usize;
-    let start = page.saturating_mul(size).min(rows);
-    start..(start + size).min(rows)
-}
-
 /// Running cumulative chaos total for each sorted row.
 pub fn cumulative_totals(rows: &[ItemRow]) -> Vec<f64> {
     rows.iter()
@@ -395,7 +383,6 @@ pub(super) struct TableLayout {
     pub(super) visible: Vec<ItemColumn>,
     sort: ItemTableSort,
     pub(super) widths: BTreeMap<ItemColumn, u32>,
-    pub(super) page_size: u32,
 }
 
 impl TableLayout {
@@ -404,12 +391,12 @@ impl TableLayout {
             visible: visible_columns(settings, mode),
             sort: settings.item_table_sort,
             widths: settings.item_table_column_widths.clone(),
-            page_size: settings.item_table_page_size,
         }
     }
 }
 
-/// Table delegate driving `gpui-kit`'s `DataTable` over one page of rows.
+/// Table delegate driving `gpui-kit`'s `DataTable` over every row; the
+/// table scrolls them under its header.
 pub struct ItemTableDelegate {
     app_state: Entity<AppState>,
     /// Every filtered row, sorted.
@@ -420,8 +407,6 @@ pub struct ItemTableDelegate {
     pub(super) texts: TableTexts,
     prices: Prices,
     pub(super) layout: TableLayout,
-    /// Counted from 0.
-    pub(super) page: usize,
     pub(super) columns: Vec<Column>,
     table_width: f32,
 }
@@ -437,7 +422,6 @@ impl ItemTableDelegate {
             texts,
             prices: Prices::default(),
             layout,
-            page: 0,
             columns: Vec::new(),
             table_width: 1200.0,
         };
@@ -465,7 +449,6 @@ impl ItemTableDelegate {
             return;
         };
         self.layout.sort = next_sort(self.layout.sort, column);
-        self.page = 0;
         self.resort();
         self.app_state.read(cx).update_settings(SettingsPatch {
             item_table_sort: Some(self.layout.sort),
@@ -488,9 +471,6 @@ impl ItemTableDelegate {
         self.texts = texts;
         self.prices = prices;
         self.layout = layout;
-        self.page = self
-            .page
-            .min(page_count(self.rows.len(), self.layout.page_size) - 1);
         self.resort();
     }
 
@@ -505,14 +485,9 @@ impl ItemTableDelegate {
         self.build_columns();
     }
 
-    /// The rows on the current page, as indices into `rows`.
-    fn page_rows(&self) -> Range<usize> {
-        page_rows(self.rows.len(), self.page, self.layout.page_size)
-    }
-
-    /// The row shown at `row_ix` of the current page.
+    /// The row shown at `row_ix`.
     fn row(&self, row_ix: usize) -> Option<&ItemRow> {
-        self.rows.get(self.page_rows().start + row_ix)
+        self.rows.get(row_ix)
     }
 
     pub(super) fn row_keys(&self) -> Vec<String> {
@@ -537,7 +512,7 @@ impl TableDelegate for ItemTableDelegate {
     }
 
     fn rows_count(&self, _cx: &App) -> usize {
-        self.page_rows().len()
+        self.rows.len()
     }
 
     fn column(&self, col_ix: usize, _cx: &App) -> Column {
@@ -593,6 +568,7 @@ impl TableDelegate for ItemTableDelegate {
                 .on_click(cx.listener(move |table, _, _, cx| {
                     table.delegate_mut().sort_by(col_ix, cx);
                     table.refresh(cx);
+                    table.scroll_to_row(0, cx);
                     cx.notify();
                 }))
             })
@@ -647,12 +623,9 @@ impl TableDelegate for ItemTableDelegate {
                 .unwrap_or_default(),
             ItemColumn::Price => self.format_amount(row.price),
             ItemColumn::Total => self.format_amount(row.total),
-            ItemColumn::Cumulative => self.format_amount(
-                self.cumulative
-                    .get(self.page_rows().start + row_ix)
-                    .copied()
-                    .unwrap_or_default(),
-            ),
+            ItemColumn::Cumulative => {
+                self.format_amount(self.cumulative.get(row_ix).copied().unwrap_or_default())
+            }
         };
         Some(text.into())
     }
@@ -975,16 +948,6 @@ mod tests {
         let sort = next_sort(sort, ItemColumn::Name);
         assert_eq!(sort.column, ItemColumn::Name);
         assert!(!sort.descending);
-    }
-
-    #[test]
-    fn f11_pages_hold_page_size_rows() {
-        assert_eq!(page_count(0, 25), 1);
-        assert_eq!(page_count(51, 25), 3);
-        assert_eq!(page_rows(51, 0, 25), 0..25);
-        assert_eq!(page_rows(51, 2, 25), 50..51);
-        assert_eq!(page_rows(51, 3, 25), 51..51);
-        assert_eq!(page_rows(0, 0, 5), 0..0);
     }
 
     #[test]

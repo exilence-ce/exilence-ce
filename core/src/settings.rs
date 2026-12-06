@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use domain::pricing::PricingOptions;
 use ipc::command::SettingsPatch;
-use ipc::slices::{ITEM_TABLE_PAGE_SIZES, Settings};
-use ipc::{Field, IpcError, MessageKey};
+use ipc::slices::Settings;
+use ipc::{IpcError, MessageKey};
 use serde_json::{Map, Value};
 use sqlx::SqlitePool;
 
@@ -97,12 +97,6 @@ pub fn validate(patch: &SettingsPatch) -> Result<(), IpcError> {
         if !number.range.contains(&value) || off_step {
             return Err(out_of_range(number.field));
         }
-    }
-    if patch
-        .item_table_page_size
-        .is_some_and(|s| !ITEM_TABLE_PAGE_SIZES.contains(&s))
-    {
-        return Err(out_of_range(Field::ItemTablePageSize));
     }
     Ok(())
 }

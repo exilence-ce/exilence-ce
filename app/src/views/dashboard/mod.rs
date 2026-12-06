@@ -20,7 +20,7 @@ use gpui_kit::{
 use ipc::command::SettingsPatch;
 use ipc::currency;
 use ipc::links as allowed_links;
-use ipc::slices::{Currency, ITEM_TABLE_PAGE_SIZES, ItemColumn, Prices, TimeSpan};
+use ipc::slices::{Currency, ItemColumn, Prices, TimeSpan};
 use ipc::{Locale, Message, MessageKey};
 
 use crate::core_call;
@@ -37,7 +37,7 @@ pub(crate) mod sparkline;
 
 use item_table::{
     ItemTableDelegate, TableLayout, TableMode, TableTexts, column_spec, filter_rows,
-    hidden_columns, page_count, page_rows, preset_label, toggle_column,
+    hidden_columns, preset_label, toggle_column,
 };
 use sparkline::{rgb_white, series_sparkline_data, sparkline_with_tooltip};
 
@@ -62,6 +62,9 @@ pub struct DashboardView {
     excluded_tabs: HashSet<u32>,
     last_table_width: f32,
     last_ui_scale: u32,
+    /// The Profile whose items the table shows; another one scrolls it back
+    /// to the top.
+    table_profile: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -108,7 +111,7 @@ impl DashboardView {
         });
         let sub_input = cx.subscribe(&search_input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                this.show_first_page(cx);
+                this.show_from_top(cx);
             }
         });
         let sub_table = cx.subscribe(&table_state, |this, _, event: &TableEvent, cx| {
@@ -128,6 +131,7 @@ impl DashboardView {
             excluded_tabs: HashSet::new(),
             last_table_width: 0.0,
             last_ui_scale: theme::ui_scale_pct(),
+            table_profile: None,
             _subscriptions: vec![sub_state, sub_input, sub_table],
         };
         this.sync_table(cx);
@@ -181,7 +185,7 @@ impl DashboardView {
 
     fn sync_table(&mut self, cx: &mut Context<Self>) {
         let filter_text = self.search_input.read(cx).value().to_string();
-        let (rows, tabs, currency, texts, prices, layout) = {
+        let (rows, tabs, currency, texts, prices, layout, profile) = {
             let state = self.app_state.read(cx);
             let mode = self.table_mode(state);
             let source = if mode == TableMode::Comparison {
@@ -206,30 +210,28 @@ impl DashboardView {
                 TableTexts::new(&state.locale, state.ui.slices.settings.currency),
                 state.ui.slices.prices.clone(),
                 TableLayout::new(&state.ui.slices.settings, mode),
+                state.ui.slices.profiles.active_profile_id.clone(),
             )
         };
+        let switched = profile != self.table_profile;
+        self.table_profile = profile;
         self.table_state.update(cx, |table, cx| {
             table
                 .delegate_mut()
                 .set_data(rows, tabs, currency, texts, prices, layout);
             table.refresh(cx);
+            if switched {
+                table.scroll_to_row(0, cx);
+            }
         });
     }
 
-    /// Shows page `page` of the item table, counted from 0.
-    fn show_page(&mut self, page: usize, cx: &mut Context<Self>) {
-        self.table_state.update(cx, |table, cx| {
-            table.delegate_mut().page = page;
-            table.refresh(cx);
-            table.scroll_to_row(0, cx);
-        });
-        cx.notify();
-    }
-
-    /// Refilters the rows and shows their first page.
-    fn show_first_page(&mut self, cx: &mut Context<Self>) {
+    /// Refilters the rows and scrolls the table back to its first row.
+    fn show_from_top(&mut self, cx: &mut Context<Self>) {
         self.sync_table(cx);
-        self.show_page(0, cx);
+        self.table_state
+            .update(cx, |table, cx| table.scroll_to_row(0, cx));
+        cx.notify();
     }
 
     /// Remembers the width of each column the user resized.
@@ -832,7 +834,7 @@ impl DashboardView {
                                             if !this.excluded_tabs.remove(&tab_idx_u32) {
                                                 this.excluded_tabs.insert(tab_idx_u32);
                                             }
-                                            this.show_first_page(cx);
+                                            this.show_from_top(cx);
                                         });
                                     }),
                             );
@@ -915,7 +917,7 @@ impl DashboardView {
                                                         .icon(Material::Update)
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.comparison_mode = false;
-                                                            this.show_first_page(cx);
+                                                            this.show_from_top(cx);
                                                         }));
                                                     if !comparison {
                                                         btn.secondary()
@@ -930,7 +932,7 @@ impl DashboardView {
                                                         .icon(Material::Compare)
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.comparison_mode = true;
-                                                            this.show_first_page(cx);
+                                                            this.show_from_top(cx);
                                                         }));
                                                     if comparison {
                                                         btn.secondary()
@@ -1051,106 +1053,10 @@ impl DashboardView {
                                                 .bordered(false),
                                         ),
                                 )
-                                .child(self.render_pager(cx))
                                 .into_any_element()
                         }),
                 )
             })
-    }
-
-    /// Rows per page, the rows shown and page navigation, below the table.
-    fn render_pager(&self, cx: &Context<Self>) -> gpui_kit::Div {
-        let (rows, page, page_size) = {
-            let del = self.table_state.read(cx).delegate();
-            (del.rows.len(), del.page, del.layout.page_size)
-        };
-        let last_page = page_count(rows, page_size) - 1;
-        let shown = page_rows(rows, page, page_size);
-        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
-        let locale = &self.app_state.read(cx).locale;
-        let range_text = locale.text(
-            &Message::new(MessageKey::ItemTablePage)
-                .arg("from", count(shown.start + 1))
-                .arg("to", count(shown.end))
-                .arg("count", count(rows)),
-        );
-        let nav = [
-            (
-                "page-first",
-                Material::FirstPage,
-                MessageKey::ItemTableFirstPage,
-                0,
-                page == 0,
-            ),
-            (
-                "page-previous",
-                Material::ChevronLeft,
-                MessageKey::ItemTablePreviousPage,
-                page.saturating_sub(1),
-                page == 0,
-            ),
-            (
-                "page-next",
-                Material::ChevronRight,
-                MessageKey::ItemTableNextPage,
-                (page + 1).min(last_page),
-                page == last_page,
-            ),
-            (
-                "page-last",
-                Material::LastPage,
-                MessageKey::ItemTableLastPage,
-                last_page,
-                page == last_page,
-            ),
-        ]
-        .map(|(id, icon, tooltip, target, disabled)| {
-            Button::new(id)
-                .ghost()
-                .xsmall()
-                .icon(icon)
-                .tooltip(locale.key(tooltip))
-                .disabled_or_pointer(disabled)
-                .on_click(cx.listener(move |this, _, _, cx| this.show_page(target, cx)))
-        });
-        let mut sizes = h_flex().gap_1().items_center();
-        for size in ITEM_TABLE_PAGE_SIZES {
-            let btn = Button::new(("page-size", size as usize))
-                .cursor_pointer()
-                .xsmall()
-                .label(size.to_string())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.app_state.read(cx).update_settings(SettingsPatch {
-                        item_table_page_size: Some(size),
-                        ..SettingsPatch::default()
-                    });
-                    this.show_page(0, cx);
-                }));
-            sizes = sizes.child(if size == page_size {
-                btn.primary()
-            } else {
-                btn.ghost()
-            });
-        }
-        h_flex()
-            .px_4()
-            .py_1()
-            .gap_4()
-            .justify_end()
-            .items_center()
-            .border_t_1()
-            .border_color(theme::border_subtle())
-            .text_xs()
-            .text_color(theme::text_secondary())
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(locale.key(MessageKey::ItemTableRowsPerPage))
-                    .child(sizes),
-            )
-            .child(range_text)
-            .child(h_flex().gap_1().children(nav))
     }
 }
 

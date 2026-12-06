@@ -67,9 +67,6 @@ pub struct SettingsPatch {
     pub item_table_sort: Option<ItemTableSort>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_table_column_widths: Option<BTreeMap<ItemColumn, u32>>,
-    /// One of [`crate::slices::ITEM_TABLE_PAGE_SIZES`].
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub item_table_page_size: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_table_presets: Option<Vec<ColumnPreset>>,
     #[serde(skip_serializing_if = "Option::is_none")]
