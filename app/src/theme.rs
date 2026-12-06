@@ -170,7 +170,6 @@ struct Palette {
     paper: Hsla,
     popover_bg: Hsla,
     modal_bg: Hsla,
-    modal_field_bg: Hsla,
     input: Hsla,
     input_bg: Option<Hsla>,
     widget_bg: Hsla,
@@ -201,7 +200,6 @@ impl Palette {
                     paper: rgb(PAPER_HEX).into(),
                     popover_bg: rgb(POPOVER_BG_HEX).into(),
                     modal_bg: rgb(PAPER_HEX).into(),
-                    modal_field_bg: background,
                     input: rgba(0xffffff38).into(),
                     input_bg: Some(background),
                     widget_bg: rgb(WIDGET_BG_HEX).into(),
@@ -234,7 +232,6 @@ impl Palette {
                     paper: glass(0x18181e, 0x66, pct),
                     popover_bg: rgb(MC_POPOVER_BG_HEX).into(),
                     modal_bg: rgb(0x1c1c21).into(),
-                    modal_field_bg: rgb(0x131317).into(),
                     input: rgba(0xebebeb38).into(),
                     input_bg: None,
                     widget_bg: glass(0x121216, 0x52, pct),
@@ -400,19 +397,14 @@ pub fn modal_bg() -> Hsla {
     active(|p| p.modal_bg)
 }
 
-/// Opaque field-box surface inside modals so inputs and selects contrast clearly.
-pub fn modal_field_bg() -> Hsla {
-    active(|p| p.modal_field_bg)
-}
-
 /// Darker recessed fill for text inputs in Exilence Dark; `None` keeps Modern Dark's default.
 pub fn input_bg() -> Option<Hsla> {
     active(|p| p.input_bg)
 }
 
-/// Dark scrim behind open modals.
+/// Dark scrim behind open modals: MUI's half-black backdrop.
 pub fn modal_backdrop() -> Hsla {
-    rgba(0x000000b8).into()
+    rgba(0x00000080).into()
 }
 
 pub fn widget_bg() -> Hsla {
@@ -520,7 +512,6 @@ mod tests {
         assert_eq!(modern.background, rgba(0x0b0b0e47).into());
         assert_eq!(modern.pane_bg, rgba(0x00000000).into());
         assert_eq!(modern.modal_bg.a, 1.0);
-        assert_eq!(modern.modal_field_bg.a, 1.0);
         assert_eq!(modern.input_bg, None);
         assert_eq!(modern.primary_light, rgb(PRIMARY_LIGHT_HEX).into());
         assert_eq!(modern.backdrop(), WindowBackgroundAppearance::Blurred);

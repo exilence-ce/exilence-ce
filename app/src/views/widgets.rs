@@ -1,16 +1,11 @@
-//! Elements several views share: a modal's backdrop and card, a dropdown,
-//! and the pointer over a control a click works on.
+//! Elements several views share: a modal's backdrop and card, a menu and
+//! its options, and the pointer over a control a click works on.
 
-use std::rc::Rc;
-
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::popover::Popover;
-use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Selectable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, App, Div, ElementId, InteractiveElement as _, MouseButton, ParentElement as _,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled, Window, div, rgba,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, MouseButton, RenderOnce,
+    Stateful, StyleRefinement, Styled, ViewElement, Window, div, relative, rgba,
 };
 
 use crate::theme::{self, ui_px};
@@ -29,6 +24,52 @@ pub trait PointerExt: Disableable + Styled + Sized {
 }
 
 impl<T: Disableable + Styled> PointerExt for T {}
+
+/// A popover trigger drawn from whether its popup is open, for a trigger
+/// that changes its look while open (a select's caret and outline).
+pub struct OpenTrigger {
+    open: bool,
+    build: Box<dyn FnOnce(bool) -> AnyElement>,
+}
+
+impl OpenTrigger {
+    pub fn new(build: impl FnOnce(bool) -> AnyElement + 'static) -> Self {
+        Self {
+            open: false,
+            build: Box::new(build),
+        }
+    }
+}
+
+impl Selectable for OpenTrigger {
+    fn selected(mut self, selected: bool) -> Self {
+        self.open = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.open
+    }
+}
+
+impl RenderOnce for OpenTrigger {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        (self.build)(self.open)
+    }
+}
+
+impl IntoElement for OpenTrigger {
+    type Element = ViewElement<Self>;
+
+    fn into_element(self) -> Self::Element {
+        ViewElement::new(self)
+    }
+}
+
+/// The style that makes a popover's trigger fill its row.
+pub fn full_width() -> StyleRefinement {
+    StyleRefinement::default().w_full()
+}
 
 /// The dimmed layer over the whole window that centres a modal. It takes
 /// every click, so nothing behind the modal reacts.
@@ -57,75 +98,39 @@ pub fn modal_card() -> Div {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-/// What picking a [`Choice`] does.
-pub type OnPick = Rc<dyn Fn(&mut Window, &mut App)>;
-
-/// One choice of a [`dropdown`].
-#[derive(Clone)]
-pub struct Choice {
-    pub label: SharedString,
-    /// Whether it is the current choice, which is highlighted.
-    pub active: bool,
-    /// Runs when the user picks it.
-    pub on_pick: OnPick,
+/// Legacy's MUI menu: the panel a select's options open in.
+pub fn menu_panel() -> Div {
+    v_flex()
+        .py_2()
+        .bg(theme::popover_bg())
+        .rounded(ui_px(4.))
+        .shadow_lg()
 }
 
-/// A button showing `selected` that opens a list of `choices` below it, at
-/// most 220 px tall. Picking a choice runs its `on_pick` and closes the list.
-pub fn dropdown(
-    id: &'static str,
-    selected: impl Into<SharedString>,
-    choices: Vec<Choice>,
-) -> Popover {
-    Popover::new(id)
-        .anchor(Anchor::TopCenter)
-        .offset(ui_px(14.))
-        .shadow_lg()
-        .trigger(
-            Button::new(SharedString::from(format!("{id}-btn")))
-                .cursor_pointer()
-                .ghost()
-                .small()
-                .w_full()
-                .label(selected)
-                .dropdown_caret(true),
-        )
-        .content(move |_, _, cx| {
-            let popover = cx.entity();
-            let option_id = SharedString::from(format!("{id}-opt"));
-            let list =
-                v_flex()
-                    .min_w(ui_px(384.))
-                    .gap_1()
-                    .children(choices.iter().enumerate().map(|(ix, choice)| {
-                        let on_pick = Rc::clone(&choice.on_pick);
-                        let popover = popover.clone();
-                        h_flex()
-                            .id((option_id.clone(), ix))
-                            .w_full()
-                            .px_3()
-                            .py_1p5()
-                            .rounded_sm()
-                            .items_center()
-                            .justify_start()
-                            .cursor_pointer()
-                            .when(choice.active, |row| {
-                                row.bg(theme::nav_active_bg())
-                                    .border_l_2()
-                                    .border_color(theme::primary_light())
-                            })
-                            .when(!choice.active, |row| row.hover(|s| s.bg(rgba(0xffffff14))))
-                            .child(div().text_sm().truncate().child(choice.label.clone()))
-                            .on_click(move |_, window, cx| {
-                                on_pick(window, cx);
-                                popover.update(cx, |p, cx| p.dismiss(window, cx));
-                            })
-                    }));
-            div()
-                .id(SharedString::from(format!("{id}-scroll")))
-                .max_h(ui_px(220.))
-                .pr_2()
-                .child(list)
-                .overflow_y_scrollbar()
+/// One option of a [`menu_panel`]: a full-width MUI menu item. The chosen
+/// one is tinted and barred on its left; the others light up under the
+/// pointer.
+pub fn menu_row(id: impl Into<ElementId>, chosen: bool) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .w_full()
+        .px_4()
+        .py_1p5()
+        .gap_2()
+        .items_center()
+        .cursor_pointer()
+        .text_base()
+        .line_height(relative(1.5))
+        .whitespace_nowrap()
+        .border_l_2()
+        .map(|row| {
+            if chosen {
+                row.bg(theme::nav_active_bg())
+                    .border_color(theme::primary_light())
+            } else {
+                // The bar's room stays, unseen, so every option lines up.
+                row.border_color(rgba(0x00000000))
+                    .hover(|s| s.bg(rgba(0xffffff14)))
+            }
         })
 }

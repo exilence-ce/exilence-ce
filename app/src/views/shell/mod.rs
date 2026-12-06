@@ -21,7 +21,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyWindowHandle, AppContext as _, Context, Entity, InteractiveElement as _,
     IntoElement, ObjectFit, ParentElement as _, Render, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Subscription, Window, div, img, px, rgb, rgba,
+    Styled as _, StyledImage as _, Subscription, Window, div, img, px, radians, rgb, rgba,
 };
 use ipc::command::{IssueTemplate, SettingsPatch};
 use ipc::links as allowed_links;
@@ -43,7 +43,7 @@ use crate::views::settings::SettingsView;
 use crate::views::snapshots::SnapshotsView;
 use crate::views::tour::{self, TourEvent, TourStep, TourView};
 use crate::views::widgets::PointerExt as _;
-use crate::views::widgets::modal_backdrop;
+use crate::views::widgets::{OpenTrigger, menu_panel, menu_row, modal_backdrop};
 use dialogs::{Dialog, InfoModal};
 use layout::{DrawerMotion, GROUP_DRAWER_WIDTH, ShellLayout};
 use toasts::ToastsView;
@@ -605,18 +605,27 @@ impl ShellView {
         let edit_label = locale.key(MessageKey::ProfileEdit);
         let create_label = locale.key(MessageKey::ProfileCreate);
 
+        // Legacy's standard select: an underlined field with no fill, its
+        // caret flipping while the menu is open; the menu opens right under
+        // it, at least as wide, its options MUI menu items.
+        let tooltip = locale.key(MessageKey::ProfileSwitcher);
+        let disabled = busy || profile_items.is_empty();
         let switcher = Popover::new("profile-switcher-popover")
-            .anchor(Anchor::TopCenter)
-            .offset(ui_px(8.))
-            .trigger(
+            .anchor(Anchor::TopLeft)
+            .offset(px(0.))
+            .appearance(false)
+            .trigger(OpenTrigger::new(move |open| {
                 Button::new("profile-switcher-trigger")
                     .ghost()
                     .small()
-                    .min_w(ui_px(150.))
-                    .tooltip(locale.key(MessageKey::ProfileSwitcher))
-                    .disabled_or_pointer(busy || profile_items.is_empty())
-                    .border_b_1()
-                    .border_color(rgba(0xffffffb3))
+                    .min_w(ui_px(160.))
+                    .max_w(ui_px(240.))
+                    .px_0()
+                    .bg(rgba(0x00000000))
+                    .tooltip(tooltip)
+                    .disabled_or_pointer(disabled)
+                    .when(open, |b| b.border_b_2().border_color(rgb(0xffffff)))
+                    .when(!open, |b| b.border_b_1().border_color(rgba(0xffffffb3)))
                     .rounded_none()
                     .child(
                         h_flex()
@@ -624,35 +633,26 @@ impl ShellView {
                             .justify_between()
                             .items_center()
                             .gap_2()
-                            .child(active_name)
-                            .child(Icon::new(Material::ArrowDropDown)),
-                    ),
-            )
+                            .child(div().min_w_0().truncate().child(active_name))
+                            .child(
+                                Icon::new(Material::ArrowDropDown)
+                                    .size(ui_px(24.))
+                                    .when(open, |icon| icon.rotate(radians(std::f32::consts::PI))),
+                            ),
+                    )
+                    .into_any_element()
+            }))
             .content(move |_, _, cx| {
                 let popover = cx.entity();
-                let mut list = v_flex().min_w(ui_px(180.)).gap_1();
-                for (idx, (id, name)) in profile_items.iter().enumerate() {
-                    let is_active = active_id.as_deref() == Some(id.as_str());
-                    let id = id.clone();
-                    let state = switch_state.clone();
-                    let popover = popover.clone();
-                    list = list.child(
-                        h_flex()
-                            .id(("profile-opt", idx))
-                            .w_full()
-                            .px_3()
-                            .py_1p5()
-                            .rounded_sm()
-                            .items_center()
-                            .justify_start()
-                            .cursor_pointer()
-                            .when(is_active, |row| {
-                                row.bg(theme::nav_active_bg())
-                                    .border_l_2()
-                                    .border_color(theme::primary_light())
-                            })
-                            .when(!is_active, |row| row.hover(|s| s.bg(rgba(0xffffff14))))
-                            .child(div().text_sm().truncate().child(name.clone()))
+                menu_panel()
+                    .min_w(ui_px(160.))
+                    .children(profile_items.iter().enumerate().map(|(idx, (id, name))| {
+                        let is_active = active_id.as_deref() == Some(id.as_str());
+                        let id = id.clone();
+                        let state = switch_state.clone();
+                        let popover = popover.clone();
+                        menu_row(("profile-opt", idx), is_active)
+                            .child(name.clone())
                             .on_click(move |_, window, cx| {
                                 let core = Arc::clone(&state.read(cx).core);
                                 let id = id.clone();
@@ -660,10 +660,8 @@ impl ShellView {
                                     profiles::set_active(&core, id).await
                                 });
                                 popover.update(cx, |p, cx| p.dismiss(window, cx));
-                            }),
-                    );
-                }
-                list
+                            })
+                    }))
             });
 
         let remove_id = snap.active_profile_id.clone();

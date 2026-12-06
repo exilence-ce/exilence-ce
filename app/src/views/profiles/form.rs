@@ -121,6 +121,10 @@ impl ProfileForm {
         }
     }
 
+    pub fn clear_tabs(&mut self) {
+        self.tabs.clear();
+    }
+
     /// Picks a character, or none, which turns both include options off.
     pub fn pick_character(&mut self, character: Option<String>) {
         if character.is_none() {
