@@ -3,7 +3,7 @@
 
 use exilence_core::profiles;
 use ipc::IpcError;
-use ipc::command::{NewProfile, ProfileOptions};
+use ipc::command::{NewProfile, ProfileOptions, StashTab};
 use ipc::slices::Profile;
 
 /// From this many stash tabs on, the form warns that Snapshots take longer.
@@ -156,6 +156,20 @@ impl ProfileForm {
             .is_some_and(|options| options.characters.is_empty())
     }
 
+    /// The league's stash tabs the picker lists for `query`: those whose
+    /// legacy option label, `name (id: …)`, contains it, ignoring case.
+    pub fn shown_tabs(&self, query: &str) -> impl Iterator<Item = &StashTab> {
+        let query = query.to_lowercase();
+        self.options
+            .iter()
+            .flat_map(|options| &options.stash_tabs)
+            .filter(move |tab| {
+                format!("{} (id: {})", tab.name, tab.id)
+                    .to_lowercase()
+                    .contains(&query)
+            })
+    }
+
     /// The Profile to save with `name`, as the core accepts it.
     pub fn submission(&self, name: &str) -> Result<NewProfile, IpcError> {
         let profile = NewProfile {
@@ -306,5 +320,25 @@ mod tests {
         assert!(form.many_tabs());
         form.toggle_tab("t1");
         assert_eq!(form.tabs(), ["t2", "t3", "t4", "t5"]);
+    }
+
+    #[test]
+    fn f2_typing_filters_the_stash_tabs_by_name_or_id_ignoring_case() {
+        let tab = |id: &str, name: &str| StashTab {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            index: 0,
+            colour: None,
+        };
+        let mut form = ProfileForm::create(&ninja());
+        let mut loaded = options("Settlers", &["Exile"]);
+        loaded.stash_tabs = vec![tab("a1", "Currency"), tab("b2", "Maps"), tab("c3", "Dump")];
+        form.options_loaded(loaded, &ninja());
+        let ids =
+            |query: &str| -> Vec<String> { form.shown_tabs(query).map(|t| t.id.clone()).collect() };
+        assert_eq!(ids(""), ["a1", "b2", "c3"]);
+        assert_eq!(ids("MAP"), ["b2"]);
+        assert_eq!(ids("c3"), ["c3"]);
+        assert!(ids("Uniques").is_empty());
     }
 }

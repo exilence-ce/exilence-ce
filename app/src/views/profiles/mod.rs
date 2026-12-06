@@ -9,16 +9,19 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use exilence_core::profiles;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{
+    Backspace, Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp,
+};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, AppContext as _, Context, Entity, EventEmitter, Focusable as _, Hsla,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, relative, rgb, rgba,
+    Action, Anchor, AnyElement, App, AppContext as _, Context, Entity, EventEmitter,
+    Focusable as _, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, relative, rgb, rgba,
 };
 use ipc::slices::Profile;
 use ipc::{Field, IpcError, MessageKey};
@@ -27,7 +30,7 @@ use crate::core_call::CoreCall;
 use crate::icons::Material;
 use crate::state::AppState;
 use crate::theme::{self, ui_px};
-use crate::views::widgets::{OpenTrigger, full_width, menu_panel, menu_row, modal_card};
+use crate::views::widgets::{OpenTrigger, full_width, menu_item, menu_panel, modal_card};
 use fields::{
     Choice, FIELD_GROUP, FIELD_WIDTH, Look, caret, checkbox, contained_button, helper_text,
     outlined, select, text_button,
@@ -87,19 +90,30 @@ pub struct ProfilesView {
     app_state: Entity<AppState>,
     form: ProfileForm,
     name_input: Entity<InputState>,
+    /// What the user typed into the stash tab picker to filter its list.
+    tab_query: Entity<InputState>,
+    /// Whether the stash tab list is open.
+    tabs_open: bool,
+    /// The listed tab the arrow keys point at.
+    tab_highlight: Option<usize>,
+    tab_scroll: ScrollHandle,
     loading_options: CoreCall,
     saving: CoreCall,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl ProfilesView {
     /// Creates `ProfilesView` subscribed to `app_state`.
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let placeholder = app_state
-            .read(cx)
-            .locale
-            .key(MessageKey::ProfileNamePlaceholder);
+        let (placeholder, tabs_placeholder) = {
+            let locale = &app_state.read(cx).locale;
+            (
+                locale.key(MessageKey::ProfileNamePlaceholder),
+                locale.key(MessageKey::ProfileStashTabsPlaceholder),
+            )
+        };
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let tab_query = cx.new(|cx| InputState::new(window, cx).placeholder(tabs_placeholder));
         let _subscriptions = [
             cx.observe(&app_state, |_, _, cx| cx.notify()),
             cx.subscribe(&name_input, |_, _, event: &InputEvent, cx| {
@@ -111,11 +125,33 @@ impl ProfilesView {
                     cx.notify();
                 }
             }),
+            cx.subscribe_in(&tab_query, window, |this, input, event, window, cx| {
+                match event {
+                    // Typing opens the list on the tabs it matches.
+                    InputEvent::Change => {
+                        this.tab_highlight = None;
+                        if !input.read(cx).value().is_empty() {
+                            this.tabs_open = true;
+                        }
+                        cx.notify();
+                    }
+                    // Leaving the field closes the list and forgets the text.
+                    InputEvent::Blur => {
+                        this.set_tabs_open(false, cx);
+                        this.clear_tab_query(window, cx);
+                    }
+                    _ => {}
+                }
+            }),
         ];
         Self {
             app_state,
             form: ProfileForm::default(),
             name_input,
+            tab_query,
+            tabs_open: false,
+            tab_highlight: None,
+            tab_scroll: ScrollHandle::new(),
             loading_options: CoreCall::default(),
             saving: CoreCall::default(),
             _subscriptions,
@@ -150,9 +186,80 @@ impl ProfilesView {
         self.name_input.update(cx, |input, cx| {
             input.set_value(name, window, cx);
         });
+        self.set_tabs_open(false, cx);
+        self.clear_tab_query(window, cx);
         let league = Some(self.form.league().to_owned()).filter(|league| !league.is_empty());
         self.load_options(league, cx);
         cx.notify();
+    }
+
+    /// Opens or closes the stash tab list.
+    fn set_tabs_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.tabs_open = open;
+        self.tab_highlight = None;
+        cx.notify();
+    }
+
+    fn clear_tab_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab_query
+            .update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
+    /// Picks or drops the tab `id` from the list and forgets what was typed,
+    /// as legacy's Autocomplete.
+    fn toggle_listed_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.form.toggle_tab(id);
+        self.clear_tab_query(window, cx);
+        cx.notify();
+    }
+
+    /// The stash tab picker's keys, as legacy's: the arrows move through the
+    /// list (opening it), Enter toggles the tab they point at, Escape closes
+    /// the list, Backspace with nothing typed drops the last tab. Whether it
+    /// took `key` from the field's input.
+    fn tab_key(&mut self, key: PickerKey, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let query = self.tab_query.read(cx).value().to_string();
+        match key {
+            PickerKey::Down | PickerKey::Up => {
+                self.tabs_open = true;
+                let count = self.form.shown_tabs(&query).count();
+                if count > 0 {
+                    let down = key == PickerKey::Down;
+                    let at = self
+                        .tab_highlight
+                        .map_or(if down { 0 } else { count - 1 }, |at| {
+                            (at + if down { 1 } else { count - 1 }) % count
+                        });
+                    self.tab_highlight = Some(at);
+                    self.tab_scroll.scroll_to_item(at);
+                }
+                cx.notify();
+                true
+            }
+            PickerKey::Enter => {
+                let tab = self
+                    .tab_highlight
+                    .filter(|_| self.tabs_open)
+                    .and_then(|at| self.form.shown_tabs(&query).nth(at))
+                    .map(|tab| tab.id.clone());
+                tab.is_some_and(|id| {
+                    self.toggle_listed_tab(&id, window, cx);
+                    true
+                })
+            }
+            PickerKey::Escape if self.tabs_open => {
+                self.set_tabs_open(false, cx);
+                true
+            }
+            PickerKey::Backspace if query.is_empty() => {
+                if let Some(last) = self.form.tabs().last().cloned() {
+                    self.form.toggle_tab(&last);
+                    cx.notify();
+                }
+                false
+            }
+            PickerKey::Escape | PickerKey::Backspace => false,
+        }
     }
 
     /// Closes the dialog without saving.
@@ -277,28 +384,25 @@ impl ProfilesView {
 
     /// Legacy's stash tab picker (an MUI Autocomplete): the chosen tabs as
     /// chips bordered in their colour, two of them while the list is closed;
-    /// a click on a tab in the list toggles it and the list stays open.
-    fn render_tabs_field(
-        &self,
-        tabs: &[ipc::command::StashTab],
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::Div {
-        let (label, placeholder, none, loading, many_tabs) = {
+    /// typing filters the league's tabs, a click on one toggles it and the
+    /// list stays open.
+    fn render_tabs_field(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let (label, none, loading, many_tabs) = {
             let locale = &self.app_state.read(cx).locale;
             (
                 locale.key(MessageKey::ProfileStashTabs),
-                locale.key(MessageKey::ProfileStashTabsPlaceholder),
                 locale.key(MessageKey::ProfileStashTabsNone),
                 locale.key(MessageKey::ProfileOptionsLoading),
                 locale.key(MessageKey::ProfileStashTabsWarning),
             )
         };
+        let options = self.form.options();
         let chosen: Vec<(String, String, Hsla)> = self
             .form
             .tabs()
             .iter()
             .map(|id| {
-                let tab = tabs.iter().find(|tab| tab.id == *id);
+                let tab = options.and_then(|o| o.stash_tabs.iter().find(|tab| tab.id == *id));
                 (
                     id.clone(),
                     tab.map_or_else(|| id.clone(), |tab| tab.name.clone()),
@@ -306,9 +410,17 @@ impl ProfilesView {
                 )
             })
             .collect();
-        let all_tabs = tabs.to_vec();
+        let shown: Vec<_> = self
+            .form
+            .shown_tabs(&self.tab_query.read(cx).value())
+            .cloned()
+            .collect();
         let chosen_ids = self.form.tabs().to_vec();
+        let highlight = self.tab_highlight;
         let busy = self.loading_options.is_busy();
+        let query = self.tab_query.clone();
+        let query_focus = self.tab_query.read(cx).focus_handle(cx);
+        let scroll = self.tab_scroll.clone();
         let view = cx.entity();
 
         let picker = Popover::new("prof-tabs-pop")
@@ -316,6 +428,15 @@ impl ProfilesView {
             .offset(ui_px(2.))
             .appearance(false)
             .trigger_style(full_width())
+            // Opening the list puts the typing in the field.
+            .track_focus(&query_focus)
+            .open(self.tabs_open)
+            .on_open_change({
+                let view = view.clone();
+                move |open, _, cx| {
+                    view.update(cx, |this, cx| this.set_tabs_open(*open, cx));
+                }
+            })
             .trigger(OpenTrigger::new({
                 let view = view.clone();
                 move |open| {
@@ -330,13 +451,20 @@ impl ProfilesView {
                         .flex_wrap()
                         .p(ui_px(9.))
                         .pr(ui_px(65.))
-                        .cursor_pointer()
+                        .cursor_text()
+                        // Ahead of the input, which binds these keys too.
+                        .capture_action(picker_key::<MoveDown>(&view, PickerKey::Down))
+                        .capture_action(picker_key::<MoveUp>(&view, PickerKey::Up))
+                        .capture_action(picker_key::<Enter>(&view, PickerKey::Enter))
+                        .capture_action(picker_key::<Escape>(&view, PickerKey::Escape))
+                        .capture_action(picker_key::<Backspace>(&view, PickerKey::Backspace))
                         .children(chosen.into_iter().take(limit).map(|(id, name, colour)| {
                             let view = view.clone();
                             tab_chip(name, colour).child(
                                 div()
                                     .ml(ui_px(-6.))
                                     .mr(ui_px(5.))
+                                    .cursor_pointer()
                                     .child(
                                         Icon::new(Material::Cancel)
                                             .size(ui_px(22.))
@@ -355,17 +483,14 @@ impl ProfilesView {
                             field.child(div().m(ui_px(3.)).child(format!("+{more}")))
                         })
                         .child(
-                            div()
+                            Input::new(&query)
+                                .appearance(false)
                                 .flex_1()
                                 .min_w(ui_px(30.))
+                                .h(ui_px(38.))
                                 .pl(ui_px(5.))
                                 .pr(ui_px(4.))
-                                .py(ui_px(7.5))
-                                .text_base()
-                                .line_height(ui_px(23.))
-                                .truncate()
-                                .text_color(rgba(0xffffff80))
-                                .child(placeholder),
+                                .text_base(),
                         )
                         .child(
                             h_flex()
@@ -379,6 +504,7 @@ impl ProfilesView {
                                         div()
                                             .p(ui_px(4.))
                                             .rounded_full()
+                                            .cursor_pointer()
                                             .hover(|s| s.bg(rgba(0xffffff14)))
                                             // Shown under the pointer or while open, as MUI's.
                                             .when(!open, |clear| {
@@ -400,6 +526,7 @@ impl ProfilesView {
                                     div()
                                         .p(ui_px(2.))
                                         .rounded_full()
+                                        .cursor_pointer()
                                         .hover(|s| s.bg(rgba(0xffffff14)))
                                         .child(caret(open, false)),
                                 ),
@@ -416,15 +543,31 @@ impl ProfilesView {
                         .text_color(rgba(0xffffffb3))
                         .child(text.to_owned())
                 };
+                let list = div()
+                    .id("prof-tabs-scroll")
+                    .max_h(ui_px(320.))
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .vertical_scrollbar(&scroll)
+                    // A press in the list keeps the typing in the field, as
+                    // legacy's.
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
                 let list = if busy {
-                    div().child(empty(&loading))
-                } else if all_tabs.is_empty() {
-                    div().child(empty(&none))
+                    list.child(empty(&loading))
+                } else if shown.is_empty() {
+                    list.child(empty(&none))
                 } else {
-                    div().children(all_tabs.iter().enumerate().map(|(ix, tab)| {
+                    list.children(shown.iter().enumerate().map(|(ix, tab)| {
                         let tab_id = tab.id.clone();
-                        let view = view.clone();
-                        menu_row(("prof-tab-opt", ix), chosen_ids.contains(&tab.id))
+                        let click = view.clone();
+                        let pointer = view.clone();
+                        // The highlight is the hover too, as legacy's.
+                        menu_item(("prof-tab-opt", ix), chosen_ids.contains(&tab.id))
+                            .relative()
+                            // The tab the arrow keys or the pointer point at.
+                            .when(highlight == Some(ix), |row| {
+                                row.child(div().absolute().inset_0().bg(rgba(0xffffff14)))
+                            })
                             .child(
                                 div()
                                     .size(ui_px(14.))
@@ -434,21 +577,22 @@ impl ProfilesView {
                             )
                             .child(div().flex_1().min_w_0().truncate().child(tab.name.clone()))
                             .child(div().opacity(0.6).child(tab.index.to_string()))
-                            .on_click(move |_, _, cx| {
-                                view.update(cx, |this, cx| {
-                                    this.form.toggle_tab(&tab_id);
-                                    cx.notify();
+                            .on_mouse_move(move |_, _, cx| {
+                                pointer.update(cx, |this, cx| {
+                                    if this.tab_highlight != Some(ix) {
+                                        this.tab_highlight = Some(ix);
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                            .on_click(move |_, window, cx| {
+                                click.update(cx, |this, cx| {
+                                    this.toggle_listed_tab(&tab_id, window, cx);
                                 });
                             })
                     }))
                 };
-                menu_panel().w(ui_px(FIELD_WIDTH)).child(
-                    div()
-                        .id("prof-tabs-scroll")
-                        .max_h(ui_px(320.))
-                        .child(list)
-                        .overflow_y_scrollbar(),
-                )
+                menu_panel().w(ui_px(FIELD_WIDTH)).child(list)
             });
 
         v_flex().child(picker).when(self.form.many_tabs(), |field| {
@@ -653,7 +797,7 @@ impl Render for ProfilesView {
                             .child(name_field)
                             .child(self.render_price_league_field(&price_leagues, cx))
                             .child(self.render_league_field(&options.leagues, cx))
-                            .child(self.render_tabs_field(&options.stash_tabs, cx))
+                            .child(self.render_tabs_field(cx))
                             .child(self.render_character_field(&options.characters, cx)),
                     )
                     .child(
@@ -713,6 +857,30 @@ impl Render for ProfilesView {
 /// `limitTags`).
 const CLOSED_CHIPS: usize = 2;
 
+/// A key the stash tab picker takes from its field's input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PickerKey {
+    Down,
+    Up,
+    Enter,
+    Escape,
+    Backspace,
+}
+
+/// Hands the input's action `A` to the picker as `key`, and keeps it from
+/// the input when the picker took it.
+fn picker_key<A: Action>(
+    view: &Entity<ProfilesView>,
+    key: PickerKey,
+) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+    let view = view.clone();
+    move |_, window, cx| {
+        if view.update(cx, |this, cx| this.tab_key(key, window, cx)) {
+            cx.stop_propagation();
+        }
+    }
+}
+
 /// A required field's label: legacy's thin space and asterisk after it.
 fn required(label: &str) -> SharedString {
     format!("{label}\u{2009}*").into()
@@ -735,11 +903,103 @@ fn tab_chip(name: String, colour: Hsla) -> gpui_kit::Div {
 
 #[cfg(test)]
 mod tests {
+    use gpui::TestAppContext;
+    use ipc::command::{ProfileOptions, StashTab};
+
     use super::*;
+    use crate::test_support::{app_state, test_core};
 
     #[test]
     fn random_profile_name_generates_two_words() {
         let name = random_profile_name();
         assert_eq!(name.split_whitespace().count(), 2);
+    }
+
+    #[gpui::test]
+    fn f2_typing_and_keys_drive_the_stash_tab_picker(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let test = test_core();
+        let state = app_state(cx, &test.core);
+        let (view, cx) = cx.add_window_view(|window, cx| ProfilesView::new(state, window, cx));
+        let tab = |id: &str, name: &str| StashTab {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            index: 0,
+            colour: None,
+        };
+        view.update_in(cx, |view, window, cx| {
+            let ninja = ["Settlers".to_owned()];
+            view.form = ProfileForm::create(&ninja);
+            view.form.options_loaded(
+                ProfileOptions {
+                    league: Some("Settlers".to_owned()),
+                    leagues: vec!["Settlers".to_owned()],
+                    stash_tabs: vec![tab("a1", "Currency"), tab("b2", "Maps"), tab("c3", "Dump")],
+                    characters: vec!["Exile".to_owned()],
+                },
+                &ninja,
+            );
+            view.tab_query.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        cx.run_until_parked();
+        let picker = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |view, cx| {
+                (
+                    view.tabs_open,
+                    view.tab_query.read(cx).value().to_string(),
+                    view.form.tabs().to_vec(),
+                )
+            })
+        };
+
+        cx.simulate_input("map");
+        assert_eq!(
+            picker(cx),
+            (true, "map".to_owned(), vec![]),
+            "typing opens the list"
+        );
+
+        cx.simulate_keystrokes("down enter");
+        assert_eq!(
+            picker(cx),
+            (true, String::new(), vec!["b2".to_owned()]),
+            "Enter picks the tab the arrow points at and clears the typing"
+        );
+
+        cx.simulate_keystrokes("up enter");
+        assert_eq!(
+            picker(cx).2,
+            ["b2", "c3"],
+            "Up from the first tab wraps to the last one"
+        );
+
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(
+            picker(cx).2,
+            ["b2"],
+            "Backspace with nothing typed drops the last tab"
+        );
+
+        cx.simulate_input("du");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(
+            picker(cx),
+            (false, "du".to_owned(), vec!["b2".to_owned()]),
+            "Escape closes the list and keeps the typing"
+        );
+
+        // Focus listeners compare the focus of two drawn frames.
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        };
+        // Only an active window reports focus changes.
+        cx.update(|window, _| window.activate_window());
+        draw(cx);
+        view.update_in(cx, |view, window, cx| {
+            view.name_input.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        draw(cx);
+        assert_eq!(picker(cx).1, "", "leaving the field forgets the typing");
     }
 }

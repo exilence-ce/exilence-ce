@@ -111,6 +111,11 @@ pub fn menu_panel() -> Div {
 /// one is tinted and barred on its left; the others light up under the
 /// pointer.
 pub fn menu_row(id: impl Into<ElementId>, chosen: bool) -> Stateful<Div> {
+    menu_item(id, chosen).when(!chosen, |row| row.hover(|s| s.bg(rgba(0xffffff14))))
+}
+
+/// A [`menu_row`] that leaves lighting up under the pointer to its list.
+pub fn menu_item(id: impl Into<ElementId>, chosen: bool) -> Stateful<Div> {
     h_flex()
         .id(id)
         .w_full()
@@ -130,7 +135,6 @@ pub fn menu_row(id: impl Into<ElementId>, chosen: bool) -> Stateful<Div> {
             } else {
                 // The bar's room stays, unseen, so every option lines up.
                 row.border_color(rgba(0x00000000))
-                    .hover(|s| s.bg(rgba(0xffffff14)))
             }
         })
 }
