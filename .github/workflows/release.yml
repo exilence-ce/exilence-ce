@@ -253,7 +253,7 @@ jobs:
               # `dpkg-deb` adds no dependencies: the libraries the binary
               # links come from `dpkg-shlibdeps` (which wants a debian/control),
               # then those GPUI loads at run time: Wayland, D-Bus (tray), and
-              # Vulkan or EGL to render.
+              # Vulkan or EGL to render. The .rpm below requires the same three.
               binary="$PWD/target/release/exilence-gpui"
               shlibs=$(mktemp -d)
               mkdir "$shlibs/debian"
@@ -302,6 +302,8 @@ jobs:
                 rpm_root="$rpm_top/BUILDROOT/exilence-ce-ng-${rpm_version}-1.x86_64"
                 packaging/linux/stage.sh target/release/exilence-gpui "$rpm_root"
                 write_package_marker "$rpm_root" rpm
+                # rpmbuild requires the libraries the binary links; the spec
+                # adds those GPUI loads at run time, as the .deb above does.
                 cat > "$rpm_top/SPECS/exilence-ce-ng.spec" <<SPEC
           Name: exilence-ce-ng
           Version: ${rpm_version}
@@ -309,6 +311,9 @@ jobs:
           Summary: Net worth tracker for Path of Exile
           License: AGPL-3.0-only
           BuildArch: x86_64
+          Requires: libwayland-client.so.0()(64bit)
+          Requires: libdbus-1.so.3()(64bit)
+          Requires: (libvulkan.so.1()(64bit) or libEGL.so.1()(64bit))
 
           %description
           Net worth tracker for Path of Exile.
